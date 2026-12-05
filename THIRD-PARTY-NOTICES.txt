@@ -1,0 +1,12 @@
+Third-party components retain their own licenses. The oribi MIT grant does not replace these notices.
+
+oribi has no third-party dependencies
+======================================
+
+The executable and every package in this repository are built from the Go
+standard library alone. There is no module requirement beyond the Go toolchain
+declared in go.mod, so there is no third-party code to attribute and nothing to
+preserve when packaging.
+
+If a future change introduces a dependency, this file must name it and reproduce
+its license before the change is merged.

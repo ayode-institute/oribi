@@ -1,0 +1,504 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+// Package corpus builds a registry tree that exercises every acceptance
+// scenario the contract names.
+//
+// The corpus exists so the contract has one set of bytes to be judged against.
+// A producer implementing its own slice of the registry can run this tree
+// through `oribi verify` and see the same answers a reader sees, instead of each
+// side inventing its own fixture. It is deterministic: the same call produces
+// byte-identical files, so a diff in a corpus file is a contract change.
+package corpus
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Project is the repository the corpus's leaves belong to.
+const Project = "blesbok"
+
+// Host is the corpus's host name.
+const Host = "corpus-host"
+
+// Run is the corpus's run identifier.
+const Run = "20261205T000000Z-0000000000000000"
+
+// Duration is the round-trip time the corpus's stalled turn has been idle,
+// chosen to be exactly the contract's default window.
+const StalledIdleMs = 20 * 60 * 1000
+
+// Issues names the corpus leaves. Each one is a scenario.
+var Issues = struct {
+	Umbrella         int64
+	Covered          int64
+	ToolArgsTurn     int64
+	SilentTurn       int64
+	UpstreamError    int64
+	CallerCancel     int64
+	SupervisorGone   int64
+	NoLiveness       int64
+	PointerChainHead int64
+	PointerChainMid  int64
+	StaleLiveClaim   int64
+	Healthy          int64
+}{
+	Umbrella:         7,
+	Covered:          1,
+	ToolArgsTurn:     2,
+	SilentTurn:       3,
+	UpstreamError:    4,
+	CallerCancel:     5,
+	SupervisorGone:   6,
+	NoLiveness:       8,
+	PointerChainHead: 9,
+	PointerChainMid:  10,
+	StaleLiveClaim:   11,
+	Healthy:          12,
+}
+
+// Expectation names what a correct reader must conclude about a leaf.
+type Expectation string
+
+const (
+	// ExpectWorking is the refusal that must not happen: a turn writing a large
+	// tool-call argument is working.
+	ExpectWorking Expectation = "working"
+	// ExpectStalled is a turn that emitted nothing for the window.
+	ExpectStalled Expectation = "stalled"
+	// ExpectDead is an instance the contract reports as dead.
+	ExpectDead Expectation = "dead"
+)
+
+// Case is one corpus scenario and the conclusion it demands.
+type Case struct {
+	Name        string
+	Description string
+	Issue       int64
+	Expect      Expectation
+	// Reason is the decide package's reason for a dead or stalled verdict.
+	Reason string
+	// Outcome is the turn classification expected for the provider scenarios.
+	Outcome string
+}
+
+// Cases is the scenario list. It is the corpus's own documentation and the
+// table a test drives.
+func Cases() []Case {
+	return []Case{
+		{
+			Name:        "refusal-that-must-not-happen",
+			Description: "a turn writing 5,579 characters of tool-call arguments is working, never stalled",
+			Issue:       Issues.ToolArgsTurn,
+			Expect:      ExpectWorking,
+			Reason:      "verdict-working",
+		},
+		{
+			Name:        "silent-turn",
+			Description: "a turn that emitted nothing for the window is stalled, with every counter unchanged",
+			Issue:       Issues.SilentTurn,
+			Expect:      ExpectStalled,
+			Reason:      "verdict-stalled",
+		},
+		{
+			Name:        "upstream-error",
+			Description: "an upstream terminal error is a provider failure, never idleness",
+			Issue:       Issues.UpstreamError,
+			Outcome:     "provider-failure",
+		},
+		{
+			Name:        "caller-cancellation",
+			Description: "a turn with no upstream terminal frame is a caller cancellation, never a provider failure",
+			Issue:       Issues.CallerCancel,
+			Outcome:     "caller-cancellation",
+		},
+		{
+			Name:        "supervisor-wins",
+			Description: "a working verdict under a supervisor reporting alive:false is dead",
+			Issue:       Issues.SupervisorGone,
+			Expect:      ExpectDead,
+			Reason:      "supervisor-not-alive",
+		},
+		{
+			Name:        "no-liveness-row",
+			Description: "a leaf with no @liveness row is reported dead rather than guessed at",
+			Issue:       Issues.NoLiveness,
+			Expect:      ExpectDead,
+			Reason:      "no-liveness-row",
+		},
+		{
+			Name:        "stale-live-claim",
+			Description: "a killed instance leaves its link; the link survives and the target reads dead",
+			Issue:       Issues.StaleLiveClaim,
+			Expect:      ExpectDead,
+			Reason:      "verdict-dead",
+		},
+		{
+			Name:        "healthy",
+			Description: "a well-formed leaf passes every invariant",
+			Issue:       Issues.Healthy,
+			Expect:      ExpectWorking,
+			Reason:      "verdict-working",
+		},
+	}
+}
+
+// Write builds the whole corpus under dir, creating it if absent.
+func Write(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	t := &tree{files: map[string][]string{}}
+
+	// The umbrella first: nothing launches without an issue, and a covered issue
+	// answers from the umbrella's leaf.
+	t.leaf(Issues.Umbrella, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 88, idleMs: 1200,
+			sinceStart: map[string]int64{"reasoningChars": 4096, "contentChars": 0, "toolArgChars": 0, "endedToolCalls": 2, "turns": 1},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready", covers: []string{issueString(1), issueString(2)}},
+		history: 2,
+	})
+	t.pointer(Issues.Covered, Issues.Umbrella)
+
+	// The refusal that must not happen. Its newest @provider row is a delta, so a
+	// reader that treats the last row as a finish row misclassifies it.
+	t.leaf(Issues.ToolArgsTurn, leaf{
+		liveness: &livenessRow{
+			state: "tool_input", progressSeq: 412, idleMs: 5000,
+			sinceStart: map[string]int64{"reasoningChars": 10963, "contentChars": 0, "toolArgChars": 5579, "endedToolCalls": 6, "turns": 0},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready"},
+		tools:   &toolsRow{phase: "input", tool: "bash", inputCharsSoFar: 2216},
+		provider: []any{
+			map[string]any{"kind": "attempt", "attempt": 6, "provider": "openrouter", "route": "openrouter/gpt-luna-high",
+				"model": "openai/gpt-6-luna", "profile": "gpt-luna-high", "effort": "high",
+				"reqId": "gen_01M927", "promptTokens": 97107, "maxCompletionTokens": 64000},
+			map[string]any{"kind": "delta", "reqId": "gen_01M927", "windowMs": 5000, "class": "tool_args", "chars": 125,
+				"cumulative": map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 125}, "firstByteMs": 320, "gapMs": 12},
+			map[string]any{"kind": "delta", "reqId": "gen_01M927", "windowMs": 5000, "class": "tool_args", "chars": 402,
+				"cumulative": map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 5579}, "firstByteMs": 320, "gapMs": 14},
+		},
+	})
+
+	t.leaf(Issues.SilentTurn, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 900, idleMs: StalledIdleMs,
+			sinceStart: map[string]int64{"reasoningChars": 0, "contentChars": 0, "toolArgChars": 0, "endedToolCalls": 0, "turns": 0},
+			verdict:    "stalled",
+		},
+		session: &sessionRow{kind: "ready"},
+	})
+
+	// The two opposite duties, both with a misleading writer summary.
+	t.leaf(Issues.UpstreamError, leaf{
+		liveness: &livenessRow{state: "stopping", progressSeq: 1201, idleMs: 900,
+			sinceStart: map[string]int64{"reasoningChars": 10963, "contentChars": 0, "toolArgChars": 5579, "endedToolCalls": 6, "turns": 0},
+			verdict:    "dead"},
+		session: &sessionRow{kind: "ready"},
+		provider: []any{map[string]any{"kind": "finish", "reqId": "gen_01M927", "outcome": "error",
+			"finishReason": "error", "failure": "partial_stream", "durationMs": 1693000,
+			"chars":   map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 5579},
+			"deduped": 0,
+			"terminal": map[string]string{"kind": "error", "source": "upstream",
+				"frameId": "gen-1796501261-abc", "provider": "Cohere", "model": "deepseek/deepseek-v4.1-flash-1017"},
+		}},
+	})
+
+	t.leaf(Issues.CallerCancel, leaf{
+		liveness: &livenessRow{state: "stopping", progressSeq: 77, idleMs: 4300,
+			sinceStart: map[string]int64{"reasoningChars": 512, "contentChars": 0, "toolArgChars": 0, "endedToolCalls": 1, "turns": 0},
+			verdict:    "dead"},
+		session: &sessionRow{kind: "ready"},
+		provider: []any{map[string]any{"kind": "finish", "reqId": "gen_01M928", "outcome": "partial",
+			"failure": "parent_canceled", "durationMs": 61000,
+			"chars":    map[string]int64{"reasoning": 512, "content": 0, "toolArgs": 0},
+			"terminal": map[string]string{"kind": "none"},
+		}},
+	})
+
+	t.leaf(Issues.SupervisorGone, leaf{
+		liveness: &livenessRow{state: "thinking", progressSeq: 40, idleMs: 300,
+			sinceStart: map[string]int64{"reasoningChars": 100}, verdict: "working"},
+		session:     &sessionRow{kind: "ready"},
+		supervision: &supervisionRow{alive: false},
+	})
+
+	t.leaf(Issues.NoLiveness, leaf{
+		session: &sessionRow{kind: "ready"},
+	})
+
+	t.leaf(Issues.PointerChainMid, leaf{})
+	t.pointer(Issues.PointerChainHead, Issues.PointerChainMid)
+	t.pointer(Issues.PointerChainMid, Issues.Umbrella)
+
+	t.leaf(Issues.StaleLiveClaim, leaf{
+		liveness: &livenessRow{state: "idle", progressSeq: 310, idleMs: 3600000,
+			sinceStart: map[string]int64{"reasoningChars": 2000, "endedToolCalls": 3},
+			verdict:    "dead"},
+		// No `stop` row: the instance was killed, so the killed-instance case is
+		// exactly a dead verdict with no stop.
+		session: &sessionRow{kind: "ready"},
+	})
+
+	t.leaf(Issues.Healthy, leaf{
+		liveness: &livenessRow{state: "thinking", progressSeq: 512, idleMs: 2100,
+			sinceStart: map[string]int64{"reasoningChars": 9000, "contentChars": 1200, "toolArgChars": 400, "endedToolCalls": 4, "turns": 2},
+			verdict:    "working"},
+		session:     &sessionRow{kind: "ready"},
+		tools:       &toolsRow{phase: "end", tool: "read", inputCharsSoFar: 0},
+		supervision: &supervisionRow{alive: true},
+		summary: &summaryRow{turns: 2, modelCalls: 3, toolCalls: 4, longestTurnMs: 210000,
+			longestGapMs: 9000, tokens: map[string]int64{"prompt": 120000, "completion": 9000}},
+		history: 2,
+		provider: []any{map[string]any{"kind": "finish", "reqId": "gen_01M930", "outcome": "success",
+			"finishReason": "stop", "durationMs": 42000,
+			"chars":    map[string]int64{"reasoning": 9000, "content": 1200, "toolArgs": 400},
+			"terminal": map[string]string{"kind": "stop", "source": "upstream", "frameId": "gen-ok-1"},
+		}},
+	})
+
+	// The index is written by the launcher; every instance it names is indexed.
+	for _, number := range []int64{
+		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
+		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
+		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
+	} {
+		rel := leafRel(number)
+		t.add(filepath.Join("_index", "@agents"), map[string]any{
+			"v": 1, "run": Run, "agent": "implementer", "step": fmt.Sprintf("step-%d", number),
+			"instance": fmt.Sprintf("063005s000000Z-%d", 500000+number), "leaf": rel, "host": Host, "ts": stamp(0),
+		})
+	}
+	t.add(filepath.Join("_index", "@runs"), map[string]any{
+		"v": 1, "run": Run, "host": Host, "ts": stamp(0), "leaves": allLeafRels(),
+	})
+
+	// `_live` holds every instance that is ready and has not stopped. The killed
+	// instance keeps its link: that is the stale claim the next launch repairs.
+	t.live(Issues.Umbrella, true)
+	t.live(Issues.ToolArgsTurn, true)
+	t.live(Issues.SilentTurn, true)
+	t.live(Issues.SupervisorGone, true)
+	t.live(Issues.NoLiveness, true)
+	t.live(Issues.StaleLiveClaim, true)
+	t.live(Issues.Healthy, true)
+
+	return t.flush(dir)
+}
+
+// allLeafRels lists every leaf the corpus writes, for the run index.
+func allLeafRels() []string {
+	return []string{
+		leafRel(Issues.Umbrella), leafRel(Issues.Covered), leafRel(Issues.ToolArgsTurn),
+		leafRel(Issues.SilentTurn), leafRel(Issues.UpstreamError), leafRel(Issues.CallerCancel),
+		leafRel(Issues.SupervisorGone), leafRel(Issues.NoLiveness), leafRel(Issues.PointerChainHead),
+		leafRel(Issues.PointerChainMid), leafRel(Issues.StaleLiveClaim), leafRel(Issues.Healthy),
+	}
+}
+
+type livenessRow struct {
+	state       string
+	progressSeq uint64
+	idleMs      int64
+	sinceStart  map[string]int64
+	verdict     string
+}
+
+type sessionRow struct {
+	kind   string
+	covers []string
+}
+
+type toolsRow struct {
+	phase           string
+	tool            string
+	inputCharsSoFar int64
+}
+
+type supervisionRow struct {
+	alive bool
+}
+
+type summaryRow struct {
+	turns, modelCalls, toolCalls, longestTurnMs, longestGapMs int64
+	tokens                                                    map[string]int64
+}
+
+type leaf struct {
+	liveness    *livenessRow
+	session     *sessionRow
+	tools       *toolsRow
+	supervision *supervisionRow
+	summary     *summaryRow
+	provider    []any
+	// history is the number of preceding `@liveness` rows to write, ten seconds
+	// apart, so the cadence rule is exercised rather than assumed.
+	history int
+}
+
+// tree accumulates rows per file and writes them with the store's metadata
+// trailer.
+type tree struct {
+	files map[string][]string
+}
+
+func issueString(number int64) string {
+	return fmt.Sprintf("ayode-institute/%s#%d", Project, number)
+}
+
+// leafRel is the leaf path relative to the root, as the declared geometry
+// produces it. It is duplicated here rather than imported so the corpus can be
+// written by a producer that does not import this module.
+func leafRel(number int64) string {
+	padded := fmt.Sprintf("%08d", number)
+	return strings.Join([]string{
+		Project, padded[0:2], padded[2:4], padded[4:6], padded[6:8],
+		Project + "-" + padded,
+	}, "/")
+}
+
+// stamp renders a UTC timestamp offset seconds from the corpus epoch.
+func stamp(seconds int) string {
+	return fmt.Sprintf("2026-12-05T00:%02d:%02dZ", seconds/60, seconds%60)
+}
+
+func (t *tree) add(rel string, row any) {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		panic(err)
+	}
+	t.files[rel] = append(t.files[rel], string(encoded))
+}
+
+func (t *tree) pointer(covered, umbrella int64) {
+	t.add(filepath.Join(leafRel(covered), "@pointer"), map[string]any{
+		"v": 1, "issue": issueString(covered), "umbrella": issueString(umbrella), "leaf": leafRel(umbrella),
+	})
+}
+
+func (t *tree) leaf(number int64, rows leaf) {
+	rel := leafRel(number)
+	common := func(step string) map[string]any {
+		return map[string]any{
+			"v": 1, "srcSeq": 1, "ts": stamp(0), "issue": issueString(number), "run": Run,
+			"host": Host, "step": step, "instance": fmt.Sprintf("063005s000000Z-%d", 500000+number),
+			"agent": "implementer",
+		}
+	}
+	merge := func(base map[string]any, extra map[string]any) map[string]any {
+		for key, value := range extra {
+			base[key] = value
+		}
+		return base
+	}
+	step := fmt.Sprintf("step-%d", number)
+
+	if rows.liveness != nil {
+		emit := func(sequence uint64, second int, idle int64) {
+			t.add(filepath.Join(rel, "@liveness"), merge(common(step), map[string]any{
+				"ts": stamp(second), "pid": 500000 + number, "sessionId": "ses_corpus",
+				"state": rows.liveness.state, "progressSeq": sequence,
+				"lastProgressAt": stamp(second), "idleMs": idle,
+				"sinceStart":  rows.liveness.sinceStart,
+				"message":     map[string]any{"turns": 1, "bytes": 1000, "partsByType": map[string]int64{"reasoning": 1}},
+				"model":       map[string]string{"provider": "openrouter", "model": "openai/gpt-6-luna", "effort": "high"},
+				"logFailures": 0, "verdict": rows.liveness.verdict,
+			}))
+		}
+		// Preceding rows ten seconds apart, so the cadence rule is measured
+		// against real rows rather than declared satisfied.
+		for i := 0; i < rows.history; i++ {
+			emit(rows.liveness.progressSeq-uint64(rows.history-i), i*10, 0)
+		}
+		emit(rows.liveness.progressSeq, rows.history*10, rows.liveness.idleMs)
+	}
+	if rows.session != nil {
+		session := map[string]any{"kind": rows.session.kind}
+		if len(rows.session.covers) > 0 {
+			session["covers"] = rows.session.covers
+		}
+		t.add(filepath.Join(rel, "@session"), merge(common(step), session))
+	}
+	if rows.tools != nil {
+		t.add(filepath.Join(rel, "@tools"), merge(common(step), map[string]any{
+			"tool": rows.tools.tool, "callId": "call_corpus", "phase": rows.tools.phase,
+			"inputCharsSoFar": rows.tools.inputCharsSoFar,
+		}))
+	}
+	if rows.supervision != nil {
+		// @supervision carries none of the common identity fields.
+		t.add(filepath.Join(rel, "@supervision"), map[string]any{"alive": rows.supervision.alive})
+	}
+	if rows.summary != nil {
+		t.add(filepath.Join(rel, "@summary"), merge(common(step), map[string]any{
+			"turns": rows.summary.turns, "modelCalls": rows.summary.modelCalls, "toolCalls": rows.summary.toolCalls,
+			"longestTurnMs": rows.summary.longestTurnMs, "longestGapMs": rows.summary.longestGapMs,
+			"tokens": rows.summary.tokens,
+		}))
+	}
+	for _, row := range rows.provider {
+		t.add(filepath.Join(rel, "@provider"), merge(common(step), row.(map[string]any)))
+	}
+}
+
+// live creates `_live` entries whose targets are relative, as the store keeps
+// them.
+func (t *tree) live(number int64, ready bool) {
+	if !ready {
+		return
+	}
+	rel := leafRel(number)
+	leafName := filepath.Base(rel)
+	// The link sits at <root>/_live/<leaf name>; the target is the leaf, relative
+	// to the link's own directory.
+	target := "../" + rel
+	t.files[filepath.Join("_live", leafName)] = []string{target}
+}
+
+// flush writes every accumulated file. `_live` entries are written as symlinks;
+// everything else is a collection with a metadata trailer.
+func (t *tree) flush(dir string) error {
+	rels := make([]string, 0, len(t.files))
+	for rel := range t.files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+
+	for _, rel := range rels {
+		lines := t.files[rel]
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if filepath.Dir(rel) == "_live" {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+			if err := os.Symlink(lines[0], path); err != nil {
+				return err
+			}
+			continue
+		}
+		data := []byte(strings.Join(lines, "\n") + "\n")
+		sum := sha256.Sum256(data)
+		trailer := fmt.Sprintf("{\"_metadata\":{\"fileVersion\":\"%s\"}}\n", hex.EncodeToString(sum[:]))
+		if err := os.WriteFile(path, append(data, trailer...), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}

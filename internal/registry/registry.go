@@ -1,0 +1,527 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+// Package registry opens one registry root and reads leaves from it.
+//
+// The root is supplied at launch and is never discovered, defaulted or
+// inferred. A reader that picks its own root answers questions about a tree
+// nobody asked about, which is worse than refusing.
+//
+// The package refuses a legacy publication tree by name. The contract forbids
+// building on it — it is keyed by host, date and instance, so an issue cannot be
+// found from a path at all — and a reader that silently accepted one would
+// become the second opinion the redesign exists to remove.
+package registry
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/ayode-institute/oribi/internal/address"
+	"github.com/ayode-institute/oribi/internal/records"
+	"github.com/ayode-institute/oribi/internal/sassaby"
+)
+
+var (
+	// ErrRoot reports a root this package cannot use.
+	ErrRoot = errors.New("unusable registry root")
+	// ErrLegacy reports a legacy publication tree, which is refused by name.
+	ErrLegacy = errors.New("legacy publication tree")
+	// ErrPointerChain reports a pointer to a pointer, which is a defect rather
+	// than a chain to follow.
+	ErrPointerChain = errors.New("pointer to a pointer")
+	// ErrEscape reports a leaf reference that leaves the root.
+	ErrEscape = errors.New("leaf reference leaves the registry root")
+)
+
+// Reserved names sit in the store's `_` namespace and can never collide with a
+// project directory.
+const (
+	indexDirectory = "_index"
+	liveDirectory  = "_live"
+)
+
+// legacyMarkers are directory names only the retired publication format uses.
+var legacyMarkers = map[string]bool{
+	"registry-v2":   true,
+	"registry":      true,
+	"projection-v1": true,
+}
+
+// Root is an opened registry root.
+type Root struct {
+	path string
+}
+
+// Open validates path and returns the root.
+//
+// The path must be absolute: a relative root is interpreted against the caller's
+// working directory, which is exactly the silent divergence a monitor must not
+// have.
+func Open(path string) (*Root, error) {
+	if path == "" {
+		return nil, fmt.Errorf("%w: no root was supplied; the root is a launch parameter, not a default", ErrRoot)
+	}
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("%w: %q is relative; the root must be absolute", ErrRoot, path)
+	}
+	cleaned := filepath.Clean(path)
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrRoot, cleaned, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%w: %s is not a directory", ErrRoot, cleaned)
+	}
+	if err := refuseLegacy(cleaned); err != nil {
+		return nil, err
+	}
+	return &Root{path: cleaned}, nil
+}
+
+// Path returns the root's absolute path.
+func (r *Root) Path() string { return r.path }
+
+// refuseLegacy rejects a tree the contract says not to build on.
+//
+// The check is cheap and runs only on the error path: a root with neither
+// `_index` nor `_live` is not a registry, and if it still carries a retired
+// marker the reason names the marker rather than reporting a bare "not a
+// registry". The retired shape is <host>/<date>/<instance>/<marker>/…, so the
+// search is bounded to the marker's own depth and stops at the first hit.
+func refuseLegacy(path string) error {
+	if hasLegacyMarker(path) {
+		return legacyError(path)
+	}
+	indexPresent := exists(filepath.Join(path, indexDirectory))
+	livePresent := exists(filepath.Join(path, liveDirectory))
+	if indexPresent || livePresent {
+		return nil
+	}
+	if found, ok := searchLegacy(path, 0, legacySearchDepth); ok {
+		return legacyError(found)
+	}
+	return fmt.Errorf("%w: %s has neither %s nor %s, so it is not a registry root (the root is supplied at launch)",
+		ErrRoot, path, indexDirectory, liveDirectory)
+}
+
+// legacySearchDepth bounds the search for a retired marker below the root. The
+// marker sits four levels down in the retired shape; a deeper match is a foreign
+// file, not a tree this reader should reason about.
+const legacySearchDepth = 4
+
+func searchLegacy(path string, depth, limit int) (string, bool) {
+	if depth >= limit {
+		return "", false
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return "", false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if legacyMarkers[entry.Name()] {
+			return filepath.Join(path, entry.Name()), true
+		}
+		if found, ok := searchLegacy(filepath.Join(path, entry.Name()), depth+1, limit); ok {
+			return found, true
+		}
+	}
+	return "", false
+}
+
+func legacyError(path string) error {
+	return fmt.Errorf("%w: %s carries a retired publication tree; the contract forbids reading it (keyed by host, date and instance, so an issue cannot be found from a path at all)",
+		ErrLegacy, path)
+}
+
+func hasLegacyMarker(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && legacyMarkers[entry.Name()] {
+			return true
+		}
+	}
+	return false
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// Leaf is one issue's leaf directory.
+type Leaf struct {
+	// Path is the absolute path of the leaf.
+	Path string
+	// Rel is the leaf path relative to the root, which is what index and pointer
+	// rows carry.
+	Rel string
+	// Via is the pointer that redirected this lookup, when one did.
+	Via *records.Pointer
+}
+
+// Liveness returns the leaf's `@liveness` row, or nil when it has none.
+func (l *Leaf) Liveness() (*records.Liveness, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@liveness"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeLiveness(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
+// Supervision returns the leaf's `@supervision` row, or nil when it has none.
+func (l *Leaf) Supervision() (*records.Supervision, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@supervision"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeSupervision(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
+// Session returns the leaf's `@session` row, or nil when it has none.
+func (l *Leaf) Session() (*records.Session, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@session"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeSession(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
+// Tools returns the leaf's last `@tools` row, or nil when it has none.
+func (l *Leaf) Tools() (*records.Tools, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@tools"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeTools(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
+// Summary returns the leaf's last `@summary` row, or nil when it has none.
+func (l *Leaf) Summary() (*records.Summary, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@summary"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeSummary(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
+// LastProviderFinish returns the last `@provider` row whose kind is `finish`.
+//
+// The last row is not necessarily a finish row: mid-turn it is the newest delta,
+// whose `chars` is an integer rather than a class triple. Reading the last row
+// and calling it a finish is the mistake the contract warns about explicitly.
+func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
+	rows, err := sassaby.All(filepath.Join(l.Path, "@provider"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var finished *records.Provider
+	for _, row := range rows {
+		decoded, err := records.DecodeProvider(row.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		if decoded.Kind == records.ProviderFinish {
+			candidate := decoded
+			finished = &candidate
+		}
+	}
+	return finished, nil
+}
+
+// Collections lists the `@` collections present in the leaf, sorted.
+func (l *Leaf) Collections() ([]string, error) {
+	entries, err := os.ReadDir(l.Path)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "@") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// Leaf resolves one issue to its leaf, following at most one pointer.
+//
+// The second return value reports whether any data was found. A found leaf may
+// still have no `@liveness` row; that is the decide package's question, not
+// this one's.
+func (r *Root) Leaf(issue address.Issue) (*Leaf, bool, error) {
+	rel, err := issue.LeafPath()
+	if err != nil {
+		return nil, false, err
+	}
+	return r.leafAt(rel, false)
+}
+
+// leafAt resolves a root-relative leaf path. When followPointer is false, a leaf
+// carrying only a pointer is followed once; a second pointer is a defect.
+func (r *Root) leafAt(rel string, followPointer bool) (*Leaf, bool, error) {
+	abs, err := r.resolve(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.IsDir() {
+		if errors.Is(err, fs.ErrNotExist) || err == nil {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	leaf := &Leaf{Path: abs, Rel: rel}
+	live := exists(filepath.Join(abs, "@liveness"))
+	pointerPresent := exists(filepath.Join(abs, "@pointer"))
+	if live {
+		return leaf, true, nil
+	}
+	if !pointerPresent {
+		// The leaf exists but records neither a liveness row nor a pointer. It is
+		// still a leaf with data, so the liveness decision applies: a missing
+		// `@liveness` row is reported dead rather than treated as no data. Only a
+		// leaf directory that holds nothing at all is "no data for this issue".
+		collections, err := leaf.Collections()
+		if err != nil {
+			return nil, false, err
+		}
+		if len(collections) == 0 {
+			return nil, false, nil
+		}
+		return leaf, true, nil
+	}
+	if followPointer {
+		return nil, false, fmt.Errorf("%w: %s points onward instead of holding rows", ErrPointerChain, rel)
+	}
+	row, err := sassaby.Last(filepath.Join(abs, "@pointer"))
+	if err != nil {
+		return nil, false, err
+	}
+	pointer, err := records.DecodePointer(row.Bytes)
+	if err != nil {
+		return nil, false, err
+	}
+	target, found, err := r.leafAt(pointer.Leaf, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		return nil, false, fmt.Errorf("%w: %s points at %q, which does not exist", ErrPointerChain, rel, pointer.Leaf)
+	}
+	target.Via = &pointer
+	return target, true, nil
+}
+
+// resolve turns a root-relative reference into an absolute path, refusing any
+// reference that leaves the root.
+func (r *Root) resolve(rel string) (string, error) {
+	if rel == "" {
+		return "", fmt.Errorf("%w: empty reference", ErrEscape)
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w: %q is absolute", ErrEscape, rel)
+	}
+	cleaned := filepath.Clean(rel)
+	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q escapes", ErrEscape, rel)
+	}
+	abs := filepath.Join(r.path, cleaned)
+	if !within(abs, r.path) {
+		return "", fmt.Errorf("%w: %q escapes", ErrEscape, rel)
+	}
+	return abs, nil
+}
+
+func within(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// Live is one entry of `_live`: a claimed-live leaf.
+type Live struct {
+	// Key is the link's name, which is the leaf's own name.
+	Key string
+	// Target is the link's target as read back, which the store keeps relative.
+	Target string
+	// Leaf is the resolved leaf. It is nil when the target is missing.
+	Leaf *Leaf
+	// Err is set when the entry could not be read or resolved. An unreadable
+	// target is reported as a link and treated as ended, never as absent.
+	Err error
+}
+
+// LiveLinks enumerates `_live`.
+//
+// The links are the enumeration: no index read, no path function and no tree
+// walk is involved, which is the whole reason the directory exists.
+func (r *Root) LiveLinks() ([]Live, error) {
+	entries, err := os.ReadDir(filepath.Join(r.path, liveDirectory))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s has no %s directory", ErrRoot, r.path, liveDirectory)
+		}
+		return nil, err
+	}
+	var live []Live
+	for _, entry := range entries {
+		linkPath := filepath.Join(r.path, liveDirectory, entry.Name())
+		target, err := os.Readlink(linkPath)
+		if err != nil {
+			live = append(live, Live{Key: entry.Name(), Err: fmt.Errorf("read link: %w", err)})
+			continue
+		}
+		// The store keeps link targets relative so a mount survives being
+		// remounted elsewhere; resolve against the link's own directory.
+		resolved := target
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(filepath.Dir(linkPath), resolved)
+		}
+		leaf := &Leaf{Path: filepath.Clean(resolved)}
+		if rel, err := filepath.Rel(r.path, leaf.Path); err == nil {
+			leaf.Rel = rel
+		}
+		entry := Live{Key: entry.Name(), Target: target, Leaf: leaf}
+		if info, err := os.Stat(leaf.Path); err != nil || !info.IsDir() {
+			// A dangling link is a link. It is reported, and its instance is
+			// treated as ended.
+			entry.Err = fmt.Errorf("target %q is not a readable leaf: %w", target, err)
+		}
+		live = append(live, entry)
+	}
+	sort.Slice(live, func(i, j int) bool { return live[i].Key < live[j].Key })
+	return live, nil
+}
+
+// Agents reads `_index/@agents`.
+func (r *Root) Agents() ([]records.IndexAgent, error) {
+	return readIndex(filepath.Join(r.path, indexDirectory, "@agents"), records.DecodeIndexAgent)
+}
+
+// Runs reads `_index/@runs`.
+func (r *Root) Runs() ([]records.IndexRun, error) {
+	return readIndex(filepath.Join(r.path, indexDirectory, "@runs"), records.DecodeIndexRun)
+}
+
+func readIndex[T any](path string, decode func([]byte) (T, error)) ([]T, error) {
+	rows, err := sassaby.All(path)
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := make([]T, 0, len(rows))
+	for _, row := range rows {
+		decoded, err := decode(row.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, decoded)
+	}
+	return out, nil
+}
+
+// Leaves enumerates every leaf directory under the root by walking the declared
+// geometry: project, then four shard levels, then the leaf.
+//
+// This is the expensive enumeration and it is deliberately not the default; the
+// default is `_live`. It exists for verification, where completeness matters
+// more than cost, and it never descends below a leaf.
+func (r *Root) Leaves() ([]*Leaf, error) {
+	var leaves []*Leaf
+	projects, err := os.ReadDir(r.path)
+	if err != nil {
+		return nil, err
+	}
+	for _, project := range projects {
+		if !project.IsDir() || strings.HasPrefix(project.Name(), "_") {
+			continue
+		}
+		leaves = append(leaves, r.shardLeaves(project.Name(), []string{}, 0)...)
+	}
+	sort.Slice(leaves, func(i, j int) bool { return leaves[i].Rel < leaves[j].Rel })
+	return leaves, nil
+}
+
+// depth is the number of shard levels between a project and its leaves.
+const depth = 4
+
+func (r *Root) shardLeaves(prefix string, parts []string, level int) []*Leaf {
+	current := filepath.Join(append([]string{r.path, prefix}, parts...)...)
+	entries, err := os.ReadDir(current)
+	if err != nil {
+		return nil
+	}
+	var leaves []*Leaf
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		next := append(append([]string(nil), parts...), entry.Name())
+		if level < depth {
+			leaves = append(leaves, r.shardLeaves(prefix, next, level+1)...)
+			continue
+		}
+		rel := filepath.Join(append([]string{prefix}, next...)...)
+		leaves = append(leaves, &Leaf{Path: filepath.Join(current, entry.Name()), Rel: rel})
+	}
+	return leaves
+}

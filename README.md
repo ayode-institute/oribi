@@ -1,0 +1,315 @@
+<!--
+© 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+SPDX-License-Identifier: MIT
+
+Licensed under the MIT License. See LICENSE in the repository root.
+https://ayode.institute
+-->
+
+# oribi
+
+Oribi reads a registry and reports what it says. It answers two questions —
+*is this step still working?* and *what do we know about this issue?* — without
+guessing and without scanning.
+
+![An oribi standing alert on a termite mound in Queen Elizabeth National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Ourebia_ourebi_%28male%29.jpg/960px-Ourebia_ourebi_%28male%29.jpg)
+
+*An oribi (Ourebia ourebi) on a termite mound; the species uses high ground to
+watch the grassland without walking it. Photograph: Charles J. Sharp, CC BY-SA
+4.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Ourebia_ourebi_%28male%29.jpg).*
+
+Oribi is a reader. It writes nothing, derives nothing and repairs nothing. Every
+conclusion it prints is a conclusion a writer already recorded, cited to the row
+that recorded it.
+
+## Contents
+
+- [The contract this reads](#the-contract-this-reads)
+- [The root is a launch parameter](#the-root-is-a-launch-parameter)
+- [Install](#install)
+- [Commands](#commands)
+- [The liveness decision](#the-liveness-decision)
+- [What a turn ended as](#what-a-turn-ended-as)
+- [The conformance tree](#the-conformance-tree)
+- [Two contract errata](#two-contract-errata)
+- [Rules this reader keeps](#rules-this-reader-keeps)
+- [Build and validate](#build-and-validate)
+- [Status](#status)
+- [License](#license)
+
+## The contract this reads
+
+The registry is addressed **by issue first**: one leaf per issue, holding every
+agent that ever worked on it, regardless of host or date.
+
+```
+<root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8 digits>/
+        @session  @tools  @provider  @liveness  @summary  @supervision  @pointer
+<root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
+<root>/_index/@runs       one row per run: run → the leaves it touched
+<root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
+```
+
+The address is a pure function of one issue string:
+`owner/repo#4979` → `repo/00/00/49/79/repo-00004979`. The geometry is a constant,
+not configuration: four levels of two digits and eight digits of padding. There
+is no version level, deliberately — if the geometry ever changes, the leaf name
+is unchanged and the depth identifies the writer, so old leaves stay
+interpretable. An issue number above 99,999,999 is a schema event, and the
+address is refused rather than invented.
+
+The leaf is the primary surface. There is no parallel per-role stream: a
+per-role view is built from `_index/@agents`, never from a second copy of every
+row.
+
+## The root is a launch parameter
+
+`--root` is required, absolute, and never defaulted, discovered or inferred.
+
+This is the single decision that removes the alternative. A reader that chooses
+its own root answers questions about a tree nobody asked about; a reader that
+accepts two layouts has two behaviours and no contract. So every launch states
+the root, and a tree that is not a registry is refused with the reason:
+
+- **no `_index` and no `_live`** → not a registry root;
+- **a retired publication marker** (`registry-v2`, `registry`, `projection-v1`)
+  → refused by name. That format is keyed by host, date and instance, so an
+  issue cannot be found from a path at all, and building on it is what this
+  reader exists to replace. There is no compatibility mode.
+
+## Install
+
+Requirements: Go 1.27.4 or newer. Linux, macOS and any platform Go supports;
+nothing here needs FUSE, credentials or network access. Oribi reads whatever
+path it is given, so it works against a mounted store or a plain directory
+holding the same bytes.
+
+```sh
+git clone https://github.com/ayode-institute/oribi.git
+cd oribi
+make build
+export PATH="$PWD/bin:$PATH"
+```
+
+Oribi does not install dependencies, mount anything or start anything.
+
+## Commands
+
+### `oribi live` — what is running now
+
+```sh
+oribi live --root /srv/registry
+```
+
+```
+root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s)
+KEY                                        VERDICT   IDLE     STATE       AGENT/STEP
+example-project-00004979       working   5s       tool_input  implementer/implemented-1
+example-project-00005002       stalled   20m0s    thinking    merge-reviewer/reviewed-1
+
+example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
+ (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
+```
+
+The enumeration is `ls _live`: the links **are** the enumeration, so no index is
+read, no path is computed and no tree is walked. A refresh is one bounded read
+per live leaf — the last `@liveness` row — which is the cheapest read the store
+serves.
+
+A refusal is printed in full, never folded into a column.
+
+### `oribi show` — one issue's leaf
+
+```sh
+oribi show --root /srv/registry --issue ayode-institute/blesbok#1
+```
+
+Resolves the address, follows at most one `@pointer`, and prints the leaf's
+verdict, session, tools, summary and the classification of its last turn.
+
+The umbrella relation reads from either end: a covered issue answers from the
+umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
+pointer to a pointer is a defect and is refused — one hop only.
+
+### `oribi check` — the liveness decision, as an exit code
+
+```sh
+oribi check --root /srv/registry --issue ayode-institute/blesbok#1
+```
+
+`0` working, `3` stalled, `4` dead, `2` usage error. This is the shape a
+launcher needs: the refusal text it prints is the text the contract requires.
+
+### `oribi agents`, `oribi runs` — the two index directions
+
+```sh
+oribi agents --root /srv/registry --agent merge-reviewer
+oribi runs   --root /srv/registry --run 20261205T182655Z-7aeda88813ee614a
+```
+
+### `oribi verify` — the writer invariants
+
+```sh
+oribi verify --root /srv/registry --json
+```
+
+Checks: one file per collection, leaf totality, monotonicity, cadence,
+classification, live totality, no parallel per-role storage. Exit `0` pass, `1`
+fail, `2` indeterminate.
+
+A check that cannot be performed is **reported**, never omitted: an invariant
+nobody established must be visible, and it is never counted as a pass. Findings
+that no reader can establish — the absence of secrets in rows it did not write —
+are printed in their own section and do not decide the exit code, because a
+permanently indeterminate check would make the guard permanently red and
+therefore useless.
+
+### `oribi corpus build` — the conformance tree
+
+```sh
+oribi corpus build --out /tmp/oribi-corpus
+```
+
+Writes a deterministic registry tree covering every acceptance scenario the
+contract names, with the store's metadata trailer on every collection. A
+producer implementing its own slice of the registry runs this tree through
+`oribi verify` and sees the same answers a reader sees, instead of inventing its
+own fixture.
+
+## The liveness decision
+
+Read `<leaf>/@liveness` and take the last row.
+
+| Reading | Action |
+|---|---|
+| `verdict:"working"` | **Do not refuse.** Elapsed time is irrelevant; only idleness is. |
+| `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt` and every `sinceStart` counter. |
+| `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
+| `"working"` but `@supervision.alive:false` | Treat as **dead** — the supervisor wins. |
+| no `@liveness` row | Treat as dead; do not fall back to guessing. |
+
+The decision is the writer's, not the reader's. Oribi contains no threshold, no
+timer and no heuristic: every question it could be tempted to answer by
+inference is answered by the writer's own `verdict` field.
+
+The progress rule behind that field, for reference:
+
+```
+P = reasoningChars + contentChars + toolArgChars + endedToolCalls + completedTurns
+```
+
+`P` is monotone and `progressSeq` increments on every change. Counted: model
+reasoning, model answer tokens, model tool-call argument tokens, a tool call
+that finished, a turn that finished. **Never counted**: keep-alive frames,
+`[DONE]`, usage-only frames, repeated identical deltas, transport heartbeats,
+process liveness, tool execution output, message-object size, the number of tool
+parts, a tool call that has merely started.
+
+An unrecognized verdict is refused rather than coerced. A reader that guesses at
+a new value reports a fiction.
+
+## What a turn ended as
+
+Classify the **terminal frame**, never the summary label. A client that
+disconnects after receiving an upstream error frame produces a cancellation on
+our side; an attribution rule that checks the client first files the turn as our
+cancellation — the wrong conclusion, drawn confidently. Measured 2026-12-05, all
+three summary fields were misleading:
+
+```
+upstream frame   20:32:35.038  finish_reason:"error"  id:"gen-1796501261-…"  provider:"Cohere"
+attempt summary  failure:"partial_stream"  error.kind:"parent_canceled"  terminal:"none"
+```
+
+So `@provider` finish rows carry `terminal:{kind,source,frameId,provider,model}`,
+and oribi classifies from it:
+
+| Terminal | Outcome |
+|---|---|
+| `{kind:"error", source:"upstream"}` | **provider failure** — not a stall, not our failure; waiting cannot fix it. Reports `frameId`, `provider`, `model`. |
+| `{kind:"none"}` | **caller cancellation** — never a provider failure. |
+| otherwise | the `outcome`/`finishReason` pair, or `unrecognized`. |
+
+Two traps this reader handles explicitly:
+
+- **`@provider._last` is not necessarily a finish row.** Mid-turn it is the
+  newest delta, whose `chars` is an integer rather than a class triple. Oribi
+  walks to the last *finish* row and refuses to read delta chars as a triple.
+- **`@tools._count` is never a liveness signal.** An `input` phase with
+  `inputCharsSoFar` growing is work, not idleness.
+
+## Two contract errata
+
+Oribi was written against the registry contract, and found two places where the
+contract as written cannot be implemented as written. Both are reported here
+rather than silently worked around.
+
+**1. `@liveness._last.verdict` is `EINVAL`.** The store's dot helpers are
+*terminal*: `@table._last` yields the last data-record **position**, and the
+store refuses a field composed onto it. The composable form is the bracket form.
+
+```sh
+cat "$ROOT/$LEAF/@liveness._last.verdict"    # EINVAL
+cat "$ROOT/$LEAF/@liveness[_last].verdict"   # the last row's verdict
+```
+
+Oribi uses the bracket form. Any producer test written against the dot form will
+fail at the mount, and the failure will look like a missing row rather than a
+malformed path.
+
+**2. The leaf path drops the owner, so two owners collide.** The declared
+geometry is `<project>/…/<project>-<8 digits>`, where `project` is the
+repository name only, so `alice/api#1` and `bob/api#1` address the same leaf. The
+owner survives in every row's `issue` field, which makes the collision visible
+after the fact but not preventable at the address. Oribi implements the geometry
+as declared; a fix belongs in the contract, because a leaf name must never
+change.
+
+## Rules this reader keeps
+
+1. **Read-only.** Oribi never writes to the registry, never repairs a stale
+   `_live` link and never replays a journal. Link repair belongs to the next
+   launch on that issue.
+2. **No second opinion.** Verdicts, counters and classifications are read, not
+   recomputed.
+3. **No silent absence.** A dangling link is reported as a link; an unreadable
+   leaf is reported with its reason; a collection past the read bound is
+   refused rather than truncated.
+4. **Every report names its tree and its instant.** Each document carries the
+   root it was read from and the time it was read at.
+5. **The selector is an optimization, not a different answer.** Where a mount
+   serves `[_last]`, Oribi asks for one row; where a plain directory holds the
+   same bytes, Oribi reads the collection and takes the same row. There is one
+   meaning of "the last row".
+
+## Build and validate
+
+```sh
+make check      # gofmt, go vet, the full test suite
+make build      # bin/oribi
+make test
+```
+
+`make check` must be green. The tests need no network, no credentials and no
+FUSE: the conformance tree is built into a temporary directory for every test
+that needs one.
+
+The acceptance suite is `internal/corpus/acceptance_test.go`. It drives the
+same bytes a producer can build with `oribi corpus build` through the same reader
+the fleet uses, so a disagreement is a disagreement about the contract rather
+than about a fixture.
+
+## Status
+
+`v0.x`, pre-release. The registry contract this reads is being implemented
+upstream; until those implementations land, this repository is the contract's
+executable form — the reader and the conformance suite it will be judged
+against. No compatibility promise is published yet: a breaking change may land
+in a minor release, and its commit message says so.
+
+Everything outside `cmd/` is under `internal/` and may change in any release.
+
+## License
+
+MIT. Source headers carry the ĀYŌDÈ notice and `SPDX-License-Identifier: MIT`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
