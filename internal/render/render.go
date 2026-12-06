@@ -39,6 +39,13 @@ type Instance struct {
 	SinceStart   *records.SinceStart `json:"sinceStart,omitempty"`
 	Refusal      string              `json:"refusal,omitempty"`
 	Error        string              `json:"error,omitempty"`
+	// InterventionVerdict says whether an attempt reached the session: absent,
+	// delivered or failed.
+	InterventionVerdict string `json:"interventionVerdict,omitempty"`
+	// Subject says what a stalled refusal is about: the agent or the attempt.
+	Subject string `json:"subject,omitempty"`
+	// Intervention is the newest attempt, absent when nothing tried to help.
+	Intervention *records.Intervention `json:"intervention,omitempty"`
 }
 
 // Live is the document `oribi live` prints.
@@ -51,18 +58,29 @@ type Live struct {
 
 // Show is the document `oribi show` prints for one issue.
 type Show struct {
-	Root        string           `json:"root"`
-	ReadAt      string           `json:"readAt"`
-	Issue       string           `json:"issue"`
-	Leaf        string           `json:"leaf"`
-	Via         *records.Pointer `json:"via,omitempty"`
-	Found       bool             `json:"found"`
-	Decision    *Instance        `json:"decision,omitempty"`
-	Session     *records.Session `json:"session,omitempty"`
-	Tools       *records.Tools   `json:"tools,omitempty"`
-	Summary     *records.Summary `json:"summary,omitempty"`
-	Turn        *Turn            `json:"turn,omitempty"`
-	Collections []string         `json:"collections,omitempty"`
+	Root          string                 `json:"root"`
+	ReadAt        string                 `json:"readAt"`
+	Issue         string                 `json:"issue"`
+	Leaf          string                 `json:"leaf"`
+	Via           *records.Pointer       `json:"via,omitempty"`
+	Found         bool                   `json:"found"`
+	Decision      *Instance              `json:"decision,omitempty"`
+	Session       *records.Session       `json:"session,omitempty"`
+	Tools         *records.Tools         `json:"tools,omitempty"`
+	Summary       *records.Summary       `json:"summary,omitempty"`
+	Turn          *Turn                  `json:"turn,omitempty"`
+	Interventions []records.Intervention `json:"interventions,omitempty"`
+	Collections   []string               `json:"collections,omitempty"`
+}
+
+// Interventions is the document `oribi interventions` prints.
+type Interventions struct {
+	Root   string                 `json:"root"`
+	ReadAt string                 `json:"readAt"`
+	Issue  string                 `json:"issue"`
+	Leaf   string                 `json:"leaf"`
+	Count  int                    `json:"count"`
+	Rows   []records.Intervention `json:"rows"`
 }
 
 // Turn is the classification of a leaf's last provider finish.
@@ -170,6 +188,36 @@ func WriteShow(w io.Writer, document Show) {
 			document.Summary.Turns, document.Summary.ModelCalls, document.Summary.ToolCalls,
 			document.Summary.LongestTurnMs, document.Summary.LongestGapMs)
 	}
+	if len(document.Interventions) > 0 {
+		fmt.Fprintf(w, "tried  %d attempt(s):\n", len(document.Interventions))
+		for _, attempt := range document.Interventions {
+			fmt.Fprintf(w, "       %s  %-9s %-8s %-11s %s\n",
+				decide.Clock(attempt.TS), attempt.Kind, attempt.Source, attempt.Outcome, orDash(attempt.Reason))
+		}
+	}
+}
+
+// WriteInterventions prints every attempt to correct a step.
+//
+// A failure is printed in full, because a failed intervention is the explanation
+// for a stall that persisted and is indistinguishable from no attempt at all
+// unless the reason is shown.
+func WriteInterventions(w io.Writer, document Interventions) {
+	fmt.Fprintf(w, "issue %s\n", document.Issue)
+	fmt.Fprintf(w, "leaf  %s\n", document.Leaf)
+	fmt.Fprintf(w, "root  %s at %s — %d attempt(s)\n", document.Root, document.ReadAt, document.Count)
+	if len(document.Rows) == 0 {
+		fmt.Fprintln(w, "nothing tried to help: no intervention was attempted, so any refusal is about the agent")
+		return
+	}
+	fmt.Fprintf(w, "%-13s %-10s %-9s %-12s %s\n", "AT", "KIND", "SOURCE", "OUTCOME", "REASON")
+	for _, attempt := range document.Rows {
+		fmt.Fprintf(w, "%-13s %-10s %-9s %-12s %s\n",
+			decide.Clock(attempt.TS), attempt.Kind, attempt.Source, attempt.Outcome, orDash(attempt.Reason))
+	}
+	// The newest row is the one the contract says a refusal must cite.
+	newest := document.Rows[len(document.Rows)-1]
+	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(&newest))
 }
 
 // WriteIndex prints an index table.

@@ -281,6 +281,47 @@ func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
 	return finished, nil
 }
 
+// Interventions returns every `@interventions` row in file order.
+func (l *Leaf) Interventions() ([]records.Intervention, error) {
+	rows, err := sassaby.All(filepath.Join(l.Path, "@interventions"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := make([]records.Intervention, 0, len(rows))
+	for _, row := range rows {
+		decoded, err := records.DecodeIntervention(row.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, decoded)
+	}
+	return out, nil
+}
+
+// LastIntervention returns the newest `@interventions` row, or nil when nothing
+// tried to help.
+//
+// A nil result is itself an answer the contract names: "nothing tried to help;
+// the refusal is about the agent". It is never conflated with an unreadable
+// collection, which returns an error.
+func (l *Leaf) LastIntervention() (*records.Intervention, error) {
+	row, err := sassaby.Last(filepath.Join(l.Path, "@interventions"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	decoded, err := records.DecodeIntervention(row.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return &decoded, nil
+}
+
 // Collections lists the `@` collections present in the leaf, sorted.
 func (l *Leaf) Collections() ([]string, error) {
 	entries, err := os.ReadDir(l.Path)

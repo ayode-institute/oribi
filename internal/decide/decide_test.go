@@ -26,11 +26,18 @@ func row(verdict records.Verdict) *records.Liveness {
 	}
 }
 
+func attempt(outcome records.InterventionOutcome, reason string) *records.Intervention {
+	return &records.Intervention{
+		Kind: records.InterventionNudge, Source: records.SourceHarness, Delivery: records.DeliverySteer,
+		Outcome: outcome, Reason: reason, TS: "2026-12-05T04:44:00Z",
+	}
+}
+
 // TestWorkingIsNeverRefused is the scenario the contract exists for: a turn
 // writing a large tool-call argument over 20 minutes is working, and elapsed
 // time is irrelevant.
 func TestWorkingIsNeverRefused(t *testing.T) {
-	decision, err := Decide(row(records.VerdictWorking), alive(true))
+	decision, err := Decide(row(records.VerdictWorking), alive(true), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +53,7 @@ func TestWorkingIsNeverRefused(t *testing.T) {
 }
 
 func TestStalledCarriesItsEvidence(t *testing.T) {
-	decision, err := Decide(row(records.VerdictStalled), alive(true))
+	decision, err := Decide(row(records.VerdictStalled), alive(true), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +74,79 @@ func TestStalledCarriesItsEvidence(t *testing.T) {
 	}
 }
 
+// TestStalledNamesWhatWasTried is §5.5's table.
+func TestStalledNamesWhatWasTried(t *testing.T) {
+	t.Run("nothing tried", func(t *testing.T) {
+		decision, err := Decide(row(records.VerdictStalled), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.Subject != SubjectAgent {
+			t.Fatalf("subject = %s, want agent", decision.Subject)
+		}
+		if decision.InterventionVerdict != InterventionAbsent {
+			t.Fatalf("intervention verdict = %s", decision.InterventionVerdict)
+		}
+		if !strings.Contains(decision.Refusal, "no intervention was attempted") {
+			t.Fatalf("refusal must say nothing was attempted: %q", decision.Refusal)
+		}
+	})
+
+	t.Run("helped and did not respond", func(t *testing.T) {
+		decision, err := Decide(row(records.VerdictStalled), nil, attempt(records.OutcomeDelivered, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.Subject != SubjectAgent {
+			t.Fatalf("subject = %s, want agent", decision.Subject)
+		}
+		if decision.InterventionVerdict != InterventionDelivered {
+			t.Fatalf("intervention verdict = %s", decision.InterventionVerdict)
+		}
+		if !strings.Contains(decision.Refusal, "the agent was helped and did not respond") {
+			t.Fatalf("refusal must say the agent was helped: %q", decision.Refusal)
+		}
+	})
+
+	t.Run("never helped", func(t *testing.T) {
+		for _, outcome := range []records.InterventionOutcome{records.OutcomeRefused, records.OutcomeUndelivered} {
+			decision, err := Decide(row(records.VerdictStalled), nil, attempt(outcome, "no live instance"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decision.Subject != SubjectAttempt {
+				t.Fatalf("%s: subject = %s, want attempt", outcome, decision.Subject)
+			}
+			if decision.InterventionVerdict != InterventionFailed {
+				t.Fatalf("%s: intervention verdict = %s", outcome, decision.InterventionVerdict)
+			}
+			// The reason must be quoted verbatim, or a later reader cannot tell
+			// whether to retry.
+			if !strings.Contains(decision.Refusal, "no live instance") {
+				t.Fatalf("%s: refusal must quote the reason: %q", outcome, decision.Refusal)
+			}
+			if !strings.Contains(decision.Refusal, "the refusal is about the attempt") {
+				t.Fatalf("%s: refusal must say it is about the attempt: %q", outcome, decision.Refusal)
+			}
+		}
+	})
+}
+
+// TestInterventionNeverCountsAsProgress pins §1.4's rule: an intervention is a
+// fact about the run, not about the work, so it cannot turn a stalled verdict
+// into a working one.
+func TestInterventionNeverCountsAsProgress(t *testing.T) {
+	decision, err := Decide(row(records.VerdictStalled), alive(true), attempt(records.OutcomeDelivered, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != records.VerdictStalled {
+		t.Fatalf("verdict = %s: a delivered intervention must not change the verdict", decision.Verdict)
+	}
+}
+
 func TestSupervisorWins(t *testing.T) {
-	decision, err := Decide(row(records.VerdictWorking), alive(false))
+	decision, err := Decide(row(records.VerdictWorking), alive(false), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +162,7 @@ func TestSupervisorWins(t *testing.T) {
 }
 
 func TestNoLivenessIsDeadNotGuessed(t *testing.T) {
-	decision, err := Decide(nil, alive(true))
+	decision, err := Decide(nil, alive(true), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +178,7 @@ func TestNoLivenessIsDeadNotGuessed(t *testing.T) {
 }
 
 func TestWriterDeadIsDead(t *testing.T) {
-	decision, err := Decide(row(records.VerdictDead), nil)
+	decision, err := Decide(row(records.VerdictDead), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +190,7 @@ func TestWriterDeadIsDead(t *testing.T) {
 // TestUnknownVerdictIsRefused pins that a reader will not coerce a verdict it
 // does not know: a new value is a contract change, not a guess.
 func TestUnknownVerdictIsRefused(t *testing.T) {
-	if _, err := Decide(row("sleeping"), nil); err == nil {
+	if _, err := Decide(row("sleeping"), nil, nil); err == nil {
 		t.Fatal("an unrecognized verdict must be refused")
 	}
 }

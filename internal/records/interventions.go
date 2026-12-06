@@ -1,0 +1,168 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+package records
+
+import (
+	"fmt"
+	"strings"
+)
+
+// InterventionKind is what was attempted.
+type InterventionKind string
+
+const (
+	// InterventionNudge is the harness prompting a step that stopped checkpointing.
+	InterventionNudge InterventionKind = "nudge"
+	// InterventionSteer is a correction delivered into the running session.
+	InterventionSteer InterventionKind = "steer"
+	// InterventionInterrupt stops the turn.
+	InterventionInterrupt InterventionKind = "interrupt"
+)
+
+// Known reports whether k is a kind this contract defines.
+func (k InterventionKind) Known() bool {
+	switch k {
+	case InterventionNudge, InterventionSteer, InterventionInterrupt:
+		return true
+	}
+	return false
+}
+
+// InterventionSource is who attempted it. One record covers both, so a failure
+// is attributable without a second collection.
+type InterventionSource string
+
+const (
+	SourceHarness  InterventionSource = "harness"
+	SourceOperator InterventionSource = "operator"
+)
+
+// Known reports whether s is a source this contract defines.
+func (s InterventionSource) Known() bool {
+	switch s {
+	case SourceHarness, SourceOperator:
+		return true
+	}
+	return false
+}
+
+// DeliveryMode is the inbox mode the attempt used. A `steer` is delivered before
+// the next model call; a `queue` waits behind current work.
+type DeliveryMode string
+
+const (
+	DeliverySteer DeliveryMode = "steer"
+	DeliveryQueue DeliveryMode = "queue"
+)
+
+// Known reports whether d is a delivery mode this contract defines.
+func (d DeliveryMode) Known() bool {
+	switch d {
+	case DeliverySteer, DeliveryQueue:
+		return true
+	}
+	return false
+}
+
+// InterventionOutcome is whether the attempt reached the session.
+type InterventionOutcome string
+
+const (
+	// OutcomeDelivered means the item reached the session.
+	OutcomeDelivered InterventionOutcome = "delivered"
+	// OutcomeRefused means something declined the attempt before it reached the
+	// session: no live instance, a 409, an inbox item never accepted.
+	OutcomeRefused InterventionOutcome = "refused"
+	// OutcomeUndelivered means the attempt was accepted but never arrived.
+	OutcomeUndelivered InterventionOutcome = "undelivered"
+)
+
+// Known reports whether o is an outcome this contract defines.
+func (o InterventionOutcome) Known() bool {
+	switch o {
+	case OutcomeDelivered, OutcomeRefused, OutcomeUndelivered:
+		return true
+	}
+	return false
+}
+
+// Delivered reports whether the attempt reached the session. Every other
+// outcome means the step was never helped.
+func (o InterventionOutcome) Delivered() bool { return o == OutcomeDelivered }
+
+// Intervention is one `@interventions` row: one attempt to correct a running
+// step, recorded whatever the result.
+//
+// A refusal is a record, not an absence. An attempted intervention that never
+// arrived is the explanation for a stall that persisted, and it is
+// indistinguishable from no attempt at all unless it is written down.
+type Intervention struct {
+	Common
+	Kind        InterventionKind    `json:"kind"`
+	Source      InterventionSource  `json:"source"`
+	Delivery    DeliveryMode        `json:"delivery,omitempty"`
+	Outcome     InterventionOutcome `json:"outcome"`
+	Reason      string              `json:"reason,omitempty"`
+	InboxID     string              `json:"inboxID,omitempty"`
+	Text        string              `json:"text,omitempty"`
+	TextDigest  string              `json:"textDigest,omitempty"`
+	Interrupted bool                `json:"interrupted,omitempty"`
+}
+
+// DecodeIntervention decodes one `@interventions` row.
+//
+// The decode refuses a row whose vocabulary it does not know, and a row that
+// failed without saying why. Both are the row's defects, not the reader's
+// uncertainty: coercing a new kind into a known one, or reporting a refusal with
+// no reason, would hide exactly the fact the collection exists to preserve.
+func DecodeIntervention(raw []byte) (Intervention, error) {
+	var row Intervention
+	if err := strict(raw, &row); err != nil {
+		return Intervention{}, fmt.Errorf("decode @interventions: %w", err)
+	}
+	if !row.Kind.Known() {
+		return Intervention{}, fmt.Errorf("decode @interventions: unrecognized kind %q", row.Kind)
+	}
+	if !row.Source.Known() {
+		return Intervention{}, fmt.Errorf("decode @interventions: unrecognized source %q", row.Source)
+	}
+	if row.Delivery != "" && !row.Delivery.Known() {
+		return Intervention{}, fmt.Errorf("decode @interventions: unrecognized delivery %q", row.Delivery)
+	}
+	if !row.Outcome.Known() {
+		return Intervention{}, fmt.Errorf("decode @interventions: unrecognized outcome %q", row.Outcome)
+	}
+	if !row.Outcome.Delivered() && strings.TrimSpace(row.Reason) == "" {
+		return Intervention{}, fmt.Errorf("decode @interventions: outcome %q without a reason; a refusal must say why", row.Outcome)
+	}
+	return row, nil
+}
+
+// Validate reports the first rule the row breaks, or "" when it keeps all of
+// them. It is the check verification uses, so a defect can be reported against a
+// leaf instead of aborting the whole pass.
+func (i Intervention) Validate() string {
+	if !i.Kind.Known() {
+		return fmt.Sprintf("kind %q is not one of nudge, steer or interrupt", i.Kind)
+	}
+	if !i.Source.Known() {
+		return fmt.Sprintf("source %q is not one of harness or operator", i.Source)
+	}
+	if i.Delivery != "" && !i.Delivery.Known() {
+		return fmt.Sprintf("delivery %q is not one of steer or queue", i.Delivery)
+	}
+	if !i.Outcome.Known() {
+		return fmt.Sprintf("outcome %q is not one of delivered, refused or undelivered", i.Outcome)
+	}
+	if !i.Outcome.Delivered() && strings.TrimSpace(i.Reason) == "" {
+		return fmt.Sprintf("outcome %q carries no reason, so a later reader cannot tell whether to retry", i.Outcome)
+	}
+	if i.Text != "" && i.TextDigest == "" {
+		return "text without textDigest: the digest is the identity, the text is the explanation"
+	}
+	return ""
+}

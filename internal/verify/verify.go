@@ -52,6 +52,7 @@ const (
 	InvClassification       Invariant = "classification"
 	InvLiveTotality         Invariant = "live-totality"
 	InvNoParallelStorage    Invariant = "no-parallel-storage"
+	InvInterventions        Invariant = "interventions-recorded"
 	InvNoSecrets            Invariant = "no-secrets"
 )
 
@@ -137,6 +138,14 @@ func Run(root *registry.Root) (Report, error) {
 		Status:    Indeterminate,
 		Advisory:  true,
 		Detail:    "a reader cannot prove the absence of secrets in rows it did not write; retain the store privately and audit the writers",
+	})
+	// The invisible half of the intervention rule: an attempt that leaves no row
+	// is indistinguishable from an attempt nobody made.
+	report.Findings = append(report.Findings, Finding{
+		Invariant: InvInterventions,
+		Status:    Indeterminate,
+		Advisory:  true,
+		Detail:    "an attempt that left no row is indistinguishable from no attempt; only the writers can prove every attempt was recorded",
 	})
 
 	live, err := root.LiveLinks()
@@ -284,13 +293,50 @@ func checkLeaf(leaf *registry.Leaf) ([]Finding, error) {
 	findings = append(findings, checkLivenessCadence(leaf, rows)...)
 	findings = append(findings, checkMonotonicity(leaf, rows)...)
 	findings = append(findings, checkProvider(leaf, rows)...)
+	findings = append(findings, checkInterventions(leaf, rows)...)
 	return findings, nil
+}
+
+// checkInterventions applies the rules a recorded attempt must keep.
+//
+// Only rows that exist can be checked. That every attempt produced a row is the
+// other half of the invariant, and it is not provable from the tree at all — Run
+// reports that half as a permanent advisory so the gap is visible rather than
+// silently assumed.
+func checkInterventions(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
+	var problems []string
+	var delivered, failed int
+	for index, raw := range rows["@interventions"] {
+		var row records.Intervention
+		if err := json.Unmarshal(raw, &row); err != nil {
+			problems = append(problems, fmt.Sprintf("@interventions[%d]: %v", index, err))
+			continue
+		}
+		if detail := row.Validate(); detail != "" {
+			problems = append(problems, fmt.Sprintf("@interventions[%d]: %s", index, detail))
+		}
+		if row.Outcome.Delivered() {
+			delivered++
+		} else {
+			failed++
+		}
+	}
+	if len(problems) > 0 {
+		return []Finding{{Invariant: InvInterventions, Status: Fail, Leaf: leaf.Rel, Detail: strings.Join(problems, "; ")}}
+	}
+	if len(rows["@interventions"]) == 0 {
+		return []Finding{{Invariant: InvInterventions, Status: Pass, Leaf: leaf.Rel,
+			Detail: "no attempt recorded; every attempt that does exist keeps the rules"}}
+	}
+	return []Finding{{Invariant: InvInterventions, Status: Pass, Leaf: leaf.Rel,
+		Detail: fmt.Sprintf("%d attempt(s): %d delivered, %d that never reached the session", delivered+failed, delivered, failed)}}
 }
 
 // identityCollections are the collections whose rows must carry the full row
 // identity.
 var identityCollections = map[string]bool{
 	"@liveness": true, "@session": true, "@tools": true, "@provider": true, "@summary": true,
+	"@interventions": true,
 }
 
 func checkTotality(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {

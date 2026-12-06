@@ -59,6 +59,8 @@ func main() {
 		err = agentsCommand(os.Args[2:])
 	case "runs":
 		err = runsCommand(os.Args[2:])
+	case "interventions":
+		err = interventionsCommand(os.Args[2:])
 	case "verify":
 		err = verifyCommand(os.Args[2:])
 	case "corpus":
@@ -91,6 +93,8 @@ Usage:
   oribi check   --root DIR --issue OWNER/REPO#N        the liveness decision
   oribi agents  --root DIR [--agent NAME] [--json]     the instance index
   oribi runs    --root DIR [--run ID] [--json]         the run index
+  oribi interventions --root DIR --issue OWNER/REPO#N [--limit N] [--json]
+                                                       what was done to help
   oribi verify  --root DIR [--json]                    the writer invariants
   oribi corpus  build --out DIR                        the conformance tree
   oribi version
@@ -137,12 +141,30 @@ func conclude(leaf *registry.Leaf) (decide.Decision, error) {
 	if err != nil {
 		return decide.Decision{}, err
 	}
-	return decide.Decide(liveness, supervision)
+	// Cheapest answer first. The intervention record is read only when it can
+	// change the report: a working verdict never depends on it, so the fleet view
+	// costs one read per live instance rather than two. A stalled or dead verdict
+	// cannot be stated honestly without it.
+	decision, err := decide.Decide(liveness, supervision, nil)
+	if err != nil {
+		return decision, err
+	}
+	if decision.Verdict == records.VerdictWorking {
+		return decision, nil
+	}
+	intervention, err := leaf.LastIntervention()
+	if err != nil {
+		return decide.Decision{}, err
+	}
+	return decide.Decide(liveness, supervision, intervention)
 }
 
 func instanceOf(key string, decision decide.Decision) render.Instance {
 	instance := render.Instance{
 		Key: key, Verdict: string(decision.Verdict), Reason: string(decision.Reason), Refusal: decision.Refusal,
+		InterventionVerdict: string(decision.InterventionVerdict),
+		Subject:             string(decision.Subject),
+		Intervention:        decision.Intervention,
 	}
 	if row := decision.Liveness; row != nil {
 		instance.Issue = row.Issue
@@ -247,6 +269,9 @@ func showCommand(args []string) error {
 			return err
 		}
 		if document.Summary, err = leaf.Summary(); err != nil {
+			return err
+		}
+		if document.Interventions, err = leaf.Interventions(); err != nil {
 			return err
 		}
 		if document.Collections, err = leaf.Collections(); err != nil {
@@ -386,6 +411,56 @@ func runsCommand(args []string) error {
 		return render.WriteJSON(os.Stdout, document)
 	}
 	render.WriteIndex(os.Stdout, document, []string{"RUN", "HOST", "LEAVES", "PATHS"})
+	return nil
+}
+
+// interventionsCommand answers "what was done to help", including the attempts
+// that never arrived.
+func interventionsCommand(args []string) error {
+	flags := flag.NewFlagSet("interventions", flag.ExitOnError)
+	rootPath := rootFlag(flags)
+	issueText := flags.String("issue", "", "canonical owner/repo#number (required)")
+	limit := flags.Int("limit", 10, "print only the newest N attempts; 0 prints all")
+	jsonFlag := flags.Bool("json", false, "print a JSON document")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArgs(flags); err != nil {
+		return err
+	}
+	if *issueText == "" {
+		return errors.New("interventions requires --issue OWNER/REPO#NUMBER")
+	}
+	issue, err := address.Parse(*issueText)
+	if err != nil {
+		return err
+	}
+	root, err := openRoot(*rootPath)
+	if err != nil {
+		return err
+	}
+	leaf, found, err := root.Leaf(issue)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%s: no data for this issue", issue)
+	}
+	rows, err := leaf.Interventions()
+	if err != nil {
+		return err
+	}
+	if *limit > 0 && len(rows) > *limit {
+		rows = rows[len(rows)-*limit:]
+	}
+	document := render.Interventions{
+		Root: root.Path(), ReadAt: stamp(), Issue: issue.String(), Leaf: leaf.Rel,
+		Count: len(rows), Rows: rows,
+	}
+	if *jsonFlag {
+		return render.WriteJSON(os.Stdout, document)
+	}
+	render.WriteInterventions(os.Stdout, document)
 	return nil
 }
 

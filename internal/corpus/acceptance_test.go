@@ -59,7 +59,11 @@ func conclude(t *testing.T, leaf *registry.Leaf) decide.Decision {
 	if err != nil {
 		t.Fatalf("Supervision: %v", err)
 	}
-	decision, err := decide.Decide(liveness, supervision)
+	intervention, err := leaf.LastIntervention()
+	if err != nil {
+		t.Fatalf("LastIntervention: %v", err)
+	}
+	decision, err := decide.Decide(liveness, supervision, intervention)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -86,6 +90,12 @@ func TestEveryScenarioConcludesAsTheContractSays(t *testing.T) {
 				}
 				if scenario.Reason != "" && string(decision.Reason) != scenario.Reason {
 					t.Errorf("reason = %s, want %s", decision.Reason, scenario.Reason)
+				}
+				if scenario.Subject != "" && string(decision.Subject) != scenario.Subject {
+					t.Errorf("refusal subject = %s, want %s: %s", decision.Subject, scenario.Subject, decision.Refusal)
+				}
+				if scenario.RefusalQuotes != "" && !strings.Contains(decision.Refusal, scenario.RefusalQuotes) {
+					t.Errorf("refusal %q must contain %q", decision.Refusal, scenario.RefusalQuotes)
 				}
 			}
 
@@ -190,8 +200,8 @@ func TestLiveIsTheEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != 7 {
-		t.Fatalf("got %d links, want 7", len(links))
+	if len(links) != 10 {
+		t.Fatalf("got %d links, want 10", len(links))
 	}
 	for _, link := range links {
 		if link.Err != nil {
@@ -224,6 +234,58 @@ func TestStaleClaimSurvives(t *testing.T) {
 	}
 }
 
+// TestFailedInterventionIsQuoted is the contract's own scenario: a nudge
+// attempted against an instance that had already exited leaves a row, and the
+// step's later refusal names that row instead of reporting idleness alone.
+func TestFailedInterventionIsQuoted(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.NudgeRefused))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	interventions, err := leaf.Interventions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(interventions) != 1 {
+		t.Fatalf("got %d attempt(s), want 1", len(interventions))
+	}
+	if interventions[0].Outcome != records.OutcomeRefused {
+		t.Fatalf("outcome = %s, want refused", interventions[0].Outcome)
+	}
+
+	decision := conclude(t, leaf)
+	if decision.Subject != decide.SubjectAttempt {
+		t.Fatalf("subject = %s, want attempt", decision.Subject)
+	}
+	if decision.InterventionVerdict != decide.InterventionFailed {
+		t.Fatalf("intervention verdict = %s", decision.InterventionVerdict)
+	}
+	if strings.Contains(decision.Refusal, "the refusal is about the agent") {
+		t.Fatalf("a failed nudge must not be reported as the agent's fault: %q", decision.Refusal)
+	}
+	if !strings.Contains(decision.Refusal, interventions[0].Reason) {
+		t.Fatalf("refusal must quote %q: %q", interventions[0].Reason, decision.Refusal)
+	}
+}
+
+// TestDeliveredInterventionStillStalls pins that an intervention is a fact about
+// the run, never about the work: landing one does not renew the window.
+func TestDeliveredInterventionStillStalls(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.NudgeDelivered))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	decision := conclude(t, leaf)
+	if decision.Verdict != records.VerdictStalled {
+		t.Fatalf("verdict = %s, want stalled", decision.Verdict)
+	}
+	if decision.Subject != decide.SubjectAgent {
+		t.Fatalf("subject = %s, want agent", decision.Subject)
+	}
+}
+
 // TestIndexAnswersBothDirections pins the two index views.
 func TestIndexAnswersBothDirections(t *testing.T) {
 	root := build(t)
@@ -231,14 +293,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 12 {
-		t.Fatalf("got %d agent rows, want 12", len(agents))
+	if len(agents) != 15 {
+		t.Fatalf("got %d agent rows, want 15", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 12 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 15 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -259,8 +321,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 12 {
-		t.Fatalf("inspected %d leaves, want 12", report.Leaves)
+	if report.Leaves != 15 {
+		t.Fatalf("inspected %d leaves, want 15", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -283,10 +345,49 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 	}
 }
 
+// TestVerifyCatchesAReasonlessRefusal pins invariant 10 on the verification
+// path: an attempt that did not land and does not say why is a finding, not a
+// row to skip.
+func TestVerifyCatchesAReasonlessRefusal(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.NudgeRefused))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	path := filepath.Join(leaf.Path, "@interventions")
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(existing)
+	trailer := body[strings.LastIndex(body[:len(body)-1], "\n")+1:]
+	data := body[:len(body)-len(trailer)]
+	reasonless := `{"v":1,"srcSeq":2,"ts":"2026-12-06T02:20:00Z","issue":"ayode-institute/blesbok#14",` +
+		`"run":"r","host":"h","step":"s","instance":"i","agent":"a","kind":"steer",` +
+		`"source":"operator","outcome":"undelivered"}`
+	if err := os.WriteFile(path, []byte(data+reasonless+"\n"+trailer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst, _ := report.Worst(); worst != verify.Fail {
+		t.Fatalf("worst = %s, want fail", worst)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvInterventions && finding.Status == verify.Fail && !finding.Advisory {
+			return
+		}
+	}
+	t.Fatal("a refusal carrying no reason must be reported against its leaf")
+}
+
 // TestUnknownVerdictIsNotCoerced pins that a contract change is refused rather
 // than rendered as one of the three known verdicts.
 func TestUnknownVerdictIsNotCoerced(t *testing.T) {
-	if _, err := decide.Decide(&records.Liveness{Verdict: "paused"}, nil); err == nil {
+	if _, err := decide.Decide(&records.Liveness{Verdict: "paused"}, nil, nil); err == nil {
 		t.Fatal("an unrecognized verdict must be refused")
 	}
 }

@@ -29,8 +29,8 @@ that recorded it.
 - [Install](#install)
 - [Commands](#commands)
 - [The liveness decision](#the-liveness-decision)
+- [What was done to help](#what-was-done-to-help)
 - [What a turn ended as](#what-a-turn-ended-as)
-- [The conformance tree](#the-conformance-tree)
 - [Two contract errata](#two-contract-errata)
 - [Rules this reader keeps](#rules-this-reader-keeps)
 - [Build and validate](#build-and-validate)
@@ -44,7 +44,9 @@ agent that ever worked on it, regardless of host or date.
 
 ```
 <root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8 digits>/
-        @session  @tools  @provider  @liveness  @summary  @supervision  @pointer
+        @session  @tools  @provider  @liveness  @summary  @supervision
+        @interventions        nudges, steers and interrupts — delivered or not
+        @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
@@ -147,6 +149,25 @@ oribi agents --root /srv/registry --agent merge-reviewer
 oribi runs   --root /srv/registry --run 20261205T182655Z-7aeda88813ee614a
 ```
 
+### `oribi interventions` — what was done to help
+
+```sh
+oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1
+```
+
+```
+AT            KIND       SOURCE    OUTCOME      REASON
+00:00:00Z     nudge      harness   refused      no live instance
+
+newest: tried: nudge (harness) at 00:00:00Z — refused: no live instance —
+        the step was never helped, so the refusal is about the attempt
+```
+
+Every attempt is listed, including the ones that never arrived. An empty
+collection prints the sentence that goes with it — *nothing tried to help* —
+rather than an empty table, because that is the answer to the only question the
+collection exists to answer.
+
 ### `oribi verify` — the writer invariants
 
 ```sh
@@ -154,8 +175,8 @@ oribi verify --root /srv/registry --json
 ```
 
 Checks: one file per collection, leaf totality, monotonicity, cadence,
-classification, live totality, no parallel per-role storage. Exit `0` pass, `1`
-fail, `2` indeterminate.
+classification, live totality, no parallel per-role storage, and the intervention
+rules. Exit `0` pass, `1` fail, `2` indeterminate.
 
 A check that cannot be performed is **reported**, never omitted: an invariant
 nobody established must be visible, and it is never counted as a pass. Findings
@@ -176,6 +197,12 @@ producer implementing its own slice of the registry runs this tree through
 `oribi verify` and sees the same answers a reader sees, instead of inventing its
 own fixture.
 
+It covers: the refusal that must not happen; a silent turn; a nudge delivered and
+ignored; a nudge refused with a reason; a step nothing tried to help; the two
+opposite duties (an upstream terminal error, and a caller cancellation); the
+umbrella cross-link; a pointer to a pointer; the killed instance whose link
+survives its dead target; and a healthy leaf.
+
 ## The liveness decision
 
 Read `<leaf>/@liveness` and take the last row.
@@ -183,7 +210,7 @@ Read `<leaf>/@liveness` and take the last row.
 | Reading | Action |
 |---|---|
 | `verdict:"working"` | **Do not refuse.** Elapsed time is irrelevant; only idleness is. |
-| `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt` and every `sinceStart` counter. |
+| `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt`, every `sinceStart` counter, and what was done to help. |
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `@supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 | no `@liveness` row | Treat as dead; do not fall back to guessing. |
@@ -207,6 +234,63 @@ parts, a tool call that has merely started.
 
 An unrecognized verdict is refused rather than coerced. A reader that guesses at
 a new value reports a fiction.
+
+## What was done to help
+
+A step can be corrected while it runs: a nudge from the harness when it stops
+checkpointing, a steer from an operator, an interrupt. All three are
+**interventions**, and all three are recorded — **including the ones that
+failed**.
+
+That is not bookkeeping. A stalled step that was never helped and a stalled step
+that was helped and did not respond are different situations, and only the
+intervention record tells them apart: *silence about a failed intervention is how
+a stalled step gets mistaken for a stubborn one.*
+
+`@interventions`, one row per attempt:
+
+| field | values |
+|---|---|
+| `kind` | `nudge` \| `steer` \| `interrupt` |
+| `source` | `harness` \| `operator` |
+| `delivery` | `steer` \| `queue` |
+| `outcome` | `delivered` \| `refused` \| `undelivered` |
+| `reason` | required whenever `outcome` is not `delivered` |
+| `inboxID` | the item that carried it, when one was created |
+| `text` / `textDigest` | what the agent was told |
+
+Oribi reads the newest row before it reports idleness, and what it says depends
+on the answer:
+
+| newest row | the refusal is about |
+|---|---|
+| `outcome:"delivered"` | the **agent** — it was helped and did not respond |
+| `outcome:"refused"` / `"undelivered"` | the **attempt** — the step was never helped, and the reason is quoted |
+| no row | the **agent** — nothing tried to help |
+
+```
+refused: agent declared stalled — idle 20m0s since 00:00:00Z
+ (reasoning 2048, content 0, toolArgs 0, endedToolCalls 1, turns 1)
+ tried: nudge (harness) at 00:00:00Z — refused: no live instance — the step was
+ never helped, so the refusal is about the attempt
+```
+
+Two rules this reader enforces rather than repeats:
+
+- **An intervention never counts as progress.** It is a fact about the run, not
+  about the work: landing one does not renew the idle window and does not move
+  `progressSeq`. What renews the window is the agent's *response* to it. Oribi
+  therefore still reports `stalled` after a delivered nudge — with a different
+  refusal, not a different verdict.
+- **A refusal must say why.** A row whose outcome is not `delivered` and whose
+  reason is empty is refused at decode and reported by `verify` against its leaf,
+  because a reasonless failure leaves the next reader unable to decide whether to
+  retry or to stop retrying.
+
+`live` reads `@interventions` only for an instance whose verdict is not
+`working`. A working verdict never depends on the record, so the fleet view stays
+at one read per live leaf; a stalled or dead verdict cannot be stated honestly
+without it.
 
 ## What a turn ended as
 
@@ -253,9 +337,15 @@ cat "$ROOT/$LEAF/@liveness._last.verdict"    # EINVAL
 cat "$ROOT/$LEAF/@liveness[_last].verdict"   # the last row's verdict
 ```
 
-Oribi uses the bracket form. Any producer test written against the dot form will
-fail at the mount, and the failure will look like a missing row rather than a
-malformed path.
+This affects every dot-form read in the contract, including the newest addition:
+§5.5's instruction to "read `<leaf>/@interventions._last`" asks for a *position*,
+not for the newest attempt, and §6's query block uses the same form throughout.
+The correct reads are `@interventions[_last]` for the row and
+`@interventions[_last].outcome` for its field.
+
+Oribi uses the bracket form everywhere. Any producer test written against the
+dot form will fail at the mount, and the failure will look like a missing row
+rather than a malformed path.
 
 **2. The leaf path drops the owner, so two owners collide.** The declared
 geometry is `<project>/…/<project>-<8 digits>`, where `project` is the

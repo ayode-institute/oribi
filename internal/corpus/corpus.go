@@ -52,6 +52,9 @@ var Issues = struct {
 	PointerChainMid  int64
 	StaleLiveClaim   int64
 	Healthy          int64
+	NudgeDelivered   int64
+	NudgeRefused     int64
+	NeverHelped      int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -65,6 +68,9 @@ var Issues = struct {
 	PointerChainMid:  10,
 	StaleLiveClaim:   11,
 	Healthy:          12,
+	NudgeDelivered:   13,
+	NudgeRefused:     14,
+	NeverHelped:      15,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -90,6 +96,10 @@ type Case struct {
 	Reason string
 	// Outcome is the turn classification expected for the provider scenarios.
 	Outcome string
+	// Subject is what a stalled refusal must be about: "agent" or "attempt".
+	Subject string
+	// RefusalQuotes is a string the refusal must contain verbatim.
+	RefusalQuotes string
 }
 
 // Cases is the scenario list. It is the corpus's own documentation and the
@@ -109,6 +119,34 @@ func Cases() []Case {
 			Issue:       Issues.SilentTurn,
 			Expect:      ExpectStalled,
 			Reason:      "verdict-stalled",
+			Subject:     "agent",
+		},
+		{
+			Name:          "nudge-delivered-and-ignored",
+			Description:   "a step that was helped and did not respond: the refusal is about the agent",
+			Issue:         Issues.NudgeDelivered,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "agent",
+			RefusalQuotes: "delivered, so the agent was helped and did not respond",
+		},
+		{
+			Name:          "nudge-refused",
+			Description:   "a nudge that never arrived: the refusal is about the attempt and quotes its reason",
+			Issue:         Issues.NudgeRefused,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "attempt",
+			RefusalQuotes: "no live instance",
+		},
+		{
+			Name:          "never-helped",
+			Description:   "nothing tried to help, so the refusal is about the agent",
+			Issue:         Issues.NeverHelped,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "agent",
+			RefusalQuotes: "no intervention was attempted",
 		},
 		{
 			Name:        "upstream-error",
@@ -271,11 +309,42 @@ func Write(dir string) error {
 		}},
 	})
 
+	// §1.4 and §5.5: what was done to help, and what the refusal must then say.
+	stalled := func() *livenessRow {
+		return &livenessRow{
+			state: "thinking", progressSeq: 640, idleMs: StalledIdleMs,
+			sinceStart: map[string]int64{"reasoningChars": 2048, "contentChars": 0, "toolArgChars": 0, "endedToolCalls": 1, "turns": 1},
+			verdict:    "stalled",
+		}
+	}
+	t.leaf(Issues.NudgeDelivered, leaf{
+		liveness: stalled(),
+		session:  &sessionRow{kind: "ready"},
+		interventions: []interventionRow{{
+			kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
+			text: "You have completed 4 turns since your last checkpoint.", textDigest: "cf2691dc3f0a41b6",
+		}},
+	})
+	t.leaf(Issues.NudgeRefused, leaf{
+		liveness: stalled(),
+		session:  &sessionRow{kind: "ready"},
+		interventions: []interventionRow{{
+			kind: "nudge", source: "harness", delivery: "steer", outcome: "refused",
+			reason: "no live instance",
+			text:   "Re-read the plan and checkpoint.", textDigest: "91ab02feb5c7d118",
+		}},
+	})
+	t.leaf(Issues.NeverHelped, leaf{
+		liveness: stalled(),
+		session:  &sessionRow{kind: "ready"},
+	})
+
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
+		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -296,6 +365,9 @@ func Write(dir string) error {
 	t.live(Issues.NoLiveness, true)
 	t.live(Issues.StaleLiveClaim, true)
 	t.live(Issues.Healthy, true)
+	t.live(Issues.NudgeDelivered, true)
+	t.live(Issues.NudgeRefused, true)
+	t.live(Issues.NeverHelped, true)
 
 	return t.flush(dir)
 }
@@ -307,6 +379,7 @@ func allLeafRels() []string {
 		leafRel(Issues.SilentTurn), leafRel(Issues.UpstreamError), leafRel(Issues.CallerCancel),
 		leafRel(Issues.SupervisorGone), leafRel(Issues.NoLiveness), leafRel(Issues.PointerChainHead),
 		leafRel(Issues.PointerChainMid), leafRel(Issues.StaleLiveClaim), leafRel(Issues.Healthy),
+		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
 	}
 }
 
@@ -345,9 +418,23 @@ type leaf struct {
 	supervision *supervisionRow
 	summary     *summaryRow
 	provider    []any
+	// interventions are the attempts to correct this step, in issue order.
+	interventions []interventionRow
 	// history is the number of preceding `@liveness` rows to write, ten seconds
 	// apart, so the cadence rule is exercised rather than assumed.
 	history int
+}
+
+// interventionRow is one attempt to correct a running step.
+type interventionRow struct {
+	kind        string
+	source      string
+	delivery    string
+	outcome     string
+	reason      string
+	text        string
+	textDigest  string
+	interrupted bool
 }
 
 // tree accumulates rows per file and writes them with the store's metadata
@@ -452,6 +539,26 @@ func (t *tree) leaf(number int64, rows leaf) {
 	}
 	for _, row := range rows.provider {
 		t.add(filepath.Join(rel, "@provider"), merge(common(step), row.(map[string]any)))
+	}
+	for _, attempt := range rows.interventions {
+		intervention := map[string]any{
+			"kind": attempt.kind, "source": attempt.source, "outcome": attempt.outcome,
+			"interrupted": attempt.interrupted,
+		}
+		if attempt.delivery != "" {
+			intervention["delivery"] = attempt.delivery
+		}
+		if attempt.reason != "" {
+			intervention["reason"] = attempt.reason
+		}
+		if attempt.text != "" {
+			intervention["text"] = attempt.text
+			intervention["textDigest"] = attempt.textDigest
+		}
+		if attempt.text != "" {
+			intervention["inboxID"] = "msg_corpus_" + attempt.kind
+		}
+		t.add(filepath.Join(rel, "@interventions"), merge(common(step), intervention))
 	}
 }
 
