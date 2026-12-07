@@ -272,14 +272,14 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 22:11:35 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 22:34:40 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 21.2% █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 91.9% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 53.3% █████████████████████████████████░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 432 (5s)        [·················································█] | Disk    [Unavailable                                                          ]
-Load 4.2/3.6/3.5 (5s)     [·················································█] |                                                                                
+Memory  [ 24.2% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 90.1% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 53.9% █████████████████████████████████░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 438/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 4.7/3.6/3.2 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
+KB/s unavailable          [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
-13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        |                                                                                
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
 stalled     20m0s   thinking    blesbok-00000003                               | agent     implementer · step-2 · 063005s000000Z-500002                
 dead        0s      thinking    blesbok-00000006                               | verdict   working (verdict-working)                                            
@@ -308,14 +308,14 @@ stalled     20m0s   idle        blesbok-00000018                               |
 |---|---|---|
 | 1 | title, root and read state | (spans both) |
 | 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` |
-| 5 | process-count history | `Disk` |
-| 6 | load history | blank |
-| 7 | column headings | `SELECTED DETAILS` |
-| 8 | verdict tally | blank |
+| 5 | process-count history | `Disk` gauge |
+| 6 | load history | disk-busy history |
+| 7 | machine-total KB/s band | verdict tally |
+| 8 | column headings — the title bar | `SELECTED DETAILS` |
 | 9 … | the live instances | the selected instance's record |
 | last | control legend | |
 
-Row 7 is the panes' **title bar**: black text on a cyan background, one style
+Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across both panes and the divider, so the two halves cannot come out different
 colours. Like the selection marker it is an SGR attribute, so `--no-color`
 renders it as plain text; the focused pane is named in the control legend rather
@@ -326,6 +326,18 @@ The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
 screen renders exactly one line, `Unable to render with screen width < 143
 characters`, and the board returns as soon as the terminal is wide enough again.
+
+Every chart states its scale in its label, and is drawn on that fixed scale so a
+column's height means a value rather than a position in whatever the window
+happens to contain: processes against 1000, load against the logical CPU count,
+disk busy against 100%, and the byte rate against 0–4000 KB/s. A busier interval
+clips at the top instead of rescaling its neighbours.
+
+The byte band is the **machine total**: receive plus transmit bytes summed across
+every interface including loopback, sampled every ten seconds and converted to
+KB/s (1000 bytes per KB) over the elapsed interval. The first sample only sets a
+baseline, and a counter that moved backwards — an interface reset — records no
+rate rather than a negative one.
 
 Host metrics are **whole local host** metrics, and they stay live when the
 registry is stale or unreadable — an unreadable registry marks the view `STALE`

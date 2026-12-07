@@ -7,6 +7,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,17 +87,17 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
 		t.Errorf("row 2 = %q", rows[1])
 	}
-	if !strings.Contains(rows[4], "Processes 421 (5s)") || !strings.Contains(rows[4], "Disk") {
+	if !strings.Contains(rows[4], "Processes 421/1000 (5s)") || !strings.Contains(rows[4], "Disk") {
 		t.Errorf("row 5 = %q", rows[4])
 	}
-	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 (5s)") {
-		t.Errorf("row 6 = %q", rows[5])
+	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 /") || !strings.Contains(rows[5], "Disk 33.0% (5s)") {
+		t.Errorf("row 6 = %q, want the load chart and the disk history", rows[5])
 	}
-	if !strings.Contains(rows[6], "VERDICT") || !strings.Contains(rows[6], "SELECTED DETAILS") {
-		t.Errorf("row 7 = %q", rows[6])
+	if !strings.Contains(rows[6], "KB/s") {
+		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
-	if !strings.Contains(rows[7], "3 live") || !strings.Contains(rows[7], "1 stalled") {
-		t.Errorf("row 8 = %q", rows[7])
+	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") {
+		t.Errorf("row 8 = %q, want the title bar", rows[7])
 	}
 	// The body starts at row 9 and the legend is the last row.
 	if !strings.Contains(rows[8], "blesbok-00000002") {
@@ -110,7 +112,7 @@ func TestHeaderBandLayout(t *testing.T) {
 // band across both panes when colour is on, and plain text when it is off.
 func TestRowSevenIsTheTitleBar(t *testing.T) {
 	const width, height = 160, 30
-	const row = 6 // row 7 of the screen
+	const row = 7 // row 8 of the screen
 	colour := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), true))
 	plain := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
 
@@ -165,12 +167,48 @@ func TestGaugeCarriesTheSharedMarks(t *testing.T) {
 func TestHistoryDotsAreGaps(t *testing.T) {
 	now := time.Now()
 	slot := now.UnixNano() / int64(historyInterval)
-	graph := historyGraph([]historySample{{slot: slot, value: 4, valid: true}}, 5, now)
+	graph := historyGraph([]historySample{{slot: slot, value: 4, valid: true}}, 5, now, 0, historyInterval)
 	if !strings.HasSuffix(graph, "█") {
 		t.Fatalf("graph = %q, want the newest bucket filled", graph)
 	}
 	if strings.Count(graph, "·") != 4 {
 		t.Fatalf("graph = %q, want four gaps", graph)
+	}
+}
+
+// TestFixedScaleMeansAValue pins that a chart with a ceiling maps height to a
+// value, rather than rescaling to whatever the window happens to contain.
+func TestFixedScaleMeansAValue(t *testing.T) {
+	now := time.Now()
+	slot := now.UnixNano() / int64(historyInterval)
+	half := historyGraph([]historySample{{slot: slot, value: 500, valid: true}}, 1, now, 1000, historyInterval)
+	if half != "▄" {
+		t.Fatalf("500 of a 1000 ceiling = %q, want the middle level", half)
+	}
+	// The same value with no ceiling fills the bar, which is why a chart that has
+	// a natural maximum must state it.
+	relative := historyGraph([]historySample{{slot: slot, value: 500, valid: true}}, 1, now, 0, historyInterval)
+	if relative != "█" {
+		t.Fatalf("window-relative 500 = %q, want the top level", relative)
+	}
+}
+
+// TestNetDevTotalSumsEveryInterface pins the machine-total byte counter.
+func TestNetDevTotalSumsEveryInterface(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dev")
+	body := "Inter-|   Receive                                                |  Transmit\n" +
+		" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n" +
+		"    lo:    1000       5    0    0    0     0          0         0     2000       5    0    0    0     0       0          0\n" +
+		"  eth0:    3000       9    0    0    0     0          0         0     4000       9    0    0    0     0       0          0\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	total, ok := readNetDevTotal(path)
+	if !ok {
+		t.Fatal("readNetDevTotal reported no interfaces")
+	}
+	if total != 10000 {
+		t.Fatalf("total = %d, want rx+tx across both interfaces = 10000", total)
 	}
 }
 

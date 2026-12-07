@@ -254,28 +254,37 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 	if stats.SwapKnown && stats.SwapTotal == 0 {
 		swap = "no swap configured"
 	}
+	// Each chart states its scale in its label, so a height can be read as a value.
 	process := "Processes unavailable"
 	if stats.Processes != nil {
-		process = fmt.Sprintf("Processes %d (5s)", *stats.Processes)
+		process = fmt.Sprintf("Processes %d/%d (5s)", *stats.Processes, int(processCeiling))
 	}
 	load := "Load unavailable"
 	if stats.Load != nil {
-		load = fmt.Sprintf("Load %.1f/%.1f/%.1f (5s)", stats.Load[0], stats.Load[1], stats.Load[2])
+		load = fmt.Sprintf("Load %.1f/%.1f/%.1f /%d (5s)", stats.Load[0], stats.Load[1], stats.Load[2], cpuCount())
+	}
+	disk := "Disk unavailable"
+	if stats.Disk != nil {
+		disk = fmt.Sprintf("Disk %.1f%% (5s)", math.Floor(*stats.Disk*10)/10)
+	}
+	network := "KB/s unavailable"
+	if kbs, ok := sampler.lastNetwork(); ok {
+		network = fmt.Sprintf("KB/s %d/%d (10s)", int(kbs), networkCeilingKB)
 	}
 	// Row 7 is the panes' title bar: one continuous inverse bar across both
 	// panes, with the focused pane's heading bold inside it. The bar is an SGR
 	// attribute, so it is gated on colour exactly as the selection marker is.
-	tallyHeading := cyanStyle
-	blank := line("", right)
 	return []string{
 		style(line(title, width), titleStyle, colour),
 		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
 		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), colour),
 		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
-		headerRow(historyLine(process, sampler.processes, now, left), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
-		headerRow(historyLine(load, sampler.loads, now, left), blank, cyanStyle, "", colour),
+		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
+		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, right, 100, historyInterval), cyanStyle, cyanStyle, colour),
+		// The machine-total byte band: full left half, its own ten-second cadence and
+		// fixed scale, so a column's height is a rate.
+		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
 		titleBarRow(columnHeading(left), line("SELECTED DETAILS", right), colour),
-		headerRow(line(m.tally(), left), blank, tallyHeading, "", colour),
 	}
 }
 
@@ -448,11 +457,14 @@ func gaugeTicks(barWidth int) []int {
 }
 
 // historyLine renders a labelled history graph.
-func historyLine(label string, history []historySample, now time.Time, width int) string {
+//
+// maximum is the chart's fixed scale, or zero for a window-relative one, and
+// slot is the bucket the history was recorded in.
+func historyLine(label string, history []historySample, now time.Time, width int, maximum float64, slot time.Duration) string {
 	prefix := line(label, historyStart)
 	inner := width - historyStart - 2
 	if inner < 0 {
 		return line(prefix, width)
 	}
-	return prefix + "[" + historyGraph(history, inner, now) + "]"
+	return prefix + "[" + historyGraph(history, inner, now, maximum, slot) + "]"
 }

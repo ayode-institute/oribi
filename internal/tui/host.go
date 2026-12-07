@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,6 +34,19 @@ const (
 // historyStart is the column the history graph begins at, so the process and
 // load labels line up with each other.
 const historyStart = 26
+
+// networkInterval is the cadence of the machine-total byte counter: a ten second
+// sample, so the rate is not dominated by a single burst.
+const networkInterval = 10 * time.Second
+
+// networkCeilingKB is the byte chart's fixed scale in KB/s: the whole bar spans
+// zero to four megabytes a second, and a busier interval clips at the top.
+const networkCeilingKB = 4000
+
+// processCeiling is the process chart's fixed scale. A fixed ceiling makes a
+// column's height mean a count, so a steady profile does not render as though
+// the host were saturated.
+const processCeiling = 1000
 
 // historySample is one observation in one five-second bucket.
 type historySample struct {
@@ -71,7 +85,13 @@ type hostSampler struct {
 	haveCPU   bool
 	processes []historySample
 	loads     []historySample
+	disks     []historySample
+	nets      []historySample
 	disk      diskSampler
+
+	netLastBytes uint64
+	netLastAt    time.Time
+	netHave      bool
 }
 
 func (s *hostSampler) clock() time.Time {
@@ -235,8 +255,89 @@ func (s *hostSampler) recordHistory(stats hostStats, at time.Time) {
 	if stats.Load != nil {
 		load.value, load.valid = stats.Load[0], true
 	}
+	disk := historySample{slot: slot}
+	if stats.Disk != nil {
+		disk.value, disk.valid = *stats.Disk, true
+	}
 	s.processes = appendHistory(s.processes, process)
 	s.loads = appendHistory(s.loads, load)
+	s.disks = appendHistory(s.disks, disk)
+	s.recordNetwork(at, filepath.Join(s.procRoot(), "net", "dev"))
+}
+
+// recordNetwork samples the machine-total byte counters and stores the rate in
+// KB/s (1000 bytes per KB) on a ten-second slot.
+//
+// The first sample only sets the baseline. A counter that went backwards — an
+// interface reset — records no rate rather than a negative one, and the bucket
+// already recorded is not rewritten, so the interval a column spans stays ten
+// seconds.
+func (s *hostSampler) recordNetwork(at time.Time, path string) {
+	total, ok := readNetDevTotal(path)
+	if !ok {
+		return
+	}
+	slot := at.UnixNano() / int64(networkInterval)
+	if s.netHave && total >= s.netLastBytes && len(s.nets) > 0 && s.nets[len(s.nets)-1].slot == slot {
+		return
+	}
+	sample := historySample{slot: slot}
+	if s.netHave && total >= s.netLastBytes {
+		if elapsed := at.Sub(s.netLastAt).Seconds(); elapsed > 0 {
+			sample.value = float64(total-s.netLastBytes) / 1000 / elapsed
+			sample.valid = true
+		}
+	}
+	s.nets = appendHistory(s.nets, sample)
+	s.netLastBytes, s.netLastAt, s.netHave = total, at, true
+}
+
+// lastNetwork is the newest recorded rate, for the chart's label.
+func (s *hostSampler) lastNetwork() (float64, bool) {
+	for index := len(s.nets) - 1; index >= 0; index-- {
+		if s.nets[index].valid {
+			return s.nets[index].value, true
+		}
+	}
+	return 0, false
+}
+
+// readNetDevTotal sums rx and tx bytes across every interface, loopback
+// included, so the chart is a machine total rather than one interface's traffic.
+func readNetDevTotal(path string) (uint64, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var total uint64
+	found := false
+	for _, row := range strings.Split(string(data), "\n") {
+		colon := strings.IndexByte(row, ':')
+		if colon < 0 {
+			continue
+		}
+		fields := strings.Fields(row[colon+1:])
+		if len(fields) < 9 {
+			continue
+		}
+		rx, rxErr := strconv.ParseUint(fields[0], 10, 64)
+		tx, txErr := strconv.ParseUint(fields[8], 10, 64)
+		if rxErr != nil || txErr != nil {
+			continue
+		}
+		total += rx + tx
+		found = true
+	}
+	return total, found
+}
+
+// cpuCount is the load chart's denominator: the number of logical CPUs, the
+// unit a load average is conventionally expressed in.
+func cpuCount() int {
+	if n := runtime.NumCPU(); n > 0 {
+		return n
+	}
+	return 1
 }
 
 func parseHostCPU(input string) (uint64, uint64, bool) {
@@ -306,19 +407,27 @@ func parseHostLoad(input string) ([3]float64, bool) {
 	return values, true
 }
 
-// historyGraph emits exactly one cell per five-second bucket; the rightmost is
-// the current bucket. Missing or failed samples are dots, never repeated values.
-// The vertical scale is relative to the greatest value in the visible window.
-func historyGraph(samples []historySample, width int, now time.Time) string {
+// historyGraph emits exactly one cell per bucket; the rightmost is the current
+// bucket. Missing or failed samples are dots, never repeated values.
+//
+// A positive maximum is a FIXED scale, so a column's height means a value; zero
+// scales to the greatest value in the visible window, which is right only for a
+// chart with no natural ceiling.
+func historyGraph(samples []historySample, width int, now time.Time, maximum float64, slot time.Duration) string {
 	if width <= 0 {
 		return ""
 	}
-	end := now.UnixNano() / int64(historyInterval)
+	step := int64(slot)
+	if step <= 0 {
+		step = int64(historyInterval)
+	}
+	end := now.UnixNano() / step
 	start := end - int64(width) + 1
-	maximum := 0.0
-	for _, sample := range samples {
-		if sample.valid && sample.slot >= start && sample.slot <= end && sample.value > maximum {
-			maximum = sample.value
+	if maximum <= 0 {
+		for _, sample := range samples {
+			if sample.valid && sample.slot >= start && sample.slot <= end && sample.value > maximum {
+				maximum = sample.value
+			}
 		}
 	}
 	levels := []rune("▁▂▃▄▅▆▇█")
