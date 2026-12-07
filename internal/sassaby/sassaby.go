@@ -180,6 +180,22 @@ func All(virtual string) ([]Row, error) {
 	return rows, nil
 }
 
+// SelectorsServed reports whether the store serves selector paths for a
+// collection, which is what distinguishes a mount from a plain directory holding
+// the same bytes.
+//
+// A caller uses it to choose a bounded selector scan over a whole-file read.
+// Choosing the scan on a directory would read the whole file once per step, and
+// that is worse than the read it was meant to replace.
+func SelectorsServed(virtual string) bool {
+	for _, probe := range []string{"[_last]", "._count"} {
+		if _, err := os.Lstat(virtual + probe); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Exists reports whether a collection is present at all, without reading it.
 func Exists(virtual string) (bool, error) {
 	_, err := os.Lstat(virtual)

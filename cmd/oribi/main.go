@@ -288,8 +288,13 @@ func liveCommand(args []string) error {
 // reviewed and diffed without an interactive session.
 func printOneFrame(root *registry.Root, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
-	rows, readAt, failure := liveRows(root)
-	model.Rows, model.ReadAt, model.Err = rows, readAt, failure
+	state := readLive(root)
+	model.Rows, model.ReadAt = state.rowsOf(), time.Now().UTC()
+	if state.err != nil {
+		model.Err = state.err.Error()
+	} else if len(model.Rows) > 0 {
+		model.Details = state.detailsOf(model.Rows[0].Key)
+	}
 	fmt.Println(model.Frame(160, 30, !noColour))
 	return nil
 }
@@ -297,36 +302,75 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 // runTUI hands the live view to the terminal, refreshing it on the interval.
 func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
-	return tui.Run(model, func() ([]tui.Row, time.Time, string) {
-		return liveRows(root)
-	}, interval, noColour)
+	var current liveState
+	refresh := func() ([]tui.Row, time.Time, string) {
+		current = readLive(root)
+		readAt := time.Now().UTC()
+		if current.err != nil {
+			// The previous rows are kept: an unreadable registry is not an empty
+			// fleet, and the title marks the view stale.
+			return nil, readAt, current.err.Error()
+		}
+		return current.rowsOf(), readAt, ""
+	}
+	return tui.Run(model, refresh, current.detailsOf, interval, noColour)
 }
 
-// liveRows reads the registry and returns the rows the interactive view shows.
+// liveState is one read of the live view: the concluded rows, and the leaves and
+// instances they came from, so the selected row's record can be read without
+// reading every leaf.
+type liveState struct {
+	document  render.Live
+	leaves    map[string]*registry.Leaf
+	instances map[string]render.Instance
+	err       error
+}
+
+// readLive reads every live link and concludes about it.
 //
-// An unreadable registry returns no rows and the failure, so the view keeps its
-// previous rows and marks itself stale rather than reporting an empty fleet.
-func liveRows(root *registry.Root) ([]tui.Row, time.Time, string) {
-	readAt := time.Now().UTC()
+// It reads only what the tree shows: the liveness row, the supervisor row, and —
+// for a leaf whose verdict is not working — the intervention collection. A leaf
+// whose verdict is working never pays for the rest.
+func readLive(root *registry.Root) liveState {
 	document, leaves, err := scanLive(root)
-	if err != nil {
-		return nil, readAt, err.Error()
-	}
-	rows := make([]tui.Row, 0, len(document.Instances))
+	state := liveState{document: document, leaves: leaves, err: err, instances: map[string]render.Instance{}}
 	for _, instance := range document.Instances {
-		row := tui.Row{
+		state.instances[instance.Key] = instance
+	}
+	return state
+}
+
+// rowsOf renders the tree rows.
+func (s liveState) rowsOf() []tui.Row {
+	rows := make([]tui.Row, 0, len(s.document.Instances))
+	for _, instance := range s.document.Instances {
+		rows = append(rows, tui.Row{
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Idle: instance.Idle, State: instance.State,
 			Agent: instance.Agent, Step: instance.Step,
-		}
-		if leaf := leaves[instance.Key]; leaf != nil {
-			row.Details = describeLeaf(leaf, instance)
-		} else if instance.Error != "" {
-			row.Details = []string{"unreadable: " + instance.Error}
-		}
-		rows = append(rows, row)
+		})
 	}
-	return rows, readAt, ""
+	return rows
+}
+
+// detailsOf renders one instance's record for the details pane. Only the
+// selected row is ever asked for.
+func (s liveState) detailsOf(key string) []string {
+	if key == "" {
+		return nil
+	}
+	instance, known := s.instances[key]
+	if !known {
+		return nil
+	}
+	leaf := s.leaves[key]
+	if leaf == nil {
+		if instance.Error != "" {
+			return []string{"unreadable: " + instance.Error}
+		}
+		return nil
+	}
+	return describeLeaf(leaf, instance)
 }
 
 // describeLeaf renders one instance's record for the details pane. It reads the

@@ -58,6 +58,9 @@ const (
 	cyanStyle   = "\x1b[36m"
 	boldStyle   = "\x1b[1m"
 	selectStyle = "\x1b[7m"
+	// titleBarStyle is black on cyan: the pane title bar is one bar with one
+	// colour, not two cells that happen to be inverted.
+	titleBarStyle = "\x1b[30;46m"
 )
 
 // unavailableText is the single placeholder for a gauge with no value. It is
@@ -73,8 +76,6 @@ type Row struct {
 	State   string
 	Agent   string
 	Step    string
-	// Details is the record shown in the right pane when this row is selected.
-	Details []string
 }
 
 // Model is the whole view state. It is a value the caller owns and the renderer
@@ -89,6 +90,10 @@ type Model struct {
 	Err string
 	// Rows are the live instances.
 	Rows []Row
+	// Details are the selected row's detail lines. They are loaded for the
+	// selection only, never for every row: a details pane shows one record, and
+	// reading every leaf to fill the other rows is work no one sees.
+	Details []string
 	// Selected is the index of the highlighted row.
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the two panes.
@@ -143,24 +148,18 @@ func headerRow(left, right, leftStyle, rightStyle string, colour bool) string {
 	return style(left, leftStyle, colour) + " | " + style(right, rightStyle, colour)
 }
 
-// inverseRow renders one header row as a single continuous inverse bar.
+// titleBarRow renders one header row as a single continuous title bar: black
+// text on a cyan background across both cells and the divider.
 //
-// Each cell resets and re-applies the bar's attributes rather than nesting a
-// style inside another: an inner reset would cancel the inverse from that point
-// on and leave the row half-banded. Focus is marked with bold inside the bar,
-// because a second colour cannot be distinguished against it.
-func inverseRow(left, right string, leftStrong, rightStrong, colour bool) string {
+// One style covers the whole row, so the two halves cannot come out different
+// colours. Focus is not marked on the bar — an attribute that changes the text
+// colour would break the one thing the bar is for — and is reported by the
+// control legend instead.
+func titleBarRow(left, right string, colour bool) string {
 	if !colour {
 		return left + " | " + right
 	}
-	cell := func(text string, strong bool) string {
-		escape := selectStyle
-		if strong {
-			escape += boldStyle
-		}
-		return escape + text + resetStyle
-	}
-	return cell(left, leftStrong) + selectStyle + " | " + resetStyle + cell(right, rightStrong)
+	return titleBarStyle + left + " | " + right + resetStyle
 }
 
 // treeWidth splits the screen into the two panes.
@@ -275,7 +274,7 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
 		headerRow(historyLine(process, sampler.processes, now, left), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
 		headerRow(historyLine(load, sampler.loads, now, left), blank, cyanStyle, "", colour),
-		inverseRow(columnHeading(left), line("SELECTED DETAILS", right), !m.DetailFocus, m.DetailFocus, colour),
+		titleBarRow(columnHeading(left), line("SELECTED DETAILS", right), colour),
 		headerRow(line(m.tally(), left), blank, tallyHeading, "", colour),
 	}
 }
@@ -309,7 +308,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 
 	var details []string
 	if len(m.Rows) > 0 {
-		details = wrapDetails(m.Rows[m.Selected].Details, right)
+		details = wrapDetails(m.Details, right)
 	}
 	maxDetail := len(details) - rows
 	if maxDetail < 0 {

@@ -313,13 +313,34 @@ func (l *Leaf) Summary() (*records.Summary, error) {
 	return &decoded, nil
 }
 
+// finishScanBudget bounds how far back a selector scan looks for a finish row.
+// A turn writes one finish row and then deltas for the next, so the newest
+// finish is always within a handful of rows; the budget exists so a pathological
+// log cannot turn one read into a hundred.
+const finishScanBudget = 64
+
 // LastProviderFinish returns the last `@provider` row whose kind is `finish`.
 //
 // The last row is not necessarily a finish row: mid-turn it is the newest delta,
 // whose `chars` is an integer rather than a class triple. Reading the last row
 // and calling it a finish is the mistake the contract warns about explicitly.
+//
+// Where the store serves selectors, the scan walks back from the end and stops at
+// the first finish row, so a long log costs a few rows rather than the whole
+// collection. Nowhere else is a whole-file read; a plain directory has no random
+// access to offer, so it is read once and scanned forward.
 func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
-	rows, err := sassaby.All(filepath.Join(l.Path, "@provider"))
+	path := filepath.Join(l.Path, "@provider")
+	if sassaby.SelectorsServed(path) {
+		finish, found, err := lastFinishBySelector(path)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return finish, nil
+		}
+	}
+	rows, err := sassaby.All(path)
 	if err != nil {
 		if errors.Is(err, sassaby.ErrNoRecord) {
 			return nil, nil
@@ -338,6 +359,35 @@ func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
 		}
 	}
 	return finished, nil
+}
+
+// lastFinishBySelector walks back from the newest row until it finds a finish
+// row, or exhausts the budget.
+func lastFinishBySelector(path string) (*records.Provider, bool, error) {
+	total, err := sassaby.Count(path)
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	for index := total - 1; index >= 0 && index >= total-finishScanBudget; index-- {
+		row, err := sassaby.At(path, index)
+		if err != nil {
+			if errors.Is(err, sassaby.ErrNoRecord) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		decoded, err := records.DecodeProvider(row.Bytes)
+		if err != nil {
+			return nil, false, err
+		}
+		if decoded.Kind == records.ProviderFinish {
+			return &decoded, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 // Interventions returns every `@interventions` row in file order, and whether

@@ -226,3 +226,44 @@ func zeros() string {
 	const hex = "0000000000000000000000000000000000000000000000000000000000000000"
 	return hex
 }
+
+// TestLastProviderFinishUsesSelectors pins that a mounted collection is scanned
+// from the end rather than read whole. The whole file here is unreadable, so a
+// reader that fell back to it would fail: finding the finish row proves the
+// selector path was taken.
+func TestLastProviderFinishUsesSelectors(t *testing.T) {
+	leaf := &Leaf{Path: t.TempDir(), Rel: "proj/00/00/00/01/proj-00000001"}
+	// The whole-file read would refuse this: no metadata trailer.
+	if err := os.WriteFile(filepath.Join(leaf.Path, "@provider"), []byte("{\"v\":1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(leaf.Path, "@provider._count"), "3")
+	write(t, filepath.Join(leaf.Path, "@provider[2]"),
+		`{"v":1,"kind":"finish","reqId":"gen","chars":{"reasoning":0,"content":0,"toolArgs":0},"terminal":{"kind":"stop","source":"upstream"}}`)
+
+	finish, err := leaf.LastProviderFinish()
+	if err != nil {
+		t.Fatalf("LastProviderFinish: %v", err)
+	}
+	if finish == nil {
+		t.Fatal("expected the finish row from the selector scan")
+	}
+	if finish.ReqID != "gen" {
+		t.Fatalf("reqId = %q", finish.ReqID)
+	}
+}
+
+// TestLastProviderFinishBudgetIsBounded pins that the scan stops at its budget
+// and falls back, rather than walking an unbounded log.
+func TestLastProviderFinishBudgetIsBounded(t *testing.T) {
+	leaf := &Leaf{Path: t.TempDir(), Rel: "proj/00/00/00/01/proj-00000001"}
+	write(t, filepath.Join(leaf.Path, "@provider._count"), "1000")
+	// Only a far-past row exists; the budget cannot reach it, and the whole file
+	// is unreadable, so the reader reports that rather than inventing an answer.
+	if err := os.WriteFile(filepath.Join(leaf.Path, "@provider"), []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.LastProviderFinish(); err == nil {
+		t.Fatal("an out-of-budget scan must fall back to the whole file, and report why it could not read it")
+	}
+}

@@ -29,10 +29,11 @@ func testModel() *Model {
 		Root:   "/srv/registry",
 		ReadAt: time.Date(2026, 12, 7, 21, 50, 12, 0, time.UTC),
 		Rows: []Row{
-			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", State: "tool_input", Details: []string{"issue     ayode-institute/blesbok#2"}},
-			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking", Details: []string{"refused: agent declared stalled"}},
+			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", State: "tool_input"},
+			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking"},
 			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", State: "-"},
 		},
+		Details: []string{"issue     ayode-institute/blesbok#2"},
 	}
 }
 
@@ -105,16 +106,23 @@ func TestHeaderBandLayout(t *testing.T) {
 	}
 }
 
-// TestRowSevenIsTheInverseTitleBar pins that the pane title bar is one inverse
+// TestRowSevenIsTheTitleBar pins that the pane title bar is one black-on-cyan
 // band across both panes when colour is on, and plain text when it is off.
-func TestRowSevenIsTheInverseTitleBar(t *testing.T) {
+func TestRowSevenIsTheTitleBar(t *testing.T) {
 	const width, height = 160, 30
 	const row = 6 // row 7 of the screen
 	colour := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), true))
 	plain := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	if !strings.Contains(colour[row], selectStyle) {
-		t.Fatalf("row 7 is not inverse: %q", colour[row])
+	if !strings.Contains(colour[row], titleBarStyle) {
+		t.Fatalf("row 7 is not the title bar style: %q", colour[row])
+	}
+	if strings.Contains(colour[row], selectStyle) {
+		t.Fatalf("the title bar must not use reverse video: %q", colour[row])
+	}
+	// One style for the whole row: no second colour can split it in half.
+	if got := strings.Count(colour[row], "\x1b["); got != 2 {
+		t.Fatalf("row 7 carries %d escape sequences, want exactly the open and the reset: %q", got, colour[row])
 	}
 	if strings.Contains(plain[row], "\x1b[") {
 		t.Fatalf("row 7 carries an escape with colour disabled: %q", plain[row])
@@ -125,9 +133,9 @@ func TestRowSevenIsTheInverseTitleBar(t *testing.T) {
 	if strings.Contains(colour[row], cyanStyle) {
 		t.Fatalf("the title bar must not also be cyan: %q", colour[row])
 	}
-	// The bar spans both panes: the divider is inside it too.
-	if !strings.Contains(colour[row], selectStyle+" | ") {
-		t.Fatalf("the divider is outside the bar: %q", colour[row])
+	// The bar spans both panes: the divider is inside it too, sharing the style.
+	if !strings.Contains(colour[row], " | ") {
+		t.Fatalf("row 7 has no divider: %q", colour[row])
 	}
 }
 

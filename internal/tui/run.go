@@ -25,12 +25,19 @@ var ErrNotATerminal = errors.New("the interactive view requires a terminal on st
 // an error is reported alongside whatever could still be read.
 type Refresh func() (rows []Row, readAt time.Time, failure string)
 
+// Details reads one instance's record for the details pane.
+//
+// It is called for the SELECTION only — once when the view starts, and again
+// whenever the selection moves. Filling it for every row would read every leaf
+// for a pane that shows one of them.
+type Details func(key string) []string
+
 // Run owns the terminal until the user quits or the input closes.
 //
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -58,6 +65,7 @@ func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) e
 	apply := func() {
 		rows, readAt, failure := refresh()
 		model.Rows, model.ReadAt, model.Err = rows, readAt, failure
+		reloadDetails(model, details)
 	}
 	apply()
 
@@ -69,6 +77,11 @@ func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) e
 	defer hostTicker.Stop()
 	historyTicker := time.NewTicker(historyInterval)
 	defer historyTicker.Stop()
+	// The CPU percentage is a delta between two readings, so a single sample on
+	// the draw path can only ever say "warming up". One early second reading
+	// makes the gauge live almost immediately, without delaying the first frame:
+	// the frame is drawn before this fires.
+	cpuPrime := time.After(cpuPrimeDelay)
 
 	draw := func() {
 		width, height, sizeErr := term.GetSize(int(os.Stdout.Fd()))
@@ -83,6 +96,8 @@ func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) e
 		select {
 		case <-refreshTicker.C:
 			apply()
+		case <-cpuPrime:
+			stats = sampler.sample()
 		case <-hostTicker.C:
 			stats = sampler.sample()
 		case <-historyTicker.C:
@@ -92,11 +107,15 @@ func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) e
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
+			was := model.SelectedKey()
 			if !model.key(key) {
 				return nil
 			}
-			if key == "refresh" {
+			switch {
+			case key == "refresh":
 				apply()
+			case model.SelectedKey() != was:
+				reloadDetails(model, details)
 			}
 		case received := <-interrupt:
 			if received != syscall.SIGWINCH {
@@ -109,6 +128,23 @@ func Run(model *Model, refresh Refresh, interval time.Duration, noColour bool) e
 
 // defaultInterval is the registry refresh interval when none is given.
 const defaultInterval = 15 * time.Second
+
+// cpuPrimeDelay is how long after the first frame the second CPU reading is
+// taken, so the gauge stops reporting "warming up" without holding up the paint.
+const cpuPrimeDelay = 200 * time.Millisecond
+
+// reloadDetails loads the selected instance's record, and clears the pane when
+// nothing is selected.
+func reloadDetails(model *Model, details Details) {
+	model.Details = nil
+	model.DetailOffset = 0
+	if details == nil {
+		return
+	}
+	if key := model.SelectedKey(); key != "" {
+		model.Details = details(key)
+	}
+}
 
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {

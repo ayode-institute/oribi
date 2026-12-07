@@ -315,9 +315,12 @@ stalled     20m0s   idle        blesbok-00000018                               |
 | 9 … | the live instances | the selected instance's record |
 | last | control legend | |
 
-Row 7 is the panes' **title bar**, drawn as one continuous inverse band across
-both panes with the focused pane's heading bold inside it. Like the selection
-marker it is an SGR attribute, so `--no-color` renders it as plain text.
+Row 7 is the panes' **title bar**: black text on a cyan background, one style
+across both panes and the divider, so the two halves cannot come out different
+colours. Like the selection marker it is an SGR attribute, so `--no-color`
+renders it as plain text; the focused pane is named in the control legend rather
+than marked on the bar, because any attribute that marks it would change the
+text colour the bar exists to fix.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
@@ -347,6 +350,17 @@ the selection marker.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.
+
+What the view reads is deliberately narrow. The tree needs one liveness row per
+live instance; the details pane is filled for the **selected** instance only, on
+startup and whenever the selection moves. Reading every leaf to fill the rows
+nobody is looking at cost 1.4 seconds to open a 300-instance registry, and a
+details pane shows one record. The last `finish` row is found by walking back at
+most 64 rows with the store's index selectors where the mount serves them, rather
+than decoding a whole `@provider` collection — on a run of a few hours that
+collection is the largest thing in the leaf. The first host sample does not hold
+up the first frame: `lsblk` runs on its own goroutine, and a second CPU reading
+200 ms later stops the gauge reporting `warming up`.
 
 To review the layout without a terminal — in a test, a review, a CI check — use
 `--print-frame`, which renders one frame at 160×30 and exits:

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,8 +44,11 @@ type diskBaseline struct {
 // per-disk list, and no device name reaches the screen. Busy time is time spent
 // doing I/O, not throughput and not saturation.
 type diskSampler struct {
+	// mu guards the fields discovery writes from its own goroutine.
+	mu           sync.Mutex
 	baselines    map[string]diskBaseline
 	devices      []string
+	discovering  bool
 	discovered   bool
 	discoveredAt time.Time
 	lastSample   time.Time
@@ -66,37 +70,63 @@ func (s *diskSampler) sample(host *hostSampler, now time.Time) *float64 {
 }
 
 // discover refreshes the whole-disk list when it has never run or when the last
-// run is old enough. A failed or timed-out discovery PRESERVES the previous
-// list: a failure is not an empty host.
+// run is old enough.
+//
+// The listing is a separate process with its own timeout, so it runs on its own
+// goroutine: the first frame must not wait on it, and a hung lsblk must cost a
+// stale gauge rather than a stalled view. Until it answers the gauge reads
+// unavailable, which is true — not zero.
+//
+// A failed or timed-out discovery PRESERVES the previous list: a failure is not
+// an empty host.
 func (s *diskSampler) discover(host *hostSampler, now time.Time) {
-	if s.discovered && now.Sub(s.discoveredAt) < diskRediscoveryInterval {
+	s.mu.Lock()
+	if s.discovering || (s.discovered && now.Sub(s.discoveredAt) < diskRediscoveryInterval) {
+		s.mu.Unlock()
 		return
 	}
-	output, err := host.discovery(diskDiscoveryTimeout)
-	if err != nil {
-		return
-	}
-	devices := parseDiskDiscovery(output)
-	s.devices = devices
-	if s.baselines == nil {
-		s.baselines = map[string]diskBaseline{}
-	}
-	for device := range s.baselines {
-		if !s.lists(device) {
-			delete(s.baselines, device)
+	s.discovering = true
+	s.mu.Unlock()
+
+	go func() {
+		output, err := host.discovery(diskDiscoveryTimeout)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.discovering = false
+		if err != nil {
+			return
 		}
-	}
-	s.discovered = true
-	s.discoveredAt = now
+		devices := parseDiskDiscovery(output)
+		s.devices = devices
+		if s.baselines == nil {
+			s.baselines = map[string]diskBaseline{}
+		}
+		for device := range s.baselines {
+			if !lists(devices, device) {
+				delete(s.baselines, device)
+			}
+		}
+		s.discovered = true
+		s.discoveredAt = now
+	}()
 }
 
-func (s *diskSampler) lists(device string) bool {
-	for _, known := range s.devices {
+// lists reports whether a device list includes a device.
+func lists(devices []string, device string) bool {
+	for _, known := range devices {
 		if known == device {
 			return true
 		}
 	}
 	return false
+}
+
+// snapshot copies the discovered device list so measurement never reads it
+// while discovery is replacing it.
+func (s *diskSampler) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.devices...)
 }
 
 // measure reads every discovered disk's io_ticks and computes
@@ -113,8 +143,9 @@ func (s *diskSampler) measure(host *hostSampler, sampledAt time.Time) (*float64,
 		device string
 		ticks  uint64
 	}
-	readings := make([]reading, 0, len(s.devices))
-	for _, device := range s.devices {
+	devices := s.snapshot()
+	readings := make([]reading, 0, len(devices))
+	for _, device := range devices {
 		ticks, ok := readDiskTicks(sysRoot, device)
 		if !ok {
 			continue
