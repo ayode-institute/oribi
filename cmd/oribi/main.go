@@ -180,6 +180,13 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		instance.ProgressSeq = since.ProgressSeq
 		instance.SinceStart = &since
 		instance.LogFailures = row.LogFailures
+		if row.Model.Model != "" {
+			instance.Model = row.Model.Provider + "/" + row.Model.Model
+			if row.Model.Effort != "" {
+				instance.Model += " effort=" + row.Model.Effort
+			}
+		}
+		instance.Message = row.Message.String()
 	}
 	return instance
 }

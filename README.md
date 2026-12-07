@@ -67,24 +67,35 @@ row.
 
 ## Two writers, one vocabulary
 
-The contract declares one row shape, and the two writers that implement it have
-not converged on every spelling. Oribi absorbs each difference it can read
-without guessing, and refuses the ones it cannot:
+The writers have converged on the contract's row shape: every projection row now
+carries `v, ts, issue, run, host, step, instance, agent`; `@session` separates
+the collections an instance writes from the issues it covers; `@liveness`
+completes its schema; and `@tools` and `@supervision` are published. Rows written
+before that convergence are still on disk, so the reader accepts both spellings
+and says which it read:
 
-| What differs | How the reader takes it |
-|---|---|
-| the instant is `ts` in one writer and `at` in the other | either; a row is dated if it carries either |
-| `issue` is a canonical `owner/repo#n` string or a bare number | either, preserved as recorded — a number is not turned into a reference it does not contain |
-| `covers` names covered issues, or the collections a gateway writes | entries containing `#` are covered issues; the rest are reported as *records*, never as an umbrella relation |
-| `progressSeq`, `endedToolCalls`, `turns` are top-level or nested inside `sinceStart` (`completedTurns`) | both, stated once by `Progress()` |
-| the terminal frame's `kind` is the provider's finish reason, with no `outcome` summary beside it | the kind is read directly: `stop`/`done`, `tool_calls`, `length`/`truncated`/`response_limit`, `error`+`upstream`, `none` |
-| `@session` carries a `stop` row's reason, exit code, wall time and tree kill | printed; a reader that kept only `kind` would discard how the instance ended |
-| `@supervision` carries a process table, not just `alive` | `rssBytes`, `cpuTicks`, `openFiles`, `lastJournalSeq`, `lastJournalAgeMs` are printed — the journal age is the independent witness to progress |
+| Field | Current | Older rows | How the reader takes it |
+|---|---|---|---|
+| the instant | `ts` | `at` | either; a row is dated if it carries either |
+| `issue` | canonical `owner/repo#n` | a bare number | either, preserved as recorded — a number is not turned into a reference it does not contain |
+| session coverage | `collections` (what it writes) and `covers` (covered issues) | one field served both vocabularies | `collections` when present, else the `covers` entries without `#`; covered issues are always the `#` entries |
+| progress counters | top-level `progressSeq`, `sinceStart.{…,turns,frames}` | nested `progressSeq`, top-level `completedTurns` | both, stated once by `Progress()` |
+| a tree kill | a count | a boolean | either, preserved as recorded |
+| a terminal frame | its `kind` IS the provider's finish reason | paired with an `outcome`/`finishReason` summary | the kind first, the summary as fallback |
 
-Two of these are refusals rather than absorptions. A collection that does not
-exist is not an empty one (see [What was done to help](#what-was-done-to-help)),
-and a leaf with no liveness row but a live process is **unmeasured**, not dead
-(see [The liveness decision](#the-liveness-decision)).
+What the writers publish that a reader could otherwise discard — and this one
+does not: the model identity and message shape; the full progress counter
+including `frames`; a tool call's phase and in-flight input, with the record its
+count came from; the summary's totals and tokens; the stop row's reason, exit
+code, wall time and tree kill; the ready row's instruction digest and declared
+environment names; and the supervision row's process table, including the journal
+age — the independent witness to progress that the instance's own record cannot
+supply.
+
+Two states are refusals rather than absorptions. A collection that does not exist
+is not an empty one (see [What was done to help](#what-was-done-to-help)), and a
+leaf with no liveness row but a live process is **unmeasured**, not dead (see
+[The liveness decision](#the-liveness-decision)).
 
 ## The root is a launch parameter
 

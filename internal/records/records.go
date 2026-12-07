@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -70,6 +71,52 @@ func (t *Text) UnmarshalJSON(raw []byte) error {
 
 // String returns the recorded text.
 func (t Text) String() string { return string(t) }
+
+// Flag decodes a JSON boolean, a JSON integer or null.
+//
+// One writer records a yes/no fact as a boolean and another as a count; a third
+// distinguishes "no process" from "exit 0" by writing a number or an explicit
+// null. The field answers the same question either way, so the reader keeps
+// whichever spelling it was given instead of refusing the row.
+type Flag struct {
+	set   bool
+	text  string
+	count int64
+	isInt bool
+}
+
+// UnmarshalJSON accepts true, false, a number or null.
+func (f *Flag) UnmarshalJSON(raw []byte) error {
+	trimmed := strings.TrimSpace(string(raw))
+	switch trimmed {
+	case "":
+		return nil
+	case "null":
+		f.set, f.text, f.isInt, f.count = false, "", false, 0
+		return nil
+	case "true", "false":
+		f.set, f.text, f.isInt, f.count = true, trimmed, false, 0
+		return nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return fmt.Errorf("expected a boolean, a number or null, got %s", trimmed)
+	}
+	f.set, f.text, f.isInt = true, number.String(), true
+	if value, err := number.Int64(); err == nil {
+		f.count = value
+	}
+	return nil
+}
+
+// Set reports whether the writer recorded the fact at all.
+func (f Flag) Set() bool { return f.set }
+
+// Count returns the recorded number, and whether the writer wrote one.
+func (f Flag) Count() (int64, bool) { return f.count, f.isInt }
+
+// String renders the recorded value, or "" when none was written.
+func (f Flag) String() string { return f.text }
 
 // Common is the identity every projection row carries: `v`, `issue`, `run`,
 // `host`, `step`, `instance`, `agent` and a timestamp, plus `srcSeq` where the
@@ -219,6 +266,27 @@ type Message struct {
 	PartsByType map[string]int64 `json:"partsByType"`
 }
 
+// String renders the shape in a stable order.
+func (m Message) String() string {
+	if m.Turns == 0 && m.Bytes == 0 && len(m.PartsByType) == 0 {
+		return ""
+	}
+	out := fmt.Sprintf("turns=%d bytes=%d", m.Turns, m.Bytes)
+	if len(m.PartsByType) > 0 {
+		names := make([]string, 0, len(m.PartsByType))
+		for name := range m.PartsByType {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts := make([]string, 0, len(names))
+		for _, name := range names {
+			parts = append(parts, fmt.Sprintf("%s=%d", name, m.PartsByType[name]))
+		}
+		out += " parts{" + strings.Join(parts, " ") + "}"
+	}
+	return out
+}
+
 // Model is the model identity, carried as provenance.
 type Model struct {
 	Provider string `json:"provider"`
@@ -300,18 +368,21 @@ type Session struct {
 	Kind SessionKind `json:"kind"`
 
 	// ready-row detail
+	PID               int      `json:"pid,omitempty"`
 	Leaf              string   `json:"leaf,omitempty"`
+	Collections       []string `json:"collections,omitempty"`
 	Covers            []string `json:"covers,omitempty"`
+	LiveLink          *bool    `json:"liveLink,omitempty"`
+	LiveKey           string   `json:"liveKey,omitempty"`
 	InstructionDigest string   `json:"instructionDigest,omitempty"`
 	EnvNames          []string `json:"envNames,omitempty"`
 	SassabyRoot       string   `json:"sassabyRoot,omitempty"`
-	LiveLink          *bool    `json:"liveLink,omitempty"`
 
 	// stop-row detail
 	Reason      string `json:"reason,omitempty"`
 	ExitCode    int    `json:"exitCode,omitempty"`
 	WallMs      int64  `json:"wallMs,omitempty"`
-	TreeKilled  bool   `json:"treeKilled,omitempty"`
+	TreeKilled  Flag   `json:"treeKilled,omitempty"`
 	LogFailures int64  `json:"logFailures,omitempty"`
 }
 
@@ -330,13 +401,15 @@ func (s Session) CoveredIssues() []string {
 	return issues
 }
 
-// CoveredCollections returns the `covers` entries that name a collection rather
-// than an issue.
+// CoveredCollections returns the collections the instance declares it writes.
 //
-// A gateway declares which collections it writes in the same field the contract
-// uses for covered issues. Both are legitimate; reporting the gateway's list as
-// an umbrella relation would state a relation that does not exist.
+// A writer names them in `collections`. An older writer put the same list in
+// `covers`, which the contract uses for covered issues, so a row from that
+// writer is read by the same rule that separates the two vocabularies.
 func (s Session) CoveredCollections() []string {
+	if len(s.Collections) > 0 {
+		return s.Collections
+	}
 	var collections []string
 	for _, entry := range s.Covers {
 		if !strings.Contains(entry, issueMarker) {
@@ -366,12 +439,42 @@ const (
 )
 
 // Tools is one `@tools` row.
+//
+// The row states what the tool call is doing and, at its end, what it produced.
+// `phase:"input"` with a growing `inputCharsSoFar` is work, not idleness — which
+// is the whole reason the collection exists.
 type Tools struct {
 	Common
-	Tool            string    `json:"tool,omitempty"`
-	CallID          string    `json:"callId,omitempty"`
-	Phase           ToolPhase `json:"phase"`
-	InputCharsSoFar int64     `json:"inputCharsSoFar,omitempty"`
+	CallID string    `json:"callId"`
+	Tool   string    `json:"tool,omitempty"`
+	Phase  ToolPhase `json:"phase"`
+
+	InputBytes  int64  `json:"inputBytes,omitempty"`
+	InputSHA256 string `json:"inputSha256,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+
+	InputCharsSoFar int64  `json:"inputCharsSoFar,omitempty"`
+	ElapsedMs       int64  `json:"elapsedMs,omitempty"`
+	Source          string `json:"source,omitempty"`
+
+	Status      string          `json:"status,omitempty"`
+	DurationMs  int64           `json:"durationMs,omitempty"`
+	OutputBytes int64           `json:"outputBytes,omitempty"`
+	Truncated   *bool           `json:"truncated,omitempty"`
+	ExitCode    json.RawMessage `json:"exitCode,omitempty"`
+}
+
+// ExitText renders the recorded exit code, or "" when none was written.
+//
+// The writer distinguishes "no process" from "exit 0" by writing null or a
+// number, so the reader passes on which it was rather than collapsing both to
+// zero.
+func (t Tools) ExitText() string {
+	raw := strings.TrimSpace(string(t.ExitCode))
+	if raw == "" || raw == "null" {
+		return ""
+	}
+	return raw
 }
 
 // DecodeTools decodes one `@tools` row.
@@ -420,6 +523,9 @@ func DecodeSummary(raw []byte) (Summary, error) {
 type Supervision struct {
 	V                int    `json:"v"`
 	TS               string `json:"ts"`
+	Issue            string `json:"issue,omitempty"`
+	Run              string `json:"run,omitempty"`
+	Host             string `json:"host,omitempty"`
 	Agent            string `json:"agent"`
 	Step             string `json:"step"`
 	Instance         string `json:"instance"`

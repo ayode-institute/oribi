@@ -200,8 +200,8 @@ func TestLiveIsTheEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != 12 {
-		t.Fatalf("got %d links, want 12", len(links))
+	if len(links) != 13 {
+		t.Fatalf("got %d links, want 13", len(links))
 	}
 	for _, link := range links {
 		if link.Err != nil {
@@ -341,8 +341,8 @@ func TestGatewayShapeIsReadAsRecorded(t *testing.T) {
 	if got := session.CoveredCollections(); len(got) != 4 {
 		t.Errorf("covered collections = %v, want the four the gateway names", got)
 	}
-	if session.Issue.String() != "16" {
-		t.Errorf("issue = %q, want the number the writer recorded", session.Issue.String())
+	if session.Issue.String() != "ayode-institute/blesbok#16" {
+		t.Errorf("issue = %q, want the canonical reference the writer records", session.Issue.String())
 	}
 
 	// A terminal whose kind is the provider's finish reason classifies.
@@ -361,13 +361,25 @@ func TestGatewayShapeIsReadAsRecorded(t *testing.T) {
 		t.Fatalf("outcome = %s, want final-answer for terminal{kind:stop}", outcome)
 	}
 
-	// The per-turn summary shape is carried, not read as zeros.
+	// The summary carries the contract's totals.
 	summary, err := leaf.Summary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Turn != 1 || summary.Chars.ToolArgs != 5579 || summary.Verdict != records.VerdictWorking {
+	if summary.Turns != 2 || summary.ModelCalls != 3 || summary.ToolCalls != 4 || summary.LongestTurnMs != 210000 {
 		t.Fatalf("summary = %+v", summary)
+	}
+	if summary.Tokens["prompt"] != 97107 {
+		t.Fatalf("summary tokens = %+v", summary.Tokens)
+	}
+
+	// @tools is published now, with the phase and the in-flight input count.
+	tools, err := leaf.Tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools == nil || tools.Phase != records.ToolInput || tools.InputCharsSoFar != 2216 || tools.CallID != "call_7f1f" {
+		t.Fatalf("tools = %+v", tools)
 	}
 }
 
@@ -391,6 +403,60 @@ func TestSupervisorOnlyIsUnmeasured(t *testing.T) {
 	}
 }
 
+// TestLegacyShapeStillReads pins that rows already on disk stay readable after
+// the writers converged: the old timestamp spelling, the bare issue number, and
+// `covers` carrying collection names.
+func TestLegacyShapeStillReads(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.LegacyShape))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	decision := conclude(t, leaf)
+	if decision.Verdict != records.VerdictStalled {
+		t.Fatalf("verdict = %s, want stalled", decision.Verdict)
+	}
+	if got := decision.Liveness.Progress().Turns; got != 6 {
+		t.Fatalf("turns = %d, want completedTurns 6", got)
+	}
+	if !strings.Contains(decision.Refusal, "turns 6") {
+		t.Fatalf("refusal must carry the turn count: %q", decision.Refusal)
+	}
+	session, err := leaf.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := session.CoveredCollections(); len(got) != 4 {
+		t.Fatalf("legacy covers = %v", got)
+	}
+	if got := session.CoveredIssues(); len(got) != 0 {
+		t.Fatalf("legacy collection names reported as issues: %v", got)
+	}
+}
+
+// TestStoppedLeafRecordsItsEnding pins that the stop row's facts survive, and
+// that a tree kill recorded as a count reads.
+func TestStoppedLeafRecordsItsEnding(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.StoppedLeaf))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	session, err := leaf.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Kind != records.SessionStop {
+		t.Fatalf("the newest @session row must be the stop, got %s", session.Kind)
+	}
+	if session.Reason != "shutdown" || session.ExitCode != 0 || session.WallMs != 1800000 {
+		t.Fatalf("stop row = %+v", session)
+	}
+	if killed, isCount := session.TreeKilled.Count(); !isCount || killed != 2 {
+		t.Fatalf("treeKilled = %q", session.TreeKilled.String())
+	}
+}
+
 // TestIndexAnswersBothDirections pins the two index views.
 func TestIndexAnswersBothDirections(t *testing.T) {
 	root := build(t)
@@ -398,14 +464,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 17 {
-		t.Fatalf("got %d agent rows, want 17", len(agents))
+	if len(agents) != 19 {
+		t.Fatalf("got %d agent rows, want 19", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 17 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 19 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -426,8 +492,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 17 {
-		t.Fatalf("inspected %d leaves, want 17", report.Leaves)
+	if report.Leaves != 19 {
+		t.Fatalf("inspected %d leaves, want 19", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a

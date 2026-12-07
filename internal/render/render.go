@@ -51,6 +51,10 @@ type Instance struct {
 	// LogFailures is how many writes this instance could not keep. A non-zero
 	// value means the record itself is incomplete, so a reader must say so.
 	LogFailures int64 `json:"logFailures,omitempty"`
+	// Model is the model identity the writer recorded, as provenance.
+	Model string `json:"model,omitempty"`
+	// Message is the message shape the writer recorded, not a measurement.
+	Message string `json:"message,omitempty"`
 }
 
 // Live is the document `oribi live` prints.
@@ -198,13 +202,20 @@ func WriteShow(w io.Writer, document Show) {
 		if collections := session.CoveredCollections(); len(collections) > 0 {
 			fmt.Fprintf(w, " (records %s)", strings.Join(collections, ", "))
 		}
+		if session.LiveKey != "" {
+			fmt.Fprintf(w, " liveKey=%s", session.LiveKey)
+		}
+		if session.PID != 0 {
+			fmt.Fprintf(w, " pid=%d", session.PID)
+		}
 		fmt.Fprintln(w)
 		if session.Kind == records.SessionStop {
 			// How the instance ended, which the stop row records and a reader that
 			// reads only kind would discard.
-			fmt.Fprintf(w, "       ended %s exit=%d wall=%s treeKilled=%t logFailures=%d\n",
+			fmt.Fprintf(w, "       ended %s exit=%d wall=%s treeKilled=%s logFailures=%d\n",
 				orDash(session.Reason), session.ExitCode,
-				(time.Duration(session.WallMs) * time.Millisecond).Truncate(time.Second), session.TreeKilled, session.LogFailures)
+				(time.Duration(session.WallMs) * time.Millisecond).Truncate(time.Second),
+				orDash(session.TreeKilled.String()), session.LogFailures)
 		}
 		if session.InstructionDigest != "" || len(session.EnvNames) > 0 {
 			fmt.Fprintf(w, "       instructions=%s envNames=%s\n",
@@ -213,12 +224,36 @@ func WriteShow(w io.Writer, document Show) {
 		if session.Step != "" || session.Instance != "" {
 			// The leaf's liveness row may carry no attribution; the ready row does,
 			// and it is where the step and instance are recorded.
-			fmt.Fprintf(w, "       step=%s instance=%s\n", orDash(session.Step), orDash(session.Instance))
+			fmt.Fprintf(w, "       step=%s instance=%s run=%s\n",
+				orDash(session.Step), orDash(session.Instance), orDash(session.Run))
+		}
+	}
+	if decision := document.Decision; decision != nil {
+		if decision.Model != "" {
+			fmt.Fprintf(w, "model  %s\n", decision.Model)
+		}
+		if progress := decision.SinceStart; progress != nil {
+			fmt.Fprintf(w, "progress reasoning=%d content=%d toolArgs=%d endedToolCalls=%d turns=%d frames=%d seq=%d\n",
+				progress.ReasoningChars, progress.ContentChars, progress.ToolArgChars,
+				progress.EndedToolCalls, progress.Turns, progress.Frames, decision.ProgressSeq)
+		}
+		if decision.Message != "" {
+			fmt.Fprintf(w, "message %s\n", decision.Message)
 		}
 	}
 	if document.Tools != nil {
-		fmt.Fprintf(w, "tools  %s phase=%s inputCharsSoFar=%d\n",
-			orDash(document.Tools.Tool), document.Tools.Phase, document.Tools.InputCharsSoFar)
+		tools := document.Tools
+		fmt.Fprintf(w, "tools  %s phase=%s callId=%s inputCharsSoFar=%d",
+			orDash(tools.Tool), tools.Phase, orDash(tools.CallID), tools.InputCharsSoFar)
+		if tools.Source != "" {
+			fmt.Fprintf(w, " source=%s", tools.Source)
+		}
+		fmt.Fprintln(w)
+		if tools.Status != "" || tools.DurationMs != 0 || tools.OutputBytes != 0 || tools.ExitText() != "" {
+			fmt.Fprintf(w, "       status=%s durationMs=%d outputBytes=%d exit=%s truncated=%s\n",
+				orDash(tools.Status), tools.DurationMs, tools.OutputBytes,
+				orDash(tools.ExitText()), boolText(tools.Truncated))
+		}
 	}
 	if document.Turn != nil {
 		fmt.Fprintf(w, "turn   %s — %s\n", document.Turn.Outcome, document.Turn.Basis)
@@ -271,6 +306,11 @@ func WriteShow(w io.Writer, document Show) {
 			supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles)
 		fmt.Fprintf(w, "        journal seq=%d age=%s\n",
 			supervision.LastJournalSeq, (time.Duration(supervision.LastJournalAgeMs) * time.Millisecond).Truncate(time.Second))
+		if supervision.Issue != "" || supervision.Run != "" {
+			fmt.Fprintf(w, "        observes issue=%s run=%s step=%s instance=%s\n",
+				orDash(supervision.Issue), orDash(supervision.Run),
+				orDash(supervision.Step), orDash(supervision.Instance))
+		}
 	}
 	switch {
 	case len(document.Interventions) > 0:
@@ -387,6 +427,17 @@ func short(value string) string {
 		return value
 	}
 	return value[:12] + "…"
+}
+
+// boolText renders a nullable boolean, saying so when it was not recorded.
+func boolText(value *bool) string {
+	if value == nil {
+		return "-"
+	}
+	if *value {
+		return "true"
+	}
+	return "false"
 }
 
 // pairs renders a small string→number map in a stable order.

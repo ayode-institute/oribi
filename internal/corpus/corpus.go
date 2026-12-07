@@ -57,6 +57,8 @@ var Issues = struct {
 	NeverHelped      int64
 	BlesbokShape     int64
 	SupervisorOnly   int64
+	LegacyShape      int64
+	StoppedLeaf      int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -75,6 +77,8 @@ var Issues = struct {
 	NeverHelped:      15,
 	BlesbokShape:     16,
 	SupervisorOnly:   17,
+	LegacyShape:      18,
+	StoppedLeaf:      19,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -366,44 +370,108 @@ func Write(dir string) error {
 	// which is a different statement from a collection that does not exist.
 	t.empty(filepath.Join(leafRel(Issues.NeverHelped), "@interventions"))
 
-	// One leaf in the shape the gateway actually writes: `at` for the timestamp,
-	// a bare issue number, `covers` naming collections rather than issues, and a
-	// terminal whose kind IS the provider's finish reason with no outcome summary
-	// beside it.
+	// One leaf in the shape the gateway writes today: `ts`, the full identity
+	// header on every row, `collections` beside an umbrella-only `covers`, and a
+	// terminal whose kind IS the provider's finish reason.
 	blesbokLeaf := leafRel(Issues.BlesbokShape)
 	chars := map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 5579}
 	t.raw(filepath.Join(blesbokLeaf, "@session"), map[string]any{
-		"v": 1, "at": stamp(0), "srcSeq": 2, "srcDigest": strings.Repeat("a", 64),
-		"kind": "ready", "issue": Issues.BlesbokShape,
-		"leaf":   "/srv/registry/" + blesbokLeaf,
+		"v": 1, "ts": stamp(0), "srcSeq": 2,
+		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"kind": "ready", "pid": 3027519, "leaf": "/srv/registry/" + blesbokLeaf,
+		"collections": []string{"provider", "liveness", "session", "summary"},
+		"liveLink":    true, "liveKey": filepath.Base(blesbokLeaf),
+		"instructionDigest": strings.Repeat("b", 64),
+		"envNames":          []string{"OPENROUTER_API_KEY"},
+		"sassabyRoot":       "/srv/sassaby",
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@liveness"), map[string]any{
+		"v": 1, "ts": stamp(0), "srcSeq": 1204,
+		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"pid": 3027519, "sessionId": "ses_corpus", "state": "idle", "verdict": "stalled",
+		"progressSeq": 412, "lastProgressAt": stamp(0), "idleMs": StalledIdleMs,
+		"sinceStart": map[string]any{
+			"reasoningChars": 10963, "contentChars": 0, "toolArgChars": 5579,
+			"endedToolCalls": 6, "turns": 6, "frames": 2311,
+		},
+		"message": map[string]any{"turns": 2, "bytes": 252445,
+			"partsByType": map[string]int64{"reasoning": 11472, "tool": 126814, "text": 0}},
+		"model":       map[string]string{"provider": "openrouter", "model": "openai/gpt-6-luna", "effort": "high"},
+		"logFailures": 0,
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@provider"), map[string]any{
+		"v": 1, "ts": stamp(0), "srcSeq": 1877,
+		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"kind": "finish", "reqId": "gen_01M927", "chars": chars,
+		"terminal": map[string]string{"kind": "stop", "source": "upstream", "frameId": "gen-ok-1",
+			"provider": "Cohere", "model": "deepseek/deepseek-v4.1-flash-1017"},
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@summary"), map[string]any{
+		"v": 1, "ts": stamp(0), "srcSeq": 1878,
+		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"turns": 2, "modelCalls": 3, "toolCalls": 4, "longestTurnMs": 210000, "longestGapMs": 9000,
+		"tokens": map[string]int64{"prompt": 97107, "completion": 1200},
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@tools"), map[string]any{
+		"v": 1, "ts": stamp(0), "srcSeq": 901,
+		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"callId": "call_7f1f", "tool": "patch", "phase": "input",
+		"inputCharsSoFar": 2216, "elapsedMs": 597000, "source": "@liveness",
+	})
+
+	// One leaf in the shape the writers used before they converged: `at` for the
+	// timestamp, a bare issue number, `covers` naming collections because
+	// `collections` did not exist, and a boolean `treeKilled`. Rows already on disk
+	// stay readable.
+	legacyLeaf := leafRel(Issues.LegacyShape)
+	t.raw(filepath.Join(legacyLeaf, "@session"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 2,
+		"kind": "ready", "issue": Issues.LegacyShape, "leaf": "/srv/registry/" + legacyLeaf,
 		"covers": []string{"provider", "liveness", "session", "summary"},
 		"step":   "planned-1", "instance": "020552s212925Z-3027519",
 		"instructionDigest": strings.Repeat("b", 64),
 		"envNames":          []string{"OPENROUTER_API_KEY"},
 		"sassabyRoot":       "/srv/sassaby",
 	})
-	t.raw(filepath.Join(blesbokLeaf, "@liveness"), map[string]any{
-		"v": 1, "at": stamp(0), "srcSeq": 1204, "srcDigest": strings.Repeat("c", 64),
-		"state": "idle", "verdict": "stalled",
-		"sinceStart": map[string]any{
-			"reasoningChars": 10963, "contentChars": 0, "toolArgChars": 5579,
-			"progressSeq": 412, "frames": 2311,
-		},
+	t.raw(filepath.Join(legacyLeaf, "@liveness"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 1204, "state": "idle", "verdict": "stalled",
+		"sinceStart": map[string]any{"reasoningChars": 10963, "contentChars": 0,
+			"toolArgChars": 5579, "progressSeq": 412, "frames": 2311},
 		"completedTurns": 6, "idleMs": StalledIdleMs, "logFailures": 0, "liveLink": true,
 	})
-	t.raw(filepath.Join(blesbokLeaf, "@provider"), map[string]any{
-		"v": 1, "at": stamp(0), "srcSeq": 1877, "srcDigest": strings.Repeat("d", 64),
-		"kind": "finish", "reqId": "gen_01M927", "chars": chars,
-		"terminal": map[string]string{
-			"kind": "stop", "source": "upstream", "frameId": "gen-ok-1",
-			"provider": "Cohere", "model": "deepseek/deepseek-v4.1-flash-1017",
-		},
+	t.raw(filepath.Join(legacyLeaf, "@provider"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 1877, "kind": "finish", "reqId": "gen_01M927",
+		"chars":    chars,
+		"terminal": map[string]string{"kind": "stop", "source": "upstream"},
 	})
-	t.raw(filepath.Join(blesbokLeaf, "@summary"), map[string]any{
-		"v": 1, "at": stamp(0), "srcSeq": 1878, "srcDigest": strings.Repeat("e", 64),
-		"turn": 1, "reqId": "gen_01M927", "chars": chars,
-		"tokens":       map[string]int64{"prompt": 97107, "completion": 1200},
-		"longestGapMs": 5000, "verdict": "working",
+
+	// One leaf that has stopped, with the stop row's tree kill recorded as a count.
+	stoppedLeaf := leafRel(Issues.StoppedLeaf)
+	t.raw(filepath.Join(stoppedLeaf, "@session"), map[string]any{
+		"v": 1, "ts": stamp(0), "issue": issueString(Issues.StoppedLeaf), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"kind": "ready", "pid": 3027519, "collections": []string{"provider", "liveness", "session", "summary"},
+		"liveLink": true, "instructionDigest": strings.Repeat("b", 64),
+		"envNames": []string{}, "sassabyRoot": "/srv/sassaby",
+	})
+	t.raw(filepath.Join(stoppedLeaf, "@session"), map[string]any{
+		"v": 1, "ts": stamp(1), "issue": issueString(Issues.StoppedLeaf), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"kind": "stop", "reason": "shutdown", "exitCode": 0, "wallMs": 1800000,
+		"treeKilled": 2, "logFailures": 0,
+	})
+	t.raw(filepath.Join(stoppedLeaf, "@liveness"), map[string]any{
+		"v": 1, "ts": stamp(0), "issue": issueString(Issues.StoppedLeaf), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
+		"state": "stopping", "verdict": "working", "progressSeq": 90, "lastProgressAt": stamp(0),
+		"sinceStart": map[string]any{"reasoningChars": 100, "contentChars": 0, "toolArgChars": 0,
+			"endedToolCalls": 0, "turns": 1, "frames": 10},
+		"idleMs": 0, "logFailures": 0,
 	})
 
 	// A leaf with no @liveness row whose supervisor reports the process alive: the
@@ -420,7 +488,7 @@ func Write(dir string) error {
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
-		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly,
+		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -446,6 +514,7 @@ func Write(dir string) error {
 	t.live(Issues.NeverHelped, true)
 	t.live(Issues.BlesbokShape, true)
 	t.live(Issues.SupervisorOnly, true)
+	t.live(Issues.LegacyShape, true)
 
 	return t.flush(dir)
 }
@@ -459,6 +528,7 @@ func allLeafRels() []string {
 		leafRel(Issues.PointerChainMid), leafRel(Issues.StaleLiveClaim), leafRel(Issues.Healthy),
 		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
 		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
+		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf),
 	}
 }
 
