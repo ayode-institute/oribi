@@ -81,36 +81,92 @@ func Open(path string) (*Root, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("%w: %s is not a directory", ErrRoot, cleaned)
 	}
-	if err := refuseLegacy(cleaned); err != nil {
+	if err := checkRoot(cleaned); err != nil {
 		return nil, err
 	}
 	return &Root{path: cleaned}, nil
 }
 
-// Path returns the root's absolute path.
-func (r *Root) Path() string { return r.path }
-
-// refuseLegacy rejects a tree the contract says not to build on.
+// checkRoot decides whether path is a registry root.
 //
-// The check is cheap and runs only on the error path: a root with neither
-// `_index` nor `_live` is not a registry, and if it still carries a retired
-// marker the reason names the marker rather than reporting a bare "not a
-// registry". The retired shape is <host>/<date>/<instance>/<marker>/…, so the
-// search is bounded to the marker's own depth and stops at the first hit.
-func refuseLegacy(path string) error {
+// The retired publication tree is refused **by name only when the root itself
+// carries it**, because that means the caller pointed at a run directory rather
+// than a registry. A root that carries a retired tree *beside* a registry surface
+// is accepted: the launcher's Sassaby mount holds run trees and issue leaves in
+// the same tree, and refusing it would refuse the only root the fleet has. When
+// neither a registry surface nor a retired root is present, the root is simply
+// not a registry, and that is what the error says.
+func checkRoot(path string) error {
 	if hasLegacyMarker(path) {
 		return legacyError(path)
 	}
-	indexPresent := exists(filepath.Join(path, indexDirectory))
-	livePresent := exists(filepath.Join(path, liveDirectory))
-	if indexPresent || livePresent {
+	if hasRegistrySurface(path) {
 		return nil
 	}
+	hint := "the root is supplied at launch"
 	if found, ok := searchLegacy(path, 0, legacySearchDepth); ok {
-		return legacyError(found)
+		hint = fmt.Sprintf("%s holds a retired publication tree at %s and no registry surface; if that is the launcher's mount, point the reader at the registry root instead", path, found)
 	}
-	return fmt.Errorf("%w: %s has neither %s nor %s, so it is not a registry root (the root is supplied at launch)",
-		ErrRoot, path, indexDirectory, liveDirectory)
+	return fmt.Errorf("%w: %s has no %s, no %s and no issue leaf — %s", ErrRoot, path, indexDirectory, liveDirectory, hint)
+}
+
+// hasRegistrySurface reports whether a root already holds anything a registry
+// is made of: the reserved index or live directories, or one issue leaf.
+//
+// A leaf is checked rather than only the reserved names because a registry that
+// nothing has claimed yet has neither `_index` nor `_live`, and it is still the
+// registry a writer is about to fill.
+func hasRegistrySurface(path string) bool {
+	if exists(filepath.Join(path, indexDirectory)) || exists(filepath.Join(path, liveDirectory)) {
+		return true
+	}
+	projects, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, project := range projects {
+		if !project.IsDir() || strings.HasPrefix(project.Name(), "_") {
+			continue
+		}
+		if hasLeafUnder(filepath.Join(path, project.Name()), project.Name(), 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLeafUnder walks the declared shard geometry looking for one leaf directory
+// holding at least one collection. It stops at the first hit.
+func hasLeafUnder(dir, project string, level int) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		next := filepath.Join(dir, entry.Name())
+		if level < depth {
+			if hasLeafUnder(next, project, level+1) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(entry.Name(), project+"-") {
+			continue
+		}
+		collections, err := os.ReadDir(next)
+		if err != nil {
+			continue
+		}
+		for _, collection := range collections {
+			if strings.HasPrefix(collection.Name(), "@") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // legacySearchDepth bounds the search for a retired marker below the root. The
@@ -139,6 +195,9 @@ func searchLegacy(path string, depth, limit int) (string, bool) {
 	}
 	return "", false
 }
+
+// Path returns the root's absolute path.
+func (r *Root) Path() string { return r.path }
 
 func legacyError(path string) error {
 	return fmt.Errorf("%w: %s carries a retired publication tree; the contract forbids reading it (keyed by host, date and instance, so an issue cannot be found from a path at all)",
@@ -281,45 +340,56 @@ func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
 	return finished, nil
 }
 
-// Interventions returns every `@interventions` row in file order.
-func (l *Leaf) Interventions() ([]records.Intervention, error) {
-	rows, err := sassaby.All(filepath.Join(l.Path, "@interventions"))
+// Interventions returns every `@interventions` row in file order, and whether
+// the collection exists at all.
+//
+// The two answers are distinct: a collection that exists and holds no rows says
+// nothing tried to help, and a collection that does not exist says nothing at
+// all. Collapsing them would report "no attempt" whenever no producer has ever
+// written the collection, which is the false negative the collection exists to
+// prevent.
+func (l *Leaf) Interventions() ([]records.Intervention, bool, error) {
+	path := filepath.Join(l.Path, "@interventions")
+	rows, err := sassaby.All(path)
 	if err != nil {
 		if errors.Is(err, sassaby.ErrNoRecord) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	out := make([]records.Intervention, 0, len(rows))
 	for _, row := range rows {
 		decoded, err := records.DecodeIntervention(row.Bytes)
 		if err != nil {
-			return nil, err
+			return nil, true, err
 		}
 		out = append(out, decoded)
 	}
-	return out, nil
+	return out, true, nil
 }
 
-// LastIntervention returns the newest `@interventions` row, or nil when nothing
-// tried to help.
-//
-// A nil result is itself an answer the contract names: "nothing tried to help;
-// the refusal is about the agent". It is never conflated with an unreadable
-// collection, which returns an error.
-func (l *Leaf) LastIntervention() (*records.Intervention, error) {
-	row, err := sassaby.Last(filepath.Join(l.Path, "@interventions"))
+// LastIntervention returns the newest `@interventions` row and whether the
+// collection exists.
+func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
+	path := filepath.Join(l.Path, "@interventions")
+	row, err := sassaby.Last(path)
 	if err != nil {
 		if errors.Is(err, sassaby.ErrNoRecord) {
-			return nil, nil
+			// A missing collection and an empty one both answer ENOENT, so the
+			// existence check is what tells them apart.
+			present, existsErr := sassaby.Exists(path)
+			if existsErr != nil {
+				return nil, false, existsErr
+			}
+			return nil, present, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	decoded, err := records.DecodeIntervention(row.Bytes)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	return &decoded, nil
+	return &decoded, true, nil
 }
 
 // Collections lists the `@` collections present in the leaf, sorted.

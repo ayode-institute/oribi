@@ -14,7 +14,15 @@ import (
 	"github.com/ayode-institute/oribi/internal/records"
 )
 
-func alive(value bool) *records.Supervision { return &records.Supervision{Alive: &value} }
+func alive(value bool) *records.Supervision {
+	return &records.Supervision{Alive: &value, TS: "2026-12-05T04:44:00Z"}
+}
+
+// nothing is an intervention collection that exists and holds no row.
+var nothing = InterventionState{Recorded: true}
+
+// unrecorded is a leaf with no intervention collection at all.
+var unrecorded = InterventionState{}
 
 func row(verdict records.Verdict) *records.Liveness {
 	return &records.Liveness{
@@ -26,18 +34,18 @@ func row(verdict records.Verdict) *records.Liveness {
 	}
 }
 
-func attempt(outcome records.InterventionOutcome, reason string) *records.Intervention {
-	return &records.Intervention{
+func attempt(outcome records.InterventionOutcome, reason string) InterventionState {
+	return InterventionState{Recorded: true, Newest: &records.Intervention{
 		Kind: records.InterventionNudge, Source: records.SourceHarness, Delivery: records.DeliverySteer,
 		Outcome: outcome, Reason: reason, TS: "2026-12-05T04:44:00Z",
-	}
+	}}
 }
 
 // TestWorkingIsNeverRefused is the scenario the contract exists for: a turn
 // writing a large tool-call argument over 20 minutes is working, and elapsed
 // time is irrelevant.
 func TestWorkingIsNeverRefused(t *testing.T) {
-	decision, err := Decide(row(records.VerdictWorking), alive(true), nil)
+	decision, err := Decide(row(records.VerdictWorking), alive(true), nothing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,15 +61,13 @@ func TestWorkingIsNeverRefused(t *testing.T) {
 }
 
 func TestStalledCarriesItsEvidence(t *testing.T) {
-	decision, err := Decide(row(records.VerdictStalled), alive(true), nil)
+	decision, err := Decide(row(records.VerdictStalled), alive(true), nothing)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decision.Verdict != records.VerdictStalled {
 		t.Fatalf("verdict = %s", decision.Verdict)
 	}
-	// The refusal must carry the idleness, the timestamp a refusal may cite, and
-	// every counter, in the shape the contract declares.
 	for _, want := range []string{
 		"refused: agent declared stalled",
 		"idle 20m0s",
@@ -74,10 +80,11 @@ func TestStalledCarriesItsEvidence(t *testing.T) {
 	}
 }
 
-// TestStalledNamesWhatWasTried is §5.5's table.
+// TestStalledNamesWhatWasTried is §5.5's table, plus the state the contract does
+// not name: a leaf that records no interventions at all.
 func TestStalledNamesWhatWasTried(t *testing.T) {
-	t.Run("nothing tried", func(t *testing.T) {
-		decision, err := Decide(row(records.VerdictStalled), nil, nil)
+	t.Run("collection exists, nothing tried", func(t *testing.T) {
+		decision, err := Decide(row(records.VerdictStalled), nil, nothing)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,6 +96,27 @@ func TestStalledNamesWhatWasTried(t *testing.T) {
 		}
 		if !strings.Contains(decision.Refusal, "no intervention was attempted") {
 			t.Fatalf("refusal must say nothing was attempted: %q", decision.Refusal)
+		}
+	})
+
+	t.Run("collection absent, nothing recorded", func(t *testing.T) {
+		decision, err := Decide(row(records.VerdictStalled), nil, unrecorded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The distinction that matters: an absent collection is not evidence that
+		// nothing was attempted.
+		if decision.Subject != SubjectUnknown {
+			t.Fatalf("subject = %s, want unknown", decision.Subject)
+		}
+		if decision.InterventionVerdict != InterventionUnrecorded {
+			t.Fatalf("intervention verdict = %s", decision.InterventionVerdict)
+		}
+		if !strings.Contains(decision.Refusal, "not recorded") {
+			t.Fatalf("refusal must say the record is absent: %q", decision.Refusal)
+		}
+		if strings.Contains(decision.Refusal, "no intervention was attempted") {
+			t.Fatalf("an absent collection must not be reported as no attempt: %q", decision.Refusal)
 		}
 	})
 
@@ -120,8 +148,6 @@ func TestStalledNamesWhatWasTried(t *testing.T) {
 			if decision.InterventionVerdict != InterventionFailed {
 				t.Fatalf("%s: intervention verdict = %s", outcome, decision.InterventionVerdict)
 			}
-			// The reason must be quoted verbatim, or a later reader cannot tell
-			// whether to retry.
 			if !strings.Contains(decision.Refusal, "no live instance") {
 				t.Fatalf("%s: refusal must quote the reason: %q", outcome, decision.Refusal)
 			}
@@ -145,8 +171,42 @@ func TestInterventionNeverCountsAsProgress(t *testing.T) {
 	}
 }
 
+// TestNoLivenessWithALiveSupervisorIsUnmeasured pins the false death the reader
+// used to report: nothing recorded progress, and the process is alive, so the
+// question was never answered.
+func TestNoLivenessWithALiveSupervisorIsUnmeasured(t *testing.T) {
+	decision, err := Decide(nil, alive(true), unrecorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != records.VerdictUnmeasured {
+		t.Fatalf("verdict = %s, want unmeasured", decision.Verdict)
+	}
+	if decision.Reason != ReasonUnmeasured {
+		t.Fatalf("reason = %s", decision.Reason)
+	}
+	if !strings.Contains(decision.Refusal, "not dead") {
+		t.Fatalf("refusal must say the instance is not dead: %q", decision.Refusal)
+	}
+}
+
+// TestNoLivenessWithADeadSupervisorIsDead pins the other half: when the
+// supervisor reports the process gone, the absence of a liveness row is a death.
+func TestNoLivenessWithADeadSupervisorIsDead(t *testing.T) {
+	decision, err := Decide(nil, alive(false), unrecorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != records.VerdictDead {
+		t.Fatalf("verdict = %s, want dead", decision.Verdict)
+	}
+	if decision.Reason != ReasonSupervisorNotAlive {
+		t.Fatalf("reason = %s", decision.Reason)
+	}
+}
+
 func TestSupervisorWins(t *testing.T) {
-	decision, err := Decide(row(records.VerdictWorking), alive(false), nil)
+	decision, err := Decide(row(records.VerdictWorking), alive(false), nothing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +221,8 @@ func TestSupervisorWins(t *testing.T) {
 	}
 }
 
-func TestNoLivenessIsDeadNotGuessed(t *testing.T) {
-	decision, err := Decide(nil, alive(true), nil)
+func TestNoRecordsAtAllIsDead(t *testing.T) {
+	decision, err := Decide(nil, nil, unrecorded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +238,7 @@ func TestNoLivenessIsDeadNotGuessed(t *testing.T) {
 }
 
 func TestWriterDeadIsDead(t *testing.T) {
-	decision, err := Decide(row(records.VerdictDead), nil, nil)
+	decision, err := Decide(row(records.VerdictDead), nil, nothing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +250,52 @@ func TestWriterDeadIsDead(t *testing.T) {
 // TestUnknownVerdictIsRefused pins that a reader will not coerce a verdict it
 // does not know: a new value is a contract change, not a guess.
 func TestUnknownVerdictIsRefused(t *testing.T) {
-	if _, err := Decide(row("sleeping"), nil, nil); err == nil {
+	if _, err := Decide(row("sleeping"), nil, nothing); err == nil {
 		t.Fatal("an unrecognized verdict must be refused")
+	}
+	// The reader's own unmeasured verdict is not a writer's, so a writer that
+	// emits it is refused too.
+	if _, err := Decide(row(records.VerdictUnmeasured), nil, nothing); err == nil {
+		t.Fatal("a writer must not be able to emit the reader's unmeasured verdict")
+	}
+}
+
+// TestAbsentInstantIsOmitted pins that a refusal does not print an empty
+// timestamp where a time belongs.
+func TestAbsentInstantIsOmitted(t *testing.T) {
+	stalled := row(records.VerdictStalled)
+	stalled.LastProgressAt = ""
+	decision, err := Decide(stalled, nil, nothing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(decision.Refusal, "since \n") || strings.HasSuffix(strings.SplitN(decision.Refusal, "\n", 2)[0], "since") {
+		t.Fatalf("a refusal must not cite a blank instant: %q", decision.Refusal)
+	}
+	if !strings.Contains(decision.Refusal, "idle 20m0s") {
+		t.Fatalf("the idleness must still be stated: %q", decision.Refusal)
+	}
+}
+
+// TestProgressTakesBothSpellings pins that the gateway's nested counters are
+// read as P's components rather than reported as zeros.
+func TestProgressTakesBothSpellings(t *testing.T) {
+	gateway := &records.Liveness{
+		Verdict: records.VerdictStalled, IdleMs: 60000,
+		SinceStart:     records.SinceStart{ReasoningChars: 10, ToolArgChars: 20, ProgressSeq: 7},
+		CompletedTurns: 6,
+	}
+	decision, err := Decide(gateway, nil, nothing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"reasoning 10", "toolArgs 20", "turns 6"} {
+		if !strings.Contains(decision.Refusal, want) {
+			t.Errorf("refusal %q must contain %q", decision.Refusal, want)
+		}
+	}
+	if got := gateway.Progress(); got.ProgressSeq != 7 {
+		t.Fatalf("Progress().ProgressSeq = %d, want the nested value", got.ProgressSeq)
 	}
 }
 
@@ -207,6 +311,9 @@ func TestIdlenessNeverOverstates(t *testing.T) {
 func TestClockFallsBack(t *testing.T) {
 	if got := Clock("not a time"); got != "not a time" {
 		t.Fatalf("Clock fallback = %q", got)
+	}
+	if got := Clock(""); got != "" {
+		t.Fatalf("Clock(empty) = %q, want empty so the clause can be omitted", got)
 	}
 	if got := Clock(time.Time{}.Format(time.RFC3339Nano)); got != "00:00:00Z" {
 		t.Fatalf("Clock zero = %q", got)

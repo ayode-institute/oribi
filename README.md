@@ -25,6 +25,7 @@ that recorded it.
 ## Contents
 
 - [The contract this reads](#the-contract-this-reads)
+- [Two writers, one vocabulary](#two-writers-one-vocabulary)
 - [The root is a launch parameter](#the-root-is-a-launch-parameter)
 - [Install](#install)
 - [Commands](#commands)
@@ -64,6 +65,27 @@ The leaf is the primary surface. There is no parallel per-role stream: a
 per-role view is built from `_index/@agents`, never from a second copy of every
 row.
 
+## Two writers, one vocabulary
+
+The contract declares one row shape, and the two writers that implement it have
+not converged on every spelling. Oribi absorbs each difference it can read
+without guessing, and refuses the ones it cannot:
+
+| What differs | How the reader takes it |
+|---|---|
+| the instant is `ts` in one writer and `at` in the other | either; a row is dated if it carries either |
+| `issue` is a canonical `owner/repo#n` string or a bare number | either, preserved as recorded — a number is not turned into a reference it does not contain |
+| `covers` names covered issues, or the collections a gateway writes | entries containing `#` are covered issues; the rest are reported as *records*, never as an umbrella relation |
+| `progressSeq`, `endedToolCalls`, `turns` are top-level or nested inside `sinceStart` (`completedTurns`) | both, stated once by `Progress()` |
+| the terminal frame's `kind` is the provider's finish reason, with no `outcome` summary beside it | the kind is read directly: `stop`/`done`, `tool_calls`, `length`/`truncated`/`response_limit`, `error`+`upstream`, `none` |
+| `@session` carries a `stop` row's reason, exit code, wall time and tree kill | printed; a reader that kept only `kind` would discard how the instance ended |
+| `@supervision` carries a process table, not just `alive` | `rssBytes`, `cpuTicks`, `openFiles`, `lastJournalSeq`, `lastJournalAgeMs` are printed — the journal age is the independent witness to progress |
+
+Two of these are refusals rather than absorptions. A collection that does not
+exist is not an empty one (see [What was done to help](#what-was-done-to-help)),
+and a leaf with no liveness row but a live process is **unmeasured**, not dead
+(see [The liveness decision](#the-liveness-decision)).
+
 ## The root is a launch parameter
 
 `--root` is required, absolute, and never defaulted, discovered or inferred.
@@ -73,11 +95,17 @@ its own root answers questions about a tree nobody asked about; a reader that
 accepts two layouts has two behaviours and no contract. So every launch states
 the root, and a tree that is not a registry is refused with the reason:
 
-- **no `_index` and no `_live`** → not a registry root;
-- **a retired publication marker** (`registry-v2`, `registry`, `projection-v1`)
-  → refused by name. That format is keyed by host, date and instance, so an
-  issue cannot be found from a path at all, and building on it is what this
-  reader exists to replace. There is no compatibility mode.
+- **the root itself carries a retired publication marker** (`registry-v2`,
+  `registry`, `projection-v1`) → refused **by name**. That means the caller
+  pointed at a run directory: the format is keyed by host, date and instance, so
+  an issue cannot be found from a path at all.
+- **no registry surface** — no `_index`, no `_live` and no issue leaf → not a
+  registry root, and the error names what it found instead.
+
+A root that holds retired run trees *beside* issue leaves is **accepted**. The
+launcher's Sassaby mount is one tree: run trees and leaves live together, and a
+reader that named the whole mount legacy would refuse the only root the fleet
+has. That distinction is the difference between a diagnosis and a false refusal.
 
 ## Install
 
@@ -139,7 +167,7 @@ pointer to a pointer is a defect and is refused — one hop only.
 oribi check --root /srv/registry --issue ayode-institute/blesbok#1
 ```
 
-`0` working, `3` stalled, `4` dead, `2` usage error. This is the shape a
+`0` working, `3` stalled, `4` dead, `5` unmeasured, `2` usage error. This is the shape a
 launcher needs: the refusal text it prints is the text the contract requires.
 
 ### `oribi agents`, `oribi runs` — the two index directions
@@ -178,6 +206,11 @@ Checks: one file per collection, leaf totality, monotonicity, cadence,
 classification, live totality, no parallel per-role storage, and the intervention
 rules. Exit `0` pass, `1` fail, `2` indeterminate.
 
+Attribution (`issue`, `run`, `host`, `step`, `instance`, `agent`) is reported
+apart from totality and as an **advisory**, because the writers do not yet
+publish all of it and its absence does not stop the reader answering what it
+exists to answer. A row without a version or a timestamp is still a failure.
+
 A check that cannot be performed is **reported**, never omitted: an invariant
 nobody established must be visible, and it is never counted as a pass. Findings
 that no reader can establish — the absence of secrets in rows it did not write —
@@ -213,7 +246,9 @@ Read `<leaf>/@liveness` and take the last row.
 | `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt`, every `sinceStart` counter, and what was done to help. |
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `@supervision.alive:false` | Treat as **dead** — the supervisor wins. |
-| no `@liveness` row | Treat as dead; do not fall back to guessing. |
+| no `@liveness` row, no supervisor row | Treat as dead; do not fall back to guessing. |
+| no `@liveness` row, `@supervision.alive:true` | **Unmeasured.** The instance is not dead, and nothing recorded whether it is working. Exit code `5`. |
+| no `@liveness` row, `@supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 
 The decision is the writer's, not the reader's. Oribi contains no threshold, no
 timer and no heuristic: every question it could be tempted to answer by
@@ -259,6 +294,15 @@ a stalled step gets mistaken for a stubborn one.*
 | `inboxID` | the item that carried it, when one was created |
 | `text` / `textDigest` | what the agent was told |
 
+**An absent collection is not an empty one.** Until a producer writes
+`@interventions`, a refused steer is recorded elsewhere: Klipspringer emits
+`steer.issued` and `steer.refused` into its own run's `@events`, keyed by that
+run's path and carrying no field that names the leaf. Oribi does not join them —
+the row holds no correlation key, and inventing one would be a guess dressed as a
+fact. So a leaf with no collection reports **`not recorded`**, which is true,
+instead of **`nothing tried`**, which would be the false negative the collection
+exists to prevent.
+
 Oribi reads the newest row before it reports idleness, and what it says depends
 on the answer:
 
@@ -266,7 +310,8 @@ on the answer:
 |---|---|
 | `outcome:"delivered"` | the **agent** — it was helped and did not respond |
 | `outcome:"refused"` / `"undelivered"` | the **attempt** — the step was never helped, and the reason is quoted |
-| no row | the **agent** — nothing tried to help |
+| no row, collection exists | the **agent** — nothing tried to help |
+| no `@interventions` collection at all | **unknown** — the leaf records nothing about interventions, and an absent record is not evidence that nothing was attempted |
 
 ```
 refused: agent declared stalled — idle 20m0s since 00:00:00Z

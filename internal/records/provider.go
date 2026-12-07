@@ -167,6 +167,13 @@ const (
 // `failure` names a cancellation; a turn whose terminal is absent is a caller
 // cancellation even when the writer's `failure` names the provider.
 //
+// Two writers describe the terminal differently. The contract's finish row pairs
+// a `terminal` with an `outcome`/`finishReason` summary; the gateway writes only
+// the `terminal`, whose `kind` IS the provider's finish reason. So the terminal
+// kind is read directly and only an unrecognized kind falls through to the
+// summary — which is why a gateway turn that ended in `stop` is a final answer
+// rather than "unrecognized".
+//
 // The reason string always names the record the conclusion came from, so a
 // report can cite it.
 func ClassifyTurn(p Provider) (Outcome, string, error) {
@@ -174,16 +181,26 @@ func ClassifyTurn(p Provider) (Outcome, string, error) {
 		return OutcomeUnrecognized, "", fmt.Errorf("turn classification requires a finish row, got %s", p.Kind)
 	}
 	if terminal := p.Terminal; terminal != nil {
-		switch {
-		case terminal.Kind == "error" && terminal.Source == "upstream":
-			return OutcomeProviderFailure, fmt.Sprintf(
-				"terminal{kind:error, source:upstream} frame %s provider %s model %s",
-				quoteOr(terminal.FrameID, "unrecorded"), quoteOr(terminal.Provider, "unrecorded"), quoteOr(terminal.Model, "unrecorded"),
+		switch terminal.Kind {
+		case "error":
+			if terminal.Source == "upstream" {
+				return OutcomeProviderFailure, fmt.Sprintf(
+					"terminal{kind:error, source:upstream} frame %s provider %s model %s",
+					quoteOr(terminal.FrameID, "unrecorded"), quoteOr(terminal.Provider, "unrecorded"), quoteOr(terminal.Model, "unrecorded"),
+				), nil
+			}
+			return OutcomeUnrecognized, fmt.Sprintf(
+				"terminal{kind:error, source:%s} is not a classification this contract defines",
+				quoteOr(terminal.Source, "unrecorded"),
 			), nil
-		case terminal.Kind == "none":
+		case "none":
 			return OutcomeCallerCancellation, "terminal{kind:none}: no upstream terminal frame arrived", nil
-		case terminal.Kind == "error":
-			return OutcomeUnrecognized, fmt.Sprintf("terminal{kind:error, source:%s} is not a classification this contract defines", quoteOr(terminal.Source, "unrecorded")), nil
+		case "stop", "done":
+			return OutcomeFinalAnswer, fmt.Sprintf("terminal{kind:%s, source:%s}", terminal.Kind, quoteOr(terminal.Source, "unrecorded")), nil
+		case "tool_calls", "tool_use":
+			return OutcomeTurnBoundary, fmt.Sprintf("terminal{kind:%s, source:%s}: a turn boundary, so the work continues", terminal.Kind, quoteOr(terminal.Source, "unrecorded")), nil
+		case "length", "truncated", "response_limit":
+			return OutcomeTruncated, fmt.Sprintf("terminal{kind:%s, source:%s}: the output was cut short, so the step did not finish", terminal.Kind, quoteOr(terminal.Source, "unrecorded")), nil
 		}
 	}
 	switch {
@@ -193,6 +210,9 @@ func ClassifyTurn(p Provider) (Outcome, string, error) {
 		return OutcomeTurnBoundary, "outcome:success finishReason:tool_calls", nil
 	case p.Outcome == "success" && p.FinishReason == "length":
 		return OutcomeTruncated, "outcome:success finishReason:length", nil
+	}
+	if p.Terminal != nil {
+		return OutcomeUnrecognized, fmt.Sprintf("terminal{kind:%s} is not a classification this contract defines", quoteOr(p.Terminal.Kind, "absent")), nil
 	}
 	return OutcomeUnrecognized, fmt.Sprintf("outcome:%s finishReason:%s is not a classification this contract defines",
 		quoteOr(p.Outcome, "absent"), quoteOr(p.FinishReason, "absent")), nil

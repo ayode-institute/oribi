@@ -39,6 +39,7 @@ const (
 	exitUsage         = 2
 	exitStalled       = 3
 	exitDead          = 4
+	exitUnmeasured    = 5
 	exitIndeterminate = 2
 )
 
@@ -105,6 +106,7 @@ Exit codes:
   2  usage error                        (verify: indeterminate; never a pass)
   3  verdict stalled
   4  verdict dead
+  5  verdict unmeasured: no @liveness row, and the supervisor says the process is alive
 `)
 }
 
@@ -143,20 +145,20 @@ func conclude(leaf *registry.Leaf) (decide.Decision, error) {
 	}
 	// Cheapest answer first. The intervention record is read only when it can
 	// change the report: a working verdict never depends on it, so the fleet view
-	// costs one read per live instance rather than two. A stalled or dead verdict
-	// cannot be stated honestly without it.
-	decision, err := decide.Decide(liveness, supervision, nil)
+	// costs one read per live leaf rather than two. A stalled, dead or unmeasured
+	// verdict cannot be stated honestly without it.
+	decision, err := decide.Decide(liveness, supervision, decide.InterventionState{})
 	if err != nil {
 		return decision, err
 	}
 	if decision.Verdict == records.VerdictWorking {
 		return decision, nil
 	}
-	intervention, err := leaf.LastIntervention()
+	newest, recorded, err := leaf.LastIntervention()
 	if err != nil {
 		return decide.Decision{}, err
 	}
-	return decide.Decide(liveness, supervision, intervention)
+	return decide.Decide(liveness, supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
 }
 
 func instanceOf(key string, decision decide.Decision) render.Instance {
@@ -167,16 +169,17 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		Intervention:        decision.Intervention,
 	}
 	if row := decision.Liveness; row != nil {
-		instance.Issue = row.Issue
+		instance.Issue = row.Issue.String()
 		instance.Agent = row.Agent
 		instance.Step = row.Step
 		instance.Instance = row.Instance
 		instance.State = string(row.State)
 		instance.Idle = decide.Idleness(row.IdleMs)
 		instance.LastProgress = row.LastProgressAt
-		instance.ProgressSeq = row.ProgressSeq
-		since := row.SinceStart
+		since := row.Progress()
+		instance.ProgressSeq = since.ProgressSeq
 		instance.SinceStart = &since
+		instance.LogFailures = row.LogFailures
 	}
 	return instance
 }
@@ -271,7 +274,11 @@ func showCommand(args []string) error {
 		if document.Summary, err = leaf.Summary(); err != nil {
 			return err
 		}
-		if document.Interventions, err = leaf.Interventions(); err != nil {
+		if document.Supervision, err = leaf.Supervision(); err != nil {
+			return err
+		}
+		document.Interventions, document.InterventionsRecorded, err = leaf.Interventions()
+		if err != nil {
 			return err
 		}
 		if document.Collections, err = leaf.Collections(); err != nil {
@@ -340,6 +347,8 @@ func checkCommand(args []string) error {
 		os.Exit(exitStalled)
 	case records.VerdictDead:
 		os.Exit(exitDead)
+	case records.VerdictUnmeasured:
+		os.Exit(exitUnmeasured)
 	}
 	return nil
 }
@@ -446,7 +455,7 @@ func interventionsCommand(args []string) error {
 	if !found {
 		return fmt.Errorf("%s: no data for this issue", issue)
 	}
-	rows, err := leaf.Interventions()
+	rows, recorded, err := leaf.Interventions()
 	if err != nil {
 		return err
 	}
@@ -455,7 +464,7 @@ func interventionsCommand(args []string) error {
 	}
 	document := render.Interventions{
 		Root: root.Path(), ReadAt: stamp(), Issue: issue.String(), Leaf: leaf.Rel,
-		Count: len(rows), Rows: rows,
+		Count: len(rows), Rows: rows, Recorded: recorded,
 	}
 	if *jsonFlag {
 		return render.WriteJSON(os.Stdout, document)

@@ -13,11 +13,19 @@
 // field. This package's whole job is to read that field honestly, in the
 // declared order, and to say which record the answer came from.
 //
-// It also refuses to report idleness alone. A stalled step that was never helped
-// and a stalled step that was helped and did not respond are different
-// situations, and only the intervention record can tell them apart. Silence
-// about a failed intervention is how a stalled step gets mistaken for a stubborn
-// one.
+// # Three refusals to guess
+//
+// A missing record is not a negative record. The package therefore distinguishes
+// three states the contract states more compactly:
+//
+//   - no `@liveness` row and no supervisor, or a supervisor reporting the process
+//     gone → **dead**;
+//   - no `@liveness` row but a supervisor reporting the process alive →
+//     **unmeasured**. The instance is not dead and nothing says it is working;
+//     calling it dead would be the reader inventing a conclusion;
+//   - no `@interventions` collection at all → the reader cannot say whether the
+//     step was helped. That is different from an empty collection, which says
+//     nothing tried.
 package decide
 
 import (
@@ -38,27 +46,43 @@ const (
 	ReasonStalled Reason = "verdict-stalled"
 	// ReasonDead is the writer's own verdict that the instance is dead.
 	ReasonDead Reason = "verdict-dead"
-	// ReasonSupervisorNotAlive is a working verdict overruled by its supervisor.
-	// The supervisor wins: a process the supervisor reports gone is gone,
-	// whatever its last progress row said.
+	// ReasonSupervisorNotAlive is a supervisor reporting the process gone. The
+	// supervisor wins: a process it reports gone is gone, whatever the instance's
+	// last progress row said.
 	ReasonSupervisorNotAlive Reason = "supervisor-not-alive"
-	// ReasonNoLiveness is a leaf with no `@liveness` row at all. It is reported
-	// as dead rather than guessed at, because there is no other source for the
-	// answer.
+	// ReasonNoLiveness is a leaf with no `@liveness` row and no supervisor row.
+	// There is no other source for the answer, so it is reported dead rather than
+	// guessed at.
 	ReasonNoLiveness Reason = "no-liveness-row"
+	// ReasonUnmeasured is a leaf with no `@liveness` row whose supervisor reports
+	// the process alive. Nothing recorded progress, and nothing recorded a death.
+	ReasonUnmeasured Reason = "liveness-absent-supervisor-alive"
 )
+
+// InterventionState is what a leaf's `@interventions` collection says.
+//
+// Recorded is separate from Newest on purpose: a collection that exists and
+// holds no rows states that nothing tried to help, and a collection that does not
+// exist states nothing at all.
+type InterventionState struct {
+	Recorded bool
+	Newest   *records.Intervention
+}
 
 // InterventionVerdict is what the intervention record says about the step.
 type InterventionVerdict string
 
 const (
-	// InterventionAbsent means nothing tried to help.
+	// InterventionUnrecorded means the leaf has no `@interventions` collection.
+	// The reader cannot say whether anything was attempted.
+	InterventionUnrecorded InterventionVerdict = "unrecorded"
+	// InterventionAbsent means the collection exists and holds no row: nothing
+	// tried to help.
 	InterventionAbsent InterventionVerdict = "absent"
 	// InterventionDelivered means an attempt reached the session. The step was
 	// helped and did not respond.
 	InterventionDelivered InterventionVerdict = "delivered"
-	// InterventionFailed means every attempt failed to reach the session. The
-	// step was never helped.
+	// InterventionFailed means the newest attempt never reached the session.
 	InterventionFailed InterventionVerdict = "failed"
 )
 
@@ -74,24 +98,28 @@ const (
 	// SubjectAttempt means the refusal is about the attempt: the step was never
 	// helped, so the idleness is not evidence that the agent would not respond.
 	SubjectAttempt RefusalSubject = "attempt"
+	// SubjectUnknown means the leaf records no interventions at all, so the
+	// refusal cannot be attributed either way.
+	SubjectUnknown RefusalSubject = "unknown"
 )
 
 // Decision is the outcome of applying the contract to one leaf.
 type Decision struct {
-	// Verdict is the conclusion. It is always one the contract defines.
+	// Verdict is the conclusion. It is a writer's verdict, or the reader's
+	// explicit "unmeasured".
 	Verdict records.Verdict
 	// Reason names the record and rule behind the verdict.
 	Reason Reason
-	// Refusal is the refusal text the contract requires, set only for a stalled
-	// verdict. A caller that refuses a step prints it verbatim.
+	// Refusal is the refusal text the contract requires, set for a stalled
+	// verdict, and for dead and unmeasured where a caller needs the statement.
 	Refusal string
 	// Liveness is the row the verdict was read from, absent only when there was
 	// none.
 	Liveness *records.Liveness
-	// Supervision is the row that overruled the verdict, when one did.
+	// Supervision is the row that overruled or qualified the verdict.
 	Supervision *records.Supervision
-	// Intervention is the newest `@interventions` row, absent when nothing tried
-	// to help.
+	// Intervention is the newest `@interventions` row, absent when there was
+	// none.
 	Intervention *records.Intervention
 	// InterventionVerdict says whether an attempt landed, for every verdict.
 	InterventionVerdict InterventionVerdict
@@ -102,28 +130,44 @@ type Decision struct {
 // Decide applies the contract to one leaf's rows.
 //
 // liveness is nil when the leaf has no `@liveness` row. supervision is nil when
-// the leaf has no `@supervision` row. intervention is nil when nothing tried to
-// help. The parameters are the reader's evidence, not inputs to a calculation.
-func Decide(liveness *records.Liveness, supervision *records.Supervision, intervention *records.Intervention) (Decision, error) {
-	if liveness == nil {
-		return Decision{
-			Verdict:             records.VerdictDead,
-			Reason:              ReasonNoLiveness,
-			Refusal:             "dead: no @liveness row — the leaf records nothing about this instance",
-			Intervention:        intervention,
-			InterventionVerdict: interventionVerdict(intervention),
-		}, nil
+// the leaf has no `@supervision` row. interventions carries what the leaf's
+// intervention collection says, including whether it exists. The parameters are
+// the reader's evidence, not inputs to a calculation.
+func Decide(liveness *records.Liveness, supervision *records.Supervision, interventions InterventionState) (Decision, error) {
+	decision := Decision{
+		Intervention:        interventions.Newest,
+		InterventionVerdict: interventionVerdict(interventions),
 	}
+
+	if liveness == nil {
+		decision.Verdict = records.VerdictDead
+		switch {
+		case supervision != nil && supervision.Alive != nil && *supervision.Alive:
+			// Nothing recorded progress, and the process is alive. That is an
+			// absence of measurement, not a death.
+			decision.Verdict = records.VerdictUnmeasured
+			decision.Reason = ReasonUnmeasured
+			decision.Supervision = supervision
+			decision.Refusal = fmt.Sprintf(
+				"unmeasured: no @liveness row, and @supervision reports alive:true at %s — the instance is not dead, but nothing recorded whether it is making progress",
+				Clock(supervision.TS))
+		case supervision != nil && supervision.Alive != nil:
+			decision.Reason = ReasonSupervisorNotAlive
+			decision.Supervision = supervision
+			decision.Refusal = fmt.Sprintf(
+				"dead: no @liveness row, and @supervision reports alive:false at %s", Clock(supervision.TS))
+		default:
+			decision.Reason = ReasonNoLiveness
+			decision.Refusal = "dead: no @liveness row — the leaf records nothing about this instance"
+		}
+		return decision, nil
+	}
+
 	if !liveness.Verdict.Known() {
 		return Decision{}, fmt.Errorf("unrecognized verdict %q: this reader will not coerce a verdict it does not know", liveness.Verdict)
 	}
-
-	decision := Decision{
-		Verdict:             liveness.Verdict,
-		Liveness:            liveness,
-		Intervention:        intervention,
-		InterventionVerdict: interventionVerdict(intervention),
-	}
+	decision.Verdict = liveness.Verdict
+	decision.Liveness = liveness
 
 	switch liveness.Verdict {
 	case records.VerdictWorking:
@@ -139,8 +183,8 @@ func Decide(liveness *records.Liveness, supervision *records.Supervision, interv
 
 	case records.VerdictStalled:
 		decision.Reason = ReasonStalled
-		decision.Subject = subjectOf(intervention)
-		decision.Refusal = RefusalText(liveness, intervention)
+		decision.Subject = subjectOf(interventions)
+		decision.Refusal = RefusalText(liveness, interventions)
 		return decision, nil
 
 	case records.VerdictDead:
@@ -153,58 +197,78 @@ func Decide(liveness *records.Liveness, supervision *records.Supervision, interv
 	return Decision{}, fmt.Errorf("unrecognized verdict %q", liveness.Verdict)
 }
 
-func interventionVerdict(intervention *records.Intervention) InterventionVerdict {
-	if intervention == nil {
+func interventionVerdict(interventions InterventionState) InterventionVerdict {
+	if !interventions.Recorded {
+		return InterventionUnrecorded
+	}
+	if interventions.Newest == nil {
 		return InterventionAbsent
 	}
-	if intervention.Outcome.Delivered() {
+	if interventions.Newest.Outcome.Delivered() {
 		return InterventionDelivered
 	}
 	return InterventionFailed
 }
 
-// subjectOf applies the contract's three-row table: only a delivered attempt
-// makes the refusal about the agent.
-func subjectOf(intervention *records.Intervention) RefusalSubject {
-	if intervention != nil && !intervention.Outcome.Delivered() {
+// subjectOf applies the contract's table: only a delivered attempt makes the
+// refusal about the agent, and only a recorded attempt makes it about the
+// attempt. An unrecorded collection supports neither.
+func subjectOf(interventions InterventionState) RefusalSubject {
+	switch interventionVerdict(interventions) {
+	case InterventionFailed:
 		return SubjectAttempt
+	case InterventionUnrecorded:
+		return SubjectUnknown
+	default:
+		return SubjectAgent
 	}
-	return SubjectAgent
 }
 
-// RefusalText renders the refusal shape the contract requires for a stalled
-// verdict: the idleness, the timestamp a refusal may cite, every progress
-// counter, and what was done to help.
-func RefusalText(l *records.Liveness, intervention *records.Intervention) string {
+// RefusalText renders the refusal the contract requires for a stalled verdict:
+// the idleness, the instant a refusal may cite, every progress counter, and what
+// was done to help.
+//
+// The instant is omitted when the writer did not record it, rather than rendered
+// as an empty string: a refusal that cites nothing looks like a formatting bug,
+// and a refusal that cites an invented time is worse.
+func RefusalText(l *records.Liveness, interventions InterventionState) string {
+	progress := l.Progress()
+	idle := "idle " + Idleness(l.IdleMs)
+	if clock := Clock(l.LastProgressAt); clock != "" {
+		idle += " since " + clock
+	}
 	return fmt.Sprintf(
-		"refused: agent declared stalled — idle %s since %s\n (reasoning %d, content %d, toolArgs %d, endedToolCalls %d, turns %d)\n %s",
-		Idleness(l.IdleMs),
-		Clock(l.LastProgressAt),
-		l.SinceStart.ReasoningChars,
-		l.SinceStart.ContentChars,
-		l.SinceStart.ToolArgChars,
-		l.SinceStart.EndedToolCalls,
-		l.SinceStart.Turns,
-		InterventionLine(intervention),
+		"refused: agent declared stalled — %s\n (reasoning %d, content %d, toolArgs %d, endedToolCalls %d, turns %d)\n %s",
+		idle,
+		progress.ReasoningChars,
+		progress.ContentChars,
+		progress.ToolArgChars,
+		progress.EndedToolCalls,
+		progress.Turns,
+		InterventionLine(interventions),
 	)
 }
 
 // InterventionLine states what was done to help, in the terms the contract uses
 // for each case, and quotes the reason whenever the step was never helped.
-func InterventionLine(intervention *records.Intervention) string {
-	if intervention == nil {
+func InterventionLine(interventions InterventionState) string {
+	newest := interventions.Newest
+	if newest == nil {
+		if !interventions.Recorded {
+			return "tried: not recorded — this leaf has no @interventions collection, so nothing here says whether the step was helped"
+		}
 		return "tried: nothing — no intervention was attempted, so the refusal is about the agent"
 	}
-	when := Clock(intervention.TS)
-	if intervention.Outcome.Delivered() {
+	when := Clock(newest.TS)
+	if newest.Outcome.Delivered() {
 		return fmt.Sprintf(
 			"tried: %s (%s) at %s — delivered, so the agent was helped and did not respond: the refusal is about the agent",
-			intervention.Kind, intervention.Source, when,
+			newest.Kind, newest.Source, when,
 		)
 	}
 	return fmt.Sprintf(
 		"tried: %s (%s) at %s — %s: %s — the step was never helped, so the refusal is about the attempt",
-		intervention.Kind, intervention.Source, when, intervention.Outcome, intervention.Reason,
+		newest.Kind, newest.Source, when, newest.Outcome, newest.Reason,
 	)
 }
 
@@ -217,12 +281,16 @@ func Idleness(ms int64) string {
 	return (time.Duration(ms) * time.Millisecond).Truncate(time.Second).String()
 }
 
-// Clock renders the timestamp of last progress.
+// Clock renders an instant as a time of day.
 //
 // The contract's refusal shape cites a time of day, while the row carries a full
-// instant. Both are rendered when the value parses, so a refusal is quotable and
-// still unambiguous across a day boundary.
+// instant. This renders the quotable form and returns "" for an absent or
+// unparseable value, so a caller can omit the clause instead of printing
+// nothing where a time belongs.
 func Clock(rfc3339 string) string {
+	if rfc3339 == "" {
+		return ""
+	}
 	parsed, err := time.Parse(time.RFC3339Nano, rfc3339)
 	if err != nil {
 		return rfc3339

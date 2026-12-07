@@ -59,11 +59,11 @@ func conclude(t *testing.T, leaf *registry.Leaf) decide.Decision {
 	if err != nil {
 		t.Fatalf("Supervision: %v", err)
 	}
-	intervention, err := leaf.LastIntervention()
+	newest, recorded, err := leaf.LastIntervention()
 	if err != nil {
 		t.Fatalf("LastIntervention: %v", err)
 	}
-	decision, err := decide.Decide(liveness, supervision, intervention)
+	decision, err := decide.Decide(liveness, supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -200,8 +200,8 @@ func TestLiveIsTheEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != 10 {
-		t.Fatalf("got %d links, want 10", len(links))
+	if len(links) != 12 {
+		t.Fatalf("got %d links, want 12", len(links))
 	}
 	for _, link := range links {
 		if link.Err != nil {
@@ -243,9 +243,12 @@ func TestFailedInterventionIsQuoted(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("Leaf: %v found=%v", err, found)
 	}
-	interventions, err := leaf.Interventions()
+	interventions, recorded, err := leaf.Interventions()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !recorded {
+		t.Fatal("the fixture must record its interventions collection")
 	}
 	if len(interventions) != 1 {
 		t.Fatalf("got %d attempt(s), want 1", len(interventions))
@@ -286,6 +289,108 @@ func TestDeliveredInterventionStillStalls(t *testing.T) {
 	}
 }
 
+// TestGatewayShapeIsReadAsRecorded pins the divergences the gateway's own writer
+// introduced, each of which a stricter reader reported wrongly: a missing
+// timestamp read from `at`, counters taken from the nested spelling, `covers`
+// naming collections rather than issues, an issue recorded as a number, and a
+// terminal whose kind IS the provider's finish reason.
+func TestGatewayShapeIsReadAsRecorded(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.BlesbokShape))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	decision := conclude(t, leaf)
+	if decision.Verdict != records.VerdictStalled {
+		t.Fatalf("verdict = %s, want stalled", decision.Verdict)
+	}
+
+	// The instant came from `at`, not `ts`.
+	if decision.Liveness.Timestamp() == "" {
+		t.Fatal("a row dated with `at` must still be dated")
+	}
+	// The gateway records no lastProgressAt, so the refusal states the idleness
+	// and omits the instant rather than printing a blank one.
+	if !strings.Contains(decision.Refusal, "idle 20m0s") {
+		t.Errorf("refusal must state the idleness: %q", decision.Refusal)
+	}
+	if strings.Contains(decision.Refusal, "since \n") {
+		t.Errorf("refusal must not cite a blank instant: %q", decision.Refusal)
+	}
+
+	// The counters came from the nested spelling and the top-level turn count.
+	progress := decision.Liveness.Progress()
+	if progress.ProgressSeq != 412 {
+		t.Errorf("progressSeq = %d, want the nested value 412", progress.ProgressSeq)
+	}
+	if progress.Turns != 6 {
+		t.Errorf("turns = %d, want completedTurns 6", progress.Turns)
+	}
+	if !strings.Contains(decision.Refusal, "turns 6") {
+		t.Errorf("refusal must carry the turn count: %q", decision.Refusal)
+	}
+
+	// `covers` is the gateway's collection list, not an umbrella relation.
+	session, err := leaf.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := session.CoveredIssues(); len(got) != 0 {
+		t.Errorf("collection names reported as covered issues: %v", got)
+	}
+	if got := session.CoveredCollections(); len(got) != 4 {
+		t.Errorf("covered collections = %v, want the four the gateway names", got)
+	}
+	if session.Issue.String() != "16" {
+		t.Errorf("issue = %q, want the number the writer recorded", session.Issue.String())
+	}
+
+	// A terminal whose kind is the provider's finish reason classifies.
+	finish, err := leaf.LastProviderFinish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finish == nil {
+		t.Fatal("expected a finish row")
+	}
+	outcome, _, err := records.ClassifyTurn(*finish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome != records.OutcomeFinalAnswer {
+		t.Fatalf("outcome = %s, want final-answer for terminal{kind:stop}", outcome)
+	}
+
+	// The per-turn summary shape is carried, not read as zeros.
+	summary, err := leaf.Summary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Turn != 1 || summary.Chars.ToolArgs != 5579 || summary.Verdict != records.VerdictWorking {
+		t.Fatalf("summary = %+v", summary)
+	}
+}
+
+// TestSupervisorOnlyIsUnmeasured pins the false death: a live process with no
+// liveness row is unmeasured, not dead.
+func TestSupervisorOnlyIsUnmeasured(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.SupervisorOnly))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	decision := conclude(t, leaf)
+	if decision.Verdict != records.VerdictUnmeasured {
+		t.Fatalf("verdict = %s, want unmeasured", decision.Verdict)
+	}
+	if !strings.Contains(decision.Refusal, "not dead") {
+		t.Fatalf("the statement must say the instance is not dead: %q", decision.Refusal)
+	}
+	if decision.Supervision == nil || decision.Supervision.RSSBytes == 0 {
+		t.Fatal("the supervisor's counters must be carried, not discarded")
+	}
+}
+
 // TestIndexAnswersBothDirections pins the two index views.
 func TestIndexAnswersBothDirections(t *testing.T) {
 	root := build(t)
@@ -293,14 +398,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 15 {
-		t.Fatalf("got %d agent rows, want 15", len(agents))
+	if len(agents) != 17 {
+		t.Fatalf("got %d agent rows, want 17", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 15 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 17 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -321,8 +426,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 15 {
-		t.Fatalf("inspected %d leaves, want 15", report.Leaves)
+	if report.Leaves != 17 {
+		t.Fatalf("inspected %d leaves, want 17", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -387,7 +492,7 @@ func TestVerifyCatchesAReasonlessRefusal(t *testing.T) {
 // TestUnknownVerdictIsNotCoerced pins that a contract change is refused rather
 // than rendered as one of the three known verdicts.
 func TestUnknownVerdictIsNotCoerced(t *testing.T) {
-	if _, err := decide.Decide(&records.Liveness{Verdict: "paused"}, nil, nil); err == nil {
+	if _, err := decide.Decide(&records.Liveness{Verdict: "paused"}, nil, decide.InterventionState{}); err == nil {
 		t.Fatal("an unrecognized verdict must be refused")
 	}
 }

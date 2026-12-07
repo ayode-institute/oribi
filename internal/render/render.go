@@ -16,7 +16,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -46,6 +48,9 @@ type Instance struct {
 	Subject string `json:"subject,omitempty"`
 	// Intervention is the newest attempt, absent when nothing tried to help.
 	Intervention *records.Intervention `json:"intervention,omitempty"`
+	// LogFailures is how many writes this instance could not keep. A non-zero
+	// value means the record itself is incomplete, so a reader must say so.
+	LogFailures int64 `json:"logFailures,omitempty"`
 }
 
 // Live is the document `oribi live` prints.
@@ -69,18 +74,22 @@ type Show struct {
 	Tools         *records.Tools         `json:"tools,omitempty"`
 	Summary       *records.Summary       `json:"summary,omitempty"`
 	Turn          *Turn                  `json:"turn,omitempty"`
+	Supervision   *records.Supervision   `json:"supervision,omitempty"`
 	Interventions []records.Intervention `json:"interventions,omitempty"`
-	Collections   []string               `json:"collections,omitempty"`
+	// InterventionsRecorded distinguishes an empty collection from an absent one.
+	InterventionsRecorded bool     `json:"interventionsRecorded"`
+	Collections           []string `json:"collections,omitempty"`
 }
 
 // Interventions is the document `oribi interventions` prints.
 type Interventions struct {
-	Root   string                 `json:"root"`
-	ReadAt string                 `json:"readAt"`
-	Issue  string                 `json:"issue"`
-	Leaf   string                 `json:"leaf"`
-	Count  int                    `json:"count"`
-	Rows   []records.Intervention `json:"rows"`
+	Root     string                 `json:"root"`
+	ReadAt   string                 `json:"readAt"`
+	Issue    string                 `json:"issue"`
+	Leaf     string                 `json:"leaf"`
+	Count    int                    `json:"count"`
+	Recorded bool                   `json:"recorded"`
+	Rows     []records.Intervention `json:"rows"`
 }
 
 // Turn is the classification of a leaf's last provider finish.
@@ -146,6 +155,17 @@ func WriteLive(w io.Writer, document Live) {
 	for _, refusal := range refusals {
 		fmt.Fprintf(w, "\n%s\n", refusal)
 	}
+	// An instance that could not keep its own writes is reported separately: its
+	// record is incomplete, so every verdict about it is provisional.
+	var lost []string
+	for _, instance := range document.Instances {
+		if instance.LogFailures > 0 {
+			lost = append(lost, fmt.Sprintf("%s could not write %d record(s)", instance.Key, instance.LogFailures))
+		}
+	}
+	for _, line := range lost {
+		fmt.Fprintf(w, "\nwarning: %s\n", line)
+	}
 }
 
 // WriteShow prints one issue's leaf.
@@ -170,11 +190,31 @@ func WriteShow(w io.Writer, document Show) {
 		}
 	}
 	if document.Session != nil {
-		fmt.Fprintf(w, "session %s", document.Session.Kind)
-		if len(document.Session.Covers) > 0 {
-			fmt.Fprintf(w, " covers %s", strings.Join(document.Session.Covers, ", "))
+		session := document.Session
+		fmt.Fprintf(w, "session %s", session.Kind)
+		if issues := session.CoveredIssues(); len(issues) > 0 {
+			fmt.Fprintf(w, " covers %s", strings.Join(issues, ", "))
+		}
+		if collections := session.CoveredCollections(); len(collections) > 0 {
+			fmt.Fprintf(w, " (records %s)", strings.Join(collections, ", "))
 		}
 		fmt.Fprintln(w)
+		if session.Kind == records.SessionStop {
+			// How the instance ended, which the stop row records and a reader that
+			// reads only kind would discard.
+			fmt.Fprintf(w, "       ended %s exit=%d wall=%s treeKilled=%t logFailures=%d\n",
+				orDash(session.Reason), session.ExitCode,
+				(time.Duration(session.WallMs) * time.Millisecond).Truncate(time.Second), session.TreeKilled, session.LogFailures)
+		}
+		if session.InstructionDigest != "" || len(session.EnvNames) > 0 {
+			fmt.Fprintf(w, "       instructions=%s envNames=%s\n",
+				orDash(short(session.InstructionDigest)), orDash(strings.Join(session.EnvNames, ",")))
+		}
+		if session.Step != "" || session.Instance != "" {
+			// The leaf's liveness row may carry no attribution; the ready row does,
+			// and it is where the step and instance are recorded.
+			fmt.Fprintf(w, "       step=%s instance=%s\n", orDash(session.Step), orDash(session.Instance))
+		}
 	}
 	if document.Tools != nil {
 		fmt.Fprintf(w, "tools  %s phase=%s inputCharsSoFar=%d\n",
@@ -184,16 +224,65 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "turn   %s — %s\n", document.Turn.Outcome, document.Turn.Basis)
 	}
 	if document.Summary != nil {
-		fmt.Fprintf(w, "summary turns=%d modelCalls=%d toolCalls=%d longestTurnMs=%d longestGapMs=%d\n",
-			document.Summary.Turns, document.Summary.ModelCalls, document.Summary.ToolCalls,
-			document.Summary.LongestTurnMs, document.Summary.LongestGapMs)
+		summary := document.Summary
+		var parts []string
+		if summary.Turn != 0 {
+			parts = append(parts, fmt.Sprintf("turn=%d", summary.Turn))
+		}
+		if summary.Turns != 0 {
+			parts = append(parts, fmt.Sprintf("turns=%d", summary.Turns))
+		}
+		if summary.ModelCalls != 0 {
+			parts = append(parts, fmt.Sprintf("modelCalls=%d", summary.ModelCalls))
+		}
+		if summary.ToolCalls != 0 {
+			parts = append(parts, fmt.Sprintf("toolCalls=%d", summary.ToolCalls))
+		}
+		if summary.LongestTurnMs != 0 {
+			parts = append(parts, fmt.Sprintf("longestTurnMs=%d", summary.LongestTurnMs))
+		}
+		if summary.LongestGapMs != 0 {
+			parts = append(parts, fmt.Sprintf("longestGapMs=%d", summary.LongestGapMs))
+		}
+		if summary.ReqID != "" {
+			parts = append(parts, "reqId="+summary.ReqID)
+		}
+		chars := summary.Chars
+		if chars != (records.Counts{}) {
+			parts = append(parts, fmt.Sprintf("chars{reasoning %d, content %d, toolArgs %d}",
+				chars.Reasoning, chars.Content, chars.ToolArgs))
+		}
+		if summary.Verdict != "" {
+			parts = append(parts, "verdict="+string(summary.Verdict))
+		}
+		// Only what the writer recorded is printed: a field it did not write is
+		// absent, not zero.
+		fmt.Fprintf(w, "summary %s\n", strings.Join(parts, " "))
+		if len(summary.Tokens) > 0 {
+			fmt.Fprintf(w, "        tokens %s\n", pairs(summary.Tokens))
+		}
 	}
-	if len(document.Interventions) > 0 {
+	if liveness := document.Decision; liveness != nil && liveness.LogFailures > 0 {
+		fmt.Fprintf(w, "lost   logFailures=%d — registrations this instance could not write\n", liveness.LogFailures)
+	}
+	if supervision := document.Supervision; supervision != nil {
+		fmt.Fprintf(w, "process pid=%d alive=%t rss=%dB cpu=%dticks openFiles=%d\n",
+			supervision.PID, supervision.Alive != nil && *supervision.Alive,
+			supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles)
+		fmt.Fprintf(w, "        journal seq=%d age=%s\n",
+			supervision.LastJournalSeq, (time.Duration(supervision.LastJournalAgeMs) * time.Millisecond).Truncate(time.Second))
+	}
+	switch {
+	case len(document.Interventions) > 0:
 		fmt.Fprintf(w, "tried  %d attempt(s):\n", len(document.Interventions))
 		for _, attempt := range document.Interventions {
 			fmt.Fprintf(w, "       %s  %-9s %-8s %-11s %s\n",
 				decide.Clock(attempt.TS), attempt.Kind, attempt.Source, attempt.Outcome, orDash(attempt.Reason))
 		}
+	case document.InterventionsRecorded:
+		fmt.Fprintln(w, "tried  nothing — the collection exists and holds no attempt")
+	default:
+		fmt.Fprintln(w, "tried  not recorded — this leaf has no @interventions collection")
 	}
 }
 
@@ -207,7 +296,11 @@ func WriteInterventions(w io.Writer, document Interventions) {
 	fmt.Fprintf(w, "leaf  %s\n", document.Leaf)
 	fmt.Fprintf(w, "root  %s at %s — %d attempt(s)\n", document.Root, document.ReadAt, document.Count)
 	if len(document.Rows) == 0 {
-		fmt.Fprintln(w, "nothing tried to help: no intervention was attempted, so any refusal is about the agent")
+		if !document.Recorded {
+			fmt.Fprintln(w, "not recorded: this leaf has no @interventions collection, so nothing here says whether anything tried to help")
+			return
+		}
+		fmt.Fprintln(w, "nothing tried to help: the collection exists and holds no attempt, so any refusal is about the agent")
 		return
 	}
 	fmt.Fprintf(w, "%-13s %-10s %-9s %-12s %s\n", "AT", "KIND", "SOURCE", "OUTCOME", "REASON")
@@ -217,7 +310,7 @@ func WriteInterventions(w io.Writer, document Interventions) {
 	}
 	// The newest row is the one the contract says a refusal must cite.
 	newest := document.Rows[len(document.Rows)-1]
-	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(&newest))
+	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(decide.InterventionState{Recorded: true, Newest: &newest}))
 }
 
 // WriteIndex prints an index table.
@@ -286,4 +379,26 @@ func orDash(value string) string {
 		return "-"
 	}
 	return value
+}
+
+// short trims a digest to its first twelve characters, enough to recognise.
+func short(value string) string {
+	if len(value) <= 12 {
+		return value
+	}
+	return value[:12] + "…"
+}
+
+// pairs renders a small string→number map in a stable order.
+func pairs(values map[string]int64) string {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("%s=%d", name, values[name]))
+	}
+	return strings.Join(parts, " ")
 }

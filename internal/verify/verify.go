@@ -47,6 +47,7 @@ type Invariant string
 const (
 	InvOneFilePerCollection Invariant = "one-file-per-collection"
 	InvLeafTotality         Invariant = "leaf-totality"
+	InvLeafIdentity         Invariant = "leaf-identity"
 	InvMonotonicity         Invariant = "monotonicity"
 	InvCadence              Invariant = "cadence"
 	InvClassification       Invariant = "classification"
@@ -341,6 +342,8 @@ var identityCollections = map[string]bool{
 
 func checkTotality(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
 	var problems []string
+	identityGaps := map[string]int{}
+	identityRows, totalRows := 0, 0
 	for name, collection := range rows {
 		if !identityCollections[name] {
 			continue
@@ -351,15 +354,47 @@ func checkTotality(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Fin
 				problems = append(problems, fmt.Sprintf("%s[%d]: %v", name, index, err))
 				continue
 			}
+			totalRows++
 			if missing := common.Missing(); missing != "" {
 				problems = append(problems, fmt.Sprintf("%s[%d] omits %s", name, index, missing))
 			}
+			if missing := common.MissingIdentity(); missing != "" {
+				identityGaps[missing]++
+				identityRows++
+			}
 		}
 	}
+
+	var findings []Finding
+	status, detail := Pass, "every projection row carries v and a timestamp"
 	if len(problems) > 0 {
-		return []Finding{{Invariant: InvLeafTotality, Status: Fail, Leaf: leaf.Rel, Detail: strings.Join(problems, "; ")}}
+		status, detail = Fail, strings.Join(problems, "; ")
 	}
-	return []Finding{{Invariant: InvLeafTotality, Status: Pass, Leaf: leaf.Rel, Detail: "every projection row carries v, issue, run, host, step, instance, agent and ts"}}
+	findings = append(findings, Finding{Invariant: InvLeafTotality, Status: status, Leaf: leaf.Rel, Detail: detail})
+
+	// Attribution is reported apart from totality, and as an advisory, because
+	// its absence does not stop the reader answering what it exists to answer:
+	// the leaf is still dated and still carries the verdict the writers own. It is
+	// never counted as a pass.
+	switch {
+	case identityRows > 0:
+		names := make([]string, 0, len(identityGaps))
+		for name := range identityGaps {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		findings = append(findings, Finding{
+			Invariant: InvLeafIdentity, Status: Indeterminate, Advisory: true, Leaf: leaf.Rel,
+			Detail: fmt.Sprintf("%d of %d row(s) omit an attribution field (%s); a per-role or per-run view needs _index, not a leaf",
+				identityRows, totalRows, strings.Join(names, ", ")),
+		})
+	case totalRows > 0:
+		findings = append(findings, Finding{
+			Invariant: InvLeafIdentity, Status: Pass, Leaf: leaf.Rel,
+			Detail: "every projection row carries issue, run, host, step, instance and agent",
+		})
+	}
+	return findings
 }
 
 func checkLivenessCadence(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
@@ -369,7 +404,7 @@ func checkLivenessCadence(leaf *registry.Leaf, rows map[string][]json.RawMessage
 		if err := json.Unmarshal(raw, &row); err != nil {
 			continue
 		}
-		if parsed, err := time.Parse(time.RFC3339Nano, row.TS); err == nil {
+		if parsed, err := time.Parse(time.RFC3339Nano, row.Timestamp()); err == nil {
 			stamps = append(stamps, parsed)
 		}
 	}
@@ -402,20 +437,21 @@ func checkMonotonicity(leaf *registry.Leaf, rows map[string][]json.RawMessage) [
 		if err := json.Unmarshal(raw, &row); err != nil {
 			continue
 		}
+		progress := row.Progress()
 		if !first {
-			if row.ProgressSeq < lastProgress {
-				problems = append(problems, fmt.Sprintf("progressSeq fell %d → %d", lastProgress, row.ProgressSeq))
+			if progress.ProgressSeq < lastProgress {
+				problems = append(problems, fmt.Sprintf("progressSeq fell %d → %d", lastProgress, progress.ProgressSeq))
 			}
-			if row.SinceStart.ReasoningChars < last.ReasoningChars ||
-				row.SinceStart.ContentChars < last.ContentChars ||
-				row.SinceStart.ToolArgChars < last.ToolArgChars ||
-				row.SinceStart.EndedToolCalls < last.EndedToolCalls ||
-				row.SinceStart.Turns < last.Turns {
-				problems = append(problems, fmt.Sprintf("sinceStart fell at progressSeq %d (P %d → %d)", row.ProgressSeq, last.Sum(), row.SinceStart.Sum()))
+			if progress.ReasoningChars < last.ReasoningChars ||
+				progress.ContentChars < last.ContentChars ||
+				progress.ToolArgChars < last.ToolArgChars ||
+				progress.EndedToolCalls < last.EndedToolCalls ||
+				progress.Turns < last.Turns {
+				problems = append(problems, fmt.Sprintf("sinceStart fell at progressSeq %d (P %d → %d)", progress.ProgressSeq, last.Sum(), progress.Sum()))
 			}
 		}
 		first = false
-		lastProgress, last = row.ProgressSeq, row.SinceStart
+		lastProgress, last = progress.ProgressSeq, progress
 	}
 	status := Pass
 	detail := "progressSeq and every sinceStart counter are non-decreasing"

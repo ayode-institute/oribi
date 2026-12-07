@@ -11,41 +11,123 @@
 // repairs a row: the writer owns the verdict, and a reader that forms a second
 // opinion about whether an agent is working is the defect the contract exists
 // to remove.
+//
+// # Two writers, one vocabulary
+//
+// The contract declares one row shape, and the writers that implement it have
+// not converged on every spelling. Where they differ in a way a reader can
+// absorb without guessing, this package absorbs it and says so — a timestamp
+// written as `at` is a timestamp; an issue written as a bare number is what the
+// writer recorded; `covers` carrying collection names instead of issue
+// references is a different vocabulary in the same field, and is not reported as
+// an umbrella relation. Where they differ in a way that would require a guess,
+// the row is refused.
 package records
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
+// Text decodes a JSON string, or a JSON number rendered as its decimal text.
+//
+// Some writers record an identifier as a number and others as the canonical
+// string. Refusing the other spelling would make the reader unable to read a leaf
+// at all; coercing silently would hide which spelling the writer chose. This
+// accepts both and preserves what was recorded.
+type Text string
+
+// UnmarshalJSON accepts a string, a number or null.
+func (t *Text) UnmarshalJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	switch trimmed[0] {
+	case '"':
+		var value string
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return err
+		}
+		*t = Text(value)
+		return nil
+	case 'n':
+		if string(trimmed) != "null" {
+			return fmt.Errorf("expected a string, a number or null, got %s", trimmed)
+		}
+		*t = ""
+		return nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(trimmed, &number); err != nil {
+		return fmt.Errorf("expected a string, a number or null, got %s", trimmed)
+	}
+	*t = Text(number.String())
+	return nil
+}
+
+// String returns the recorded text.
+func (t Text) String() string { return string(t) }
+
 // Common is the identity every projection row carries: `v`, `issue`, `run`,
-// `host`, `step`, `instance`, `agent` and `ts`, plus `srcSeq` where the row
-// projects a chained-journal entry.
+// `host`, `step`, `instance`, `agent` and a timestamp, plus `srcSeq` where the
+// row projects a chained-journal entry.
 //
 // `@supervision` and `@pointer` rows carry none of these, which is why they do
 // not embed this type.
 type Common struct {
 	V        int    `json:"v"`
 	SrcSeq   uint64 `json:"srcSeq,omitempty"`
-	TS       string `json:"ts"`
-	Issue    string `json:"issue"`
-	Run      string `json:"run"`
-	Host     string `json:"host"`
-	Step     string `json:"step"`
-	Instance string `json:"instance"`
-	Agent    string `json:"agent"`
+	TS       string `json:"ts,omitempty"`
+	At       string `json:"at,omitempty"`
+	Issue    Text   `json:"issue,omitempty"`
+	Run      string `json:"run,omitempty"`
+	Host     string `json:"host,omitempty"`
+	Step     string `json:"step,omitempty"`
+	Instance string `json:"instance,omitempty"`
+	Agent    string `json:"agent,omitempty"`
 }
 
-// Missing reports the first identity field the row omits, or "" when the row is
-// complete. It is the check behind the contract's leaf-totality invariant.
+// Timestamp returns the row's time in whichever spelling the writer used.
+//
+// `ts` is the contract's spelling and `at` is the one the gateway writes. Taking
+// either is not an inference: both name the instant the row was written, and a
+// reader that insisted on one would refuse half the leaves it is meant to read.
+func (c Common) Timestamp() string {
+	if c.TS != "" {
+		return c.TS
+	}
+	return c.At
+}
+
+// Missing reports the first field a reader cannot work without, or "" when the
+// row carries them all. Only a version and a timestamp are load-bearing: without
+// them the row cannot be placed in time or checked against the schema it claims.
 func (c Common) Missing() string {
+	if c.V == 0 {
+		return "v"
+	}
+	if c.Timestamp() == "" {
+		return "ts"
+	}
+	return ""
+}
+
+// MissingIdentity reports the first attribution field the row omits, or "" when
+// it carries them all.
+//
+// These are reported separately from Missing because, unlike a version and a
+// timestamp, their absence does not stop the reader answering what it exists to
+// answer — and because the writers do not yet publish all of them. A missing
+// attribution is a statement about the leaf, not a defect that blocks a read.
+func (c Common) MissingIdentity() string {
 	for _, field := range []struct {
 		name  string
 		value string
 	}{
-		{"ts", c.TS},
-		{"issue", c.Issue},
+		{"issue", c.Issue.String()},
 		{"run", c.Run},
 		{"host", c.Host},
 		{"step", c.Step},
@@ -55,9 +137,6 @@ func (c Common) Missing() string {
 		if field.value == "" {
 			return field.name
 		}
-	}
-	if c.V == 0 {
-		return "v"
 	}
 	return ""
 }
@@ -92,9 +171,16 @@ const (
 	VerdictWorking Verdict = "working"
 	VerdictStalled Verdict = "stalled"
 	VerdictDead    Verdict = "dead"
+
+	// VerdictUnmeasured is NOT a writer's verdict. It is the reader's statement
+	// that no `@liveness` row exists while the supervisor reports the instance
+	// alive, so the question was never answered. Known excludes it deliberately:
+	// a writer that emitted it would be inventing a conclusion, and DecodeLiveness
+	// refuses such a row.
+	VerdictUnmeasured Verdict = "unmeasured"
 )
 
-// Known reports whether v is a verdict this contract defines. An unrecognized
+// Known reports whether v is a verdict a WRITER may emit. An unrecognized
 // verdict is refused rather than coerced: a reader that guesses at a new value
 // reports a fiction.
 func (v Verdict) Known() bool {
@@ -105,14 +191,20 @@ func (v Verdict) Known() bool {
 	return false
 }
 
-// SinceStart is the five components of the progress counter P. P is monotone;
-// every component only ever grows.
+// SinceStart is the five components of the progress counter P, plus the two
+// counters a gateway adds beside them.
+//
+// The contract's five are the ones a refusal may cite. `progressSeq` and
+// `frames` are the gateway's own counters and are carried for a reader that
+// wants them; neither is a substitute for P.
 type SinceStart struct {
-	ReasoningChars int64 `json:"reasoningChars"`
-	ContentChars   int64 `json:"contentChars"`
-	ToolArgChars   int64 `json:"toolArgChars"`
-	EndedToolCalls int64 `json:"endedToolCalls"`
-	Turns          int64 `json:"turns"`
+	ReasoningChars int64  `json:"reasoningChars"`
+	ContentChars   int64  `json:"contentChars"`
+	ToolArgChars   int64  `json:"toolArgChars"`
+	EndedToolCalls int64  `json:"endedToolCalls"`
+	Turns          int64  `json:"turns"`
+	ProgressSeq    uint64 `json:"progressSeq,omitempty"`
+	Frames         int64  `json:"frames,omitempty"`
 }
 
 // Sum is the progress counter P itself.
@@ -137,21 +229,46 @@ type Model struct {
 // Liveness is one `@liveness` row.
 //
 // Rows are written every ten seconds and immediately on any state change, so a
-// row's own `ts` is not evidence of liveness on its own: `lastProgressAt` is the
-// only timestamp a refusal may cite.
+// row's own timestamp is not evidence of liveness on its own: `lastProgressAt`
+// is the only instant a refusal may cite, and when the writer did not record it
+// the refusal must say the instant is unknown rather than invent one.
 type Liveness struct {
 	Common
 	PID            int        `json:"pid"`
 	SessionID      string     `json:"sessionId"`
 	State          State      `json:"state"`
-	ProgressSeq    uint64     `json:"progressSeq"`
+	ProgressSeq    uint64     `json:"progressSeq,omitempty"`
 	LastProgressAt string     `json:"lastProgressAt"`
 	IdleMs         int64      `json:"idleMs"`
 	SinceStart     SinceStart `json:"sinceStart"`
+	CompletedTurns int64      `json:"completedTurns,omitempty"`
+	EndedToolCalls *int64     `json:"endedToolCalls,omitempty"`
 	Message        Message    `json:"message"`
 	Model          Model      `json:"model"`
+	LiveLink       *bool      `json:"liveLink,omitempty"`
 	LogFailures    int64      `json:"logFailures"`
 	Verdict        Verdict    `json:"verdict"`
+}
+
+// Progress returns P's components in one shape, taking each counter from
+// whichever spelling the writer used.
+//
+// The contract puts `progressSeq`, `endedToolCalls` and `turns` at the top level
+// of the row; the gateway puts `progressSeq` inside `sinceStart`, `turns` as
+// `completedTurns`, and `endedToolCalls` at the top level. Both describe the same
+// instance, so the reader states them once.
+func (l Liveness) Progress() SinceStart {
+	progress := l.SinceStart
+	if progress.ProgressSeq == 0 {
+		progress.ProgressSeq = l.ProgressSeq
+	}
+	if progress.Turns == 0 {
+		progress.Turns = l.CompletedTurns
+	}
+	if progress.EndedToolCalls == 0 && l.EndedToolCalls != nil {
+		progress.EndedToolCalls = *l.EndedToolCalls
+	}
+	return progress
 }
 
 // DecodeLiveness decodes one `@liveness` row.
@@ -172,12 +289,61 @@ const (
 	SessionStop  SessionKind = "stop"
 )
 
-// Session is one `@session` row.
+// Session is one `@session` row: the `ready` shape, the `stop` shape, or the
+// fields they share.
+//
+// The stop shape answers how the instance ended — its reason, exit code, wall
+// time and whether its process tree was killed — and a reader that only reads
+// `kind` throws away the answer.
 type Session struct {
 	Common
-	Kind     SessionKind `json:"kind"`
-	Covers   []string    `json:"covers,omitempty"`
-	LiveLink *bool       `json:"liveLink,omitempty"`
+	Kind SessionKind `json:"kind"`
+
+	// ready-row detail
+	Leaf              string   `json:"leaf,omitempty"`
+	Covers            []string `json:"covers,omitempty"`
+	InstructionDigest string   `json:"instructionDigest,omitempty"`
+	EnvNames          []string `json:"envNames,omitempty"`
+	SassabyRoot       string   `json:"sassabyRoot,omitempty"`
+	LiveLink          *bool    `json:"liveLink,omitempty"`
+
+	// stop-row detail
+	Reason      string `json:"reason,omitempty"`
+	ExitCode    int    `json:"exitCode,omitempty"`
+	WallMs      int64  `json:"wallMs,omitempty"`
+	TreeKilled  bool   `json:"treeKilled,omitempty"`
+	LogFailures int64  `json:"logFailures,omitempty"`
+}
+
+// issueMarker is what distinguishes a canonical issue reference from the other
+// vocabulary one writer puts in `covers`.
+const issueMarker = "#"
+
+// CoveredIssues returns the `covers` entries that name an issue.
+func (s Session) CoveredIssues() []string {
+	var issues []string
+	for _, entry := range s.Covers {
+		if strings.Contains(entry, issueMarker) {
+			issues = append(issues, entry)
+		}
+	}
+	return issues
+}
+
+// CoveredCollections returns the `covers` entries that name a collection rather
+// than an issue.
+//
+// A gateway declares which collections it writes in the same field the contract
+// uses for covered issues. Both are legitimate; reporting the gateway's list as
+// an umbrella relation would state a relation that does not exist.
+func (s Session) CoveredCollections() []string {
+	var collections []string
+	for _, entry := range s.Covers {
+		if !strings.Contains(entry, issueMarker) {
+			collections = append(collections, entry)
+		}
+	}
+	return collections
 }
 
 // DecodeSession decodes one `@session` row.
@@ -217,16 +383,22 @@ func DecodeTools(raw []byte) (Tools, error) {
 	return row, nil
 }
 
-// Summary is one `@summary` row. Token keys are carried uninterpreted, because
-// the contract names `tokens.*` without fixing the members.
+// Summary is one `@summary` row. It carries both spellings the writers use: the
+// contract's totals and the gateway's per-turn record. Token keys are carried
+// uninterpreted, because the contract names `tokens.*` without fixing the
+// members.
 type Summary struct {
 	Common
-	Turns         int64            `json:"turns"`
-	ModelCalls    int64            `json:"modelCalls"`
-	ToolCalls     int64            `json:"toolCalls"`
-	LongestTurnMs int64            `json:"longestTurnMs"`
-	LongestGapMs  int64            `json:"longestGapMs"`
-	Tokens        map[string]int64 `json:"tokens"`
+	Turn          int64            `json:"turn,omitempty"`
+	ReqID         string           `json:"reqId,omitempty"`
+	Chars         Counts           `json:"chars"`
+	Turns         int64            `json:"turns,omitempty"`
+	ModelCalls    int64            `json:"modelCalls,omitempty"`
+	ToolCalls     int64            `json:"toolCalls,omitempty"`
+	LongestTurnMs int64            `json:"longestTurnMs,omitempty"`
+	LongestGapMs  int64            `json:"longestGapMs,omitempty"`
+	Verdict       Verdict          `json:"verdict,omitempty"`
+	Tokens        map[string]int64 `json:"tokens,omitempty"`
 }
 
 // DecodeSummary decodes one `@summary` row.
@@ -238,11 +410,26 @@ func DecodeSummary(raw []byte) (Summary, error) {
 	return row, nil
 }
 
-// Supervision is one `@supervision` row. It carries none of the common identity
-// fields, so it cannot be attributed to an instance by itself — it is read from
-// the leaf it sits in.
+// Supervision is one `@supervision` row: what the process table says, written by
+// the supervisor on its own timer.
+//
+// It carries none of the common identity fields, so it cannot be attributed to
+// an instance by itself — it is read from the leaf it sits in. Its counters are
+// the independent witness a reader uses when the instance's own record is
+// silent, so they are carried rather than dropped.
 type Supervision struct {
-	Alive *bool `json:"alive"`
+	V                int    `json:"v"`
+	TS               string `json:"ts"`
+	Agent            string `json:"agent"`
+	Step             string `json:"step"`
+	Instance         string `json:"instance"`
+	PID              int    `json:"pid"`
+	Alive            *bool  `json:"alive"`
+	RSSBytes         int64  `json:"rssBytes,omitempty"`
+	CPUTicks         int64  `json:"cpuTicks,omitempty"`
+	LastJournalSeq   int64  `json:"lastJournalSeq,omitempty"`
+	LastJournalAgeMs int64  `json:"lastJournalAgeMs,omitempty"`
+	OpenFiles        int    `json:"openFiles,omitempty"`
 }
 
 // DecodeSupervision decodes one `@supervision` row.

@@ -72,7 +72,46 @@ func TestClassifyCallerCancellation(t *testing.T) {
 	}
 }
 
-func TestClassifySuccessOutcomes(t *testing.T) {
+// TestClassifyTerminalKind pins that the terminal frame's own kind is read
+// directly. The gateway writes a terminal whose kind IS the provider's finish
+// reason and no outcome/finishReason summary at all, so a classifier that only
+// understood the summary called every successful gateway turn unrecognized.
+func TestClassifyTerminalKind(t *testing.T) {
+	for _, tc := range []struct {
+		terminal string
+		source   string
+		want     Outcome
+	}{
+		{"stop", "upstream", OutcomeFinalAnswer},
+		{"done", "gateway", OutcomeFinalAnswer},
+		{"tool_calls", "upstream", OutcomeTurnBoundary},
+		{"tool_use", "upstream", OutcomeTurnBoundary},
+		{"length", "upstream", OutcomeTruncated},
+		{"truncated", "gateway", OutcomeTruncated},
+		{"response_limit", "gateway", OutcomeTruncated},
+	} {
+		row, err := DecodeProvider([]byte(`{"v":1,"kind":"finish","reqId":"r",` +
+			`"chars":{"reasoning":0,"content":0,"toolArgs":0},` +
+			`"terminal":{"kind":"` + tc.terminal + `","source":"` + tc.source + `"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, basis, err := ClassifyTurn(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome != tc.want {
+			t.Errorf("terminal %q/%q → %s, want %s (%s)", tc.terminal, tc.source, outcome, tc.want, basis)
+		}
+		if basis == "" {
+			t.Errorf("terminal %q produced no basis", tc.terminal)
+		}
+	}
+}
+
+// TestClassifyFallsBackToSummary pins the other writer's shape: no terminal, a
+// summary that carries the classification.
+func TestClassifyFallsBackToSummary(t *testing.T) {
 	for _, tc := range []struct {
 		finishReason string
 		want         Outcome
@@ -81,7 +120,7 @@ func TestClassifySuccessOutcomes(t *testing.T) {
 		{"tool_calls", OutcomeTurnBoundary},
 		{"length", OutcomeTruncated},
 	} {
-		row, err := DecodeProvider([]byte(`{"v":1,"kind":"finish","outcome":"success","finishReason":"` + tc.finishReason + `","chars":{"reasoning":0,"content":0,"toolArgs":0},"terminal":{"kind":"stop","source":"upstream"}}`))
+		row, err := DecodeProvider([]byte(`{"v":1,"kind":"finish","outcome":"success","finishReason":"` + tc.finishReason + `","chars":{"reasoning":0,"content":0,"toolArgs":0}}`))
 		if err != nil {
 			t.Fatal(err)
 		}

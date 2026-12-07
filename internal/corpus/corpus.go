@@ -55,6 +55,8 @@ var Issues = struct {
 	NudgeDelivered   int64
 	NudgeRefused     int64
 	NeverHelped      int64
+	BlesbokShape     int64
+	SupervisorOnly   int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -71,6 +73,8 @@ var Issues = struct {
 	NudgeDelivered:   13,
 	NudgeRefused:     14,
 	NeverHelped:      15,
+	BlesbokShape:     16,
+	SupervisorOnly:   17,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -84,6 +88,8 @@ const (
 	ExpectStalled Expectation = "stalled"
 	// ExpectDead is an instance the contract reports as dead.
 	ExpectDead Expectation = "dead"
+	// ExpectUnmeasured is an instance nothing measured, whose process is alive.
+	ExpectUnmeasured Expectation = "unmeasured"
 )
 
 // Case is one corpus scenario and the conclusion it demands.
@@ -182,6 +188,22 @@ func Cases() []Case {
 			Reason:      "verdict-dead",
 		},
 		{
+			Name:          "gateway-shape",
+			Description:   "a leaf written in the gateway's own shape: `at`, a bare issue number, collection covers, and a terminal kind",
+			Issue:         Issues.BlesbokShape,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "unknown",
+			RefusalQuotes: "not recorded",
+		},
+		{
+			Name:        "supervisor-only",
+			Description: "no @liveness row, but the supervisor reports the process alive: unmeasured, never dead",
+			Issue:       Issues.SupervisorOnly,
+			Expect:      ExpectUnmeasured,
+			Reason:      "liveness-absent-supervisor-alive",
+		},
+		{
 			Name:        "healthy",
 			Description: "a well-formed leaf passes every invariant",
 			Issue:       Issues.Healthy,
@@ -240,6 +262,8 @@ func Write(dir string) error {
 		},
 		session: &sessionRow{kind: "ready"},
 	})
+	// The collection exists and holds no attempt: the step was never helped.
+	t.empty(filepath.Join(leafRel(Issues.SilentTurn), "@interventions"))
 
 	// The two opposite duties, both with a misleading writer summary.
 	t.leaf(Issues.UpstreamError, leaf{
@@ -338,13 +362,65 @@ func Write(dir string) error {
 		liveness: stalled(),
 		session:  &sessionRow{kind: "ready"},
 	})
+	// The collection exists and holds no attempt: that is "nothing tried",
+	// which is a different statement from a collection that does not exist.
+	t.empty(filepath.Join(leafRel(Issues.NeverHelped), "@interventions"))
+
+	// One leaf in the shape the gateway actually writes: `at` for the timestamp,
+	// a bare issue number, `covers` naming collections rather than issues, and a
+	// terminal whose kind IS the provider's finish reason with no outcome summary
+	// beside it.
+	blesbokLeaf := leafRel(Issues.BlesbokShape)
+	chars := map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 5579}
+	t.raw(filepath.Join(blesbokLeaf, "@session"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 2, "srcDigest": strings.Repeat("a", 64),
+		"kind": "ready", "issue": Issues.BlesbokShape,
+		"leaf":   "/srv/registry/" + blesbokLeaf,
+		"covers": []string{"provider", "liveness", "session", "summary"},
+		"step":   "planned-1", "instance": "020552s212925Z-3027519",
+		"instructionDigest": strings.Repeat("b", 64),
+		"envNames":          []string{"OPENROUTER_API_KEY"},
+		"sassabyRoot":       "/srv/sassaby",
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@liveness"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 1204, "srcDigest": strings.Repeat("c", 64),
+		"state": "idle", "verdict": "stalled",
+		"sinceStart": map[string]any{
+			"reasoningChars": 10963, "contentChars": 0, "toolArgChars": 5579,
+			"progressSeq": 412, "frames": 2311,
+		},
+		"completedTurns": 6, "idleMs": StalledIdleMs, "logFailures": 0, "liveLink": true,
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@provider"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 1877, "srcDigest": strings.Repeat("d", 64),
+		"kind": "finish", "reqId": "gen_01M927", "chars": chars,
+		"terminal": map[string]string{
+			"kind": "stop", "source": "upstream", "frameId": "gen-ok-1",
+			"provider": "Cohere", "model": "deepseek/deepseek-v4.1-flash-1017",
+		},
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@summary"), map[string]any{
+		"v": 1, "at": stamp(0), "srcSeq": 1878, "srcDigest": strings.Repeat("e", 64),
+		"turn": 1, "reqId": "gen_01M927", "chars": chars,
+		"tokens":       map[string]int64{"prompt": 97107, "completion": 1200},
+		"longestGapMs": 5000, "verdict": "working",
+	})
+
+	// A leaf with no @liveness row whose supervisor reports the process alive: the
+	// shape every launched run has today, and the one that must never read dead.
+	t.raw(filepath.Join(leafRel(Issues.SupervisorOnly), "@supervision"), map[string]any{
+		"v": 1, "ts": stamp(0), "agent": "implementer", "step": "",
+		"instance": "020552s212925Z-3027519", "pid": 3330625, "alive": true,
+		"rssBytes": 11767808, "cpuTicks": 0, "lastJournalSeq": 0,
+		"lastJournalAgeMs": 0, "openFiles": 7,
+	})
 
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
-		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped,
+		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -368,6 +444,8 @@ func Write(dir string) error {
 	t.live(Issues.NudgeDelivered, true)
 	t.live(Issues.NudgeRefused, true)
 	t.live(Issues.NeverHelped, true)
+	t.live(Issues.BlesbokShape, true)
+	t.live(Issues.SupervisorOnly, true)
 
 	return t.flush(dir)
 }
@@ -380,6 +458,7 @@ func allLeafRels() []string {
 		leafRel(Issues.SupervisorGone), leafRel(Issues.NoLiveness), leafRel(Issues.PointerChainHead),
 		leafRel(Issues.PointerChainMid), leafRel(Issues.StaleLiveClaim), leafRel(Issues.Healthy),
 		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
+		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
 	}
 }
 
@@ -469,6 +548,19 @@ func (t *tree) add(rel string, row any) {
 		panic(err)
 	}
 	t.files[rel] = append(t.files[rel], string(encoded))
+}
+
+// raw adds a row exactly as given, for a leaf that must be written in a
+// producer's own shape rather than the contract's.
+func (t *tree) raw(rel string, row any) { t.add(rel, row) }
+
+// empty creates a collection that exists and holds no row. That is a different
+// statement from a collection that does not exist, and the reader must be able
+// to tell them apart.
+func (t *tree) empty(rel string) {
+	if _, present := t.files[rel]; !present {
+		t.files[rel] = nil
+	}
 }
 
 func (t *tree) pointer(covered, umbrella int64) {
@@ -600,7 +692,10 @@ func (t *tree) flush(dir string) error {
 			}
 			continue
 		}
-		data := []byte(strings.Join(lines, "\n") + "\n")
+		data := []byte{}
+		if len(lines) > 0 {
+			data = []byte(strings.Join(lines, "\n") + "\n")
+		}
 		sum := sha256.Sum256(data)
 		trailer := fmt.Sprintf("{\"_metadata\":{\"fileVersion\":\"%s\"}}\n", hex.EncodeToString(sum[:]))
 		if err := os.WriteFile(path, append(data, trailer...), 0o644); err != nil {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ayode-institute/oribi/internal/address"
@@ -27,16 +28,56 @@ func TestRootIsARequiredLaunchParameter(t *testing.T) {
 	}
 }
 
-func TestRefusesALegacyTreeByName(t *testing.T) {
+// TestRefusesARunDirectoryAsLegacy pins the case the name is for: the root the
+// caller named IS a retired publication tree, so it is refused as one.
+func TestRefusesARunDirectoryAsLegacy(t *testing.T) {
 	root := t.TempDir()
-	// The retired shape: <host>/<date>/<instance>/registry-v2/…
-	legacy := filepath.Join(root, "a-host", "20261128", "090608s227672Z-2638625-agent")
-	if err := os.MkdirAll(filepath.Join(legacy, "registry-v2", "s00000000000000000001"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "registry-v2", "s00000000000000000001"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root); !errors.Is(err, ErrLegacy) {
+		t.Fatalf("Open(run dir) error = %v, want ErrLegacy", err)
+	}
+}
+
+// TestRunTreesBesideALeafAreAccepted pins the false refusal the launcher's mount
+// produced: one tree holds the retired run trees AND the issue leaves, and
+// refusing it refuses the only root the fleet has.
+func TestRunTreesBesideALeafAreAccepted(t *testing.T) {
+	root := t.TempDir()
+	retired := filepath.Join(root, "a-host", "20261207", "090608s227672Z-2638625-agent", "registry-v2", "s00000000000000000001")
+	if err := os.MkdirAll(retired, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leaf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(leaf, "@liveness"), `{"v":1,"ts":"2026-12-07T00:00:00Z","verdict":"working"}`)
+
+	if _, err := Open(root); err != nil {
+		t.Fatalf("a root holding run trees beside an issue leaf must be accepted: %v", err)
+	}
+}
+
+// TestNestedRunTreeAloneIsNotARegistry pins the accurate diagnosis: a mount that
+// holds only run trees is not a registry, and saying so is not the same as
+// calling the mount a retired publication tree.
+func TestNestedRunTreeAloneIsNotARegistry(t *testing.T) {
+	root := t.TempDir()
+	retired := filepath.Join(root, "a-host", "20261207", "090608s227672Z-2638625-agent", "registry-v2", "s00000000000000000001")
+	if err := os.MkdirAll(retired, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(root)
-	if !errors.Is(err, ErrLegacy) {
-		t.Fatalf("Open(legacy) error = %v, want ErrLegacy", err)
+	if !errors.Is(err, ErrRoot) {
+		t.Fatalf("Open(mount) error = %v, want ErrRoot", err)
+	}
+	if errors.Is(err, ErrLegacy) {
+		t.Fatal("a mount holding run trees is not itself a retired publication tree")
+	}
+	if !strings.Contains(err.Error(), "retired publication tree") {
+		t.Fatalf("the diagnosis must name what it found: %v", err)
 	}
 }
 
