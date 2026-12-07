@@ -267,9 +267,13 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 	if stats.Disk != nil {
 		disk = fmt.Sprintf("Disk %.1f%% (5s)", math.Floor(*stats.Disk*10)/10)
 	}
-	network := "KB/s unavailable"
+	// "Net", not "TCP": /proc/net/dev counts every byte on the interface, so the
+	// band is a link total and naming a protocol would claim more than the source
+	// says. The label carries its unit and the scale it is drawn against, like
+	// every other chart.
+	network := "Net KB/s unavailable"
 	if kbs, ok := sampler.lastNetwork(); ok {
-		network = fmt.Sprintf("KB/s %d/%d (10s)", int(kbs), networkCeilingKB)
+		network = fmt.Sprintf("Net %d/%d KB/s (10s)", int(kbs), networkCeilingKB)
 	}
 	// Row 7 is the panes' title bar: one continuous inverse bar across both
 	// panes, with the focused pane's heading bold inside it. The bar is an SGR

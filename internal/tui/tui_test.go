@@ -93,7 +93,7 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 /") || !strings.Contains(rows[5], "Disk 33.0% (5s)") {
 		t.Errorf("row 6 = %q, want the load chart and the disk history", rows[5])
 	}
-	if !strings.Contains(rows[6], "KB/s") {
+	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
 	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") {
@@ -209,6 +209,18 @@ func TestNetDevTotalSumsEveryInterface(t *testing.T) {
 	}
 	if total != 10000 {
 		t.Fatalf("total = %d, want rx+tx across both interfaces = 10000", total)
+	}
+}
+
+// TestNetworkLabelStatesItsScale pins the band's label: the unit, the current
+// rate against the ceiling it is drawn on, and its own cadence.
+func TestNetworkLabelStatesItsScale(t *testing.T) {
+	now := time.Now()
+	sampler := &hostSampler{}
+	sampler.nets = []historySample{{slot: now.UnixNano() / int64(networkInterval), value: 1234, valid: true}}
+	rows := split(testModel().Render(160, 30, sampleStats(), sampler, now, false))
+	if !strings.Contains(rows[6], "Net 1234/4000 KB/s (10s)") {
+		t.Fatalf("row 7 = %q, want the byte rate with its unit and scale", rows[6])
 	}
 }
 

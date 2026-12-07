@@ -272,13 +272,13 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 22:34:40 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 22:37:13 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.2% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 24.1% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
 Swap    [ 90.1% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 53.9% █████████████████████████████████░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 438/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 4.7/3.6/3.2 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
-KB/s unavailable          [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
+Processes 436/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 5.2/3.8/3.3 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
+Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
 stalled     20m0s   thinking    blesbok-00000003                               | agent     implementer · step-2 · 063005s000000Z-500002                
@@ -310,7 +310,7 @@ stalled     20m0s   idle        blesbok-00000018                               |
 | 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` |
 | 5 | process-count history | `Disk` gauge |
 | 6 | load history | disk-busy history |
-| 7 | machine-total KB/s band | verdict tally |
+| 7 | machine-total `Net … KB/s` band | verdict tally |
 | 8 | column headings — the title bar | `SELECTED DETAILS` |
 | 9 … | the live instances | the selected instance's record |
 | last | control legend | |
@@ -333,8 +333,11 @@ happens to contain: processes against 1000, load against the logical CPU count,
 disk busy against 100%, and the byte rate against 0–4000 KB/s. A busier interval
 clips at the top instead of rescaling its neighbours.
 
-The byte band is the **machine total**: receive plus transmit bytes summed across
-every interface including loopback, sampled every ten seconds and converted to
+The byte band is labelled **Net**, not TCP: `/proc/net/dev` counts every byte on
+the interface, so it is a link total — UDP, ICMP and non-IP frames included — and
+naming a protocol would claim more than the source says. It is the **machine
+total**: receive plus transmit bytes summed across every interface including
+loopback, sampled every ten seconds and converted to
 KB/s (1000 bytes per KB) over the elapsed interval. The first sample only sets a
 baseline, and a counter that moved backwards — an interface reset — records no
 rate rather than a negative one.
