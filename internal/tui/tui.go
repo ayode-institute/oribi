@@ -1,0 +1,441 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+// Package tui renders the interactive view of a registry.
+//
+// The layout is the fleet board's, deliberately: a fixed eight-row header band
+// that never scrolls and is never used for body rows, split at the pane divider.
+// Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
+// gauges on the right; row 5 carries the process history beside the disk gauge;
+// row 6 the load history beside a blank; row 7 the tree column headings beside
+// SELECTED DETAILS; row 8 the verdict tally beside a blank. The last row is the
+// control legend. Host metrics are host-local, so they stay live when the
+// registry is stale or unreadable.
+//
+// The body is the live-instance list on the left and the selected instance's
+// record on the right. Nothing here is decorated with data it did not read.
+package tui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+const (
+	// MinimumWidth is the narrowest screen this view renders. At this width the
+	// two panes are 70 columns each, and the 70-column pane floor is never
+	// lowered.
+	MinimumWidth = 143
+	// MinimumHeight keeps enough body rows below the fixed header band.
+	MinimumHeight = 14
+	// WidthNotice is the exact message shown when the screen is too narrow.
+	WidthNotice = "Unable to render with screen width < 143 characters"
+	// HeaderBandRows is the fixed height of the header band: rows 1-8.
+	HeaderBandRows = 8
+
+	// WarnPercent and AlertPercent are the ONE definition of the shared
+	// percentage-gauge thresholds: green below 80, yellow from 80 to below 90,
+	// and red from 90.
+	WarnPercent  = 80.0
+	AlertPercent = 90.0
+
+	verdictWidth = 11
+	idleWidth    = 7
+	stateWidth   = 11
+	minTreeWidth = 70
+)
+
+const (
+	resetStyle  = "\x1b[0m"
+	greenStyle  = "\x1b[32m"
+	yellowStyle = "\x1b[33m"
+	redStyle    = "\x1b[31m"
+	cyanStyle   = "\x1b[36m"
+	boldStyle   = "\x1b[1m"
+	selectStyle = "\x1b[7m"
+)
+
+// unavailableText is the single placeholder for a gauge with no value. It is
+// deliberately distinct from a zero reading.
+const unavailableText = "Unavailable"
+
+// Row is one live instance as the tree shows it.
+type Row struct {
+	Key     string
+	Issue   string
+	Verdict string
+	Idle    string
+	State   string
+	Agent   string
+	Step    string
+	// Details is the record shown in the right pane when this row is selected.
+	Details []string
+}
+
+// Model is the whole view state. It is a value the caller owns and the renderer
+// reads; it holds no terminal handle and no clock.
+type Model struct {
+	// Root is the registry the rows were read from.
+	Root string
+	// ReadAt is when the rows were read. Zero means no read has completed.
+	ReadAt time.Time
+	// Err is the last read failure. A failure marks the view stale; it never
+	// empties it, because an unreadable registry is not an empty fleet.
+	Err string
+	// Rows are the live instances.
+	Rows []Row
+	// Selected is the index of the highlighted row.
+	Selected int
+	// TreeOffset and DetailOffset are the scroll positions of the two panes.
+	TreeOffset   int
+	DetailOffset int
+	// DetailFocus reports whether the right pane has the cursor.
+	DetailFocus bool
+}
+
+func style(text, escape string, enabled bool) string {
+	if !enabled || escape == "" {
+		return text
+	}
+	return escape + text + resetStyle
+}
+
+// usageStyle colours a percentage. It is a visual usage cue, not an alert.
+func usageStyle(v *float64) string {
+	switch {
+	case v == nil:
+		return ""
+	case *v >= AlertPercent:
+		return redStyle
+	case *v >= WarnPercent:
+		return yellowStyle
+	default:
+		return greenStyle
+	}
+}
+
+// verdictStyle colours a row by the verdict it reports. Only a working verdict
+// is green; stalled is a measurement, not a fault, so it is yellow.
+func verdictStyle(verdict string) string {
+	switch verdict {
+	case "working":
+		return greenStyle
+	case "stalled":
+		return yellowStyle
+	case "dead":
+		return redStyle
+	case "unmeasured":
+		return cyanStyle
+	default:
+		return ""
+	}
+}
+
+// headerRow joins one left and one right pane cell of the header band. Each cell
+// is already exactly its pane width; colour is applied per cell so a gauge keeps
+// its own usage colour independently of its neighbour.
+func headerRow(left, right, leftStyle, rightStyle string, colour bool) string {
+	return style(left, leftStyle, colour) + " | " + style(right, rightStyle, colour)
+}
+
+// treeWidth splits the screen into the two panes.
+func treeWidth(width int) int {
+	left := (width - 3) / 2
+	if left < minTreeWidth {
+		left = minTreeWidth
+	}
+	return left
+}
+
+// titleText renders the view title, plus the style that marks stale data.
+func (m *Model) titleText() (string, string) {
+	state := "loading"
+	if !m.ReadAt.IsZero() {
+		state = "read " + m.ReadAt.UTC().Format("15:04:05 UTC")
+	}
+	if m.Err != "" {
+		if !m.ReadAt.IsZero() {
+			state = "STALE read " + m.ReadAt.UTC().Format("15:04:05 UTC") + "; refresh failed: " + clean(m.Err)
+		} else {
+			state = "registry unavailable: " + clean(m.Err)
+		}
+	}
+	escape := boldStyle + cyanStyle
+	if m.Err != "" {
+		escape = boldStyle + yellowStyle
+	}
+	return "ORIBI · root: " + value(m.Root) + " · " + state, escape
+}
+
+// tally counts the verdicts, so the band states the shape of the fleet without
+// the reader counting rows.
+func (m *Model) tally() string {
+	if len(m.Rows) == 0 {
+		return "no live instances"
+	}
+	order := []string{"working", "stalled", "dead", "unmeasured"}
+	counts := map[string]int{}
+	for _, row := range m.Rows {
+		counts[row.Verdict]++
+	}
+	parts := []string{fmt.Sprintf("%d live", len(m.Rows))}
+	for _, verdict := range order {
+		if counts[verdict] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdict))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// keyWidth is the room left for the instance key once the fixed columns are
+// placed.
+func keyWidth(left int) int {
+	width := left - verdictWidth - idleWidth - stateWidth - 3
+	if width < 8 {
+		return 8
+	}
+	return width
+}
+
+// columnHeading is the tree's heading row, aligned with the body columns.
+func columnHeading(left int) string {
+	return line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " + line("STATE", stateWidth) + " " + line("KEY", keyWidth(left))
+}
+
+// columns renders one body row in the tree.
+//
+// An absent idle or state reads as a dash, exactly as the console view prints
+// it, so the two views never describe the same instance differently.
+func columns(row Row, left int) string {
+	return line(orDash(row.Verdict), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
+		line(orDash(row.State), stateWidth) + " " + line(row.Key, keyWidth(left))
+}
+
+// orDash renders an absent field as a dash.
+func orDash(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "-"
+	}
+	return text
+}
+
+// headerBand renders exactly HeaderBandRows lines. Row 1 is the title. Rows 2-8
+// are split at the pane divider.
+func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
+	title, titleStyle := m.titleText()
+	cpu, swap := "", ""
+	if stats.CPUWarming {
+		cpu = "warming up"
+	}
+	if stats.SwapKnown && stats.SwapTotal == 0 {
+		swap = "no swap configured"
+	}
+	process := "Processes unavailable"
+	if stats.Processes != nil {
+		process = fmt.Sprintf("Processes %d (5s)", *stats.Processes)
+	}
+	load := "Load unavailable"
+	if stats.Load != nil {
+		load = fmt.Sprintf("Load %.1f/%.1f/%.1f (5s)", stats.Load[0], stats.Load[1], stats.Load[2])
+	}
+	treeHeading, detailsHeading := cyanStyle, cyanStyle
+	if m.DetailFocus {
+		detailsHeading += boldStyle
+	} else {
+		treeHeading += boldStyle
+	}
+	blank := line("", right)
+	return []string{
+		style(line(title, width), titleStyle, colour),
+		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
+		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), colour),
+		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
+		headerRow(historyLine(process, sampler.processes, now, left), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
+		headerRow(historyLine(load, sampler.loads, now, left), blank, cyanStyle, "", colour),
+		headerRow(columnHeading(left), line("SELECTED DETAILS", right), treeHeading, detailsHeading, colour),
+		headerRow(line(m.tally(), left), blank, treeHeading, "", colour),
+	}
+}
+
+// Frame renders one frame from a fresh host sample.
+//
+// It exists so a caller outside an interactive session — a review, a CI check —
+// can see and diff the real layout rather than a hand-built approximation of it.
+func (m *Model) Frame(width, height int, colour bool) string {
+	sampler := &hostSampler{}
+	now := time.Now()
+	stats := sampler.sample()
+	sampler.recordHistory(stats, now)
+	return m.Render(width, height, stats, sampler, now, colour)
+}
+
+// Render draws the whole screen.
+func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) string {
+	if width < MinimumWidth {
+		return line(WidthNotice, width)
+	}
+	if height < MinimumHeight {
+		return line(fmt.Sprintf("oribi TUI requires at least %d rows (current %d)", MinimumHeight, height), width)
+	}
+	left := treeWidth(width)
+	right := width - left - 3
+	lines := m.headerBand(width, left, right, stats, sampler, now, colour)
+
+	rows := height - HeaderBandRows - 1
+	m.reconcile(rows)
+
+	var details []string
+	if len(m.Rows) > 0 {
+		details = wrapDetails(m.Rows[m.Selected].Details, right)
+	}
+	maxDetail := len(details) - rows
+	if maxDetail < 0 {
+		maxDetail = 0
+	}
+	if m.DetailOffset > maxDetail {
+		m.DetailOffset = maxDetail
+	}
+
+	for index := 0; index < rows; index++ {
+		position := m.TreeOffset + index
+		tree := ""
+		if position < len(m.Rows) {
+			tree = columns(m.Rows[position], left)
+			selected := position == m.Selected
+			tree = style(line(tree, left), selectStyle, colour && selected)
+			if !selected {
+				tree = style(line(tree, left), verdictStyle(m.Rows[position].Verdict), colour)
+			}
+		} else {
+			tree = line("", left)
+		}
+		detail := ""
+		if m.DetailOffset+index < len(details) {
+			detail = details[m.DetailOffset+index]
+		}
+		lines = append(lines, tree+" | "+line(detail, right))
+	}
+
+	focus := "tree"
+	if m.DetailFocus {
+		focus = "details"
+	}
+	lines = append(lines, line("5s/column ·=no sample | ↑/↓ move · Tab ("+focus+") · q quit", width))
+	return strings.Join(lines, "\r\n")
+}
+
+// reconcile keeps the selection and the tree scroll inside the visible window.
+func (m *Model) reconcile(rows int) {
+	if len(m.Rows) == 0 {
+		m.Selected, m.TreeOffset = 0, 0
+		return
+	}
+	if m.Selected >= len(m.Rows) {
+		m.Selected = len(m.Rows) - 1
+	}
+	if m.Selected < 0 {
+		m.Selected = 0
+	}
+	if m.Selected < m.TreeOffset {
+		m.TreeOffset = m.Selected
+	}
+	if m.Selected >= m.TreeOffset+rows {
+		m.TreeOffset = m.Selected - rows + 1
+	}
+	if m.TreeOffset < 0 {
+		m.TreeOffset = 0
+	}
+}
+
+// SelectedKey returns the key of the selected row, or "" when there is none.
+func (m *Model) SelectedKey() string {
+	if m.Selected < 0 || m.Selected >= len(m.Rows) {
+		return ""
+	}
+	return m.Rows[m.Selected].Key
+}
+
+// Metric renders one percentage gauge: an eight-column label, the truncated
+// percentage, and a bar carrying the shared 80% and 90% marks.
+func metric(label string, percentage *float64, note string, width int) string {
+	prefix := line(label, 8) + "["
+	inner := width - displayWidth(prefix) - 1
+	if inner < 1 {
+		return line(prefix, width)
+	}
+	if percentage == nil {
+		if note == "" {
+			note = unavailableText
+		}
+		return prefix + line(note, inner) + "]"
+	}
+	// Truncate the displayed tenth so 79.999% cannot display as green 80.0%, and
+	// 89.999% cannot display as yellow 90.0%.
+	valueText := fmt.Sprintf("%5.1f%% ", math.Floor(*percentage*10)/10)
+	barWidth := inner - displayWidth(valueText)
+	if barWidth < 0 {
+		return prefix + line(valueText, inner) + "]"
+	}
+	filled := int(*percentage*float64(barWidth)/100 + 0.5)
+	if filled < 0 {
+		filled = 0
+	}
+	if filled > barWidth {
+		filled = barWidth
+	}
+	cells := make([]rune, barWidth)
+	for index := range cells {
+		if index < filled {
+			cells[index] = '█'
+		} else {
+			cells[index] = '░'
+		}
+	}
+	for _, tick := range gaugeTicks(barWidth) {
+		cells[tick] = '|'
+	}
+	return prefix + valueText + string(cells) + "]"
+}
+
+// tickPosition is one threshold's cell inside a bar of barWidth cells:
+// clamp(round(percent*barWidth/100), 0, barWidth-1).
+func tickPosition(percent float64, barWidth int) int {
+	position := int(math.Round(percent * float64(barWidth) / 100))
+	if position < 0 {
+		position = 0
+	}
+	if position > barWidth-1 {
+		position = barWidth - 1
+	}
+	return position
+}
+
+// gaugeTicks returns the 80% and 90% mark positions. The marks are omitted when
+// the two thresholds cannot occupy distinct cells, so a narrow bar never
+// pretends to show a scale it cannot draw.
+func gaugeTicks(barWidth int) []int {
+	if barWidth < 1 {
+		return nil
+	}
+	warn := tickPosition(WarnPercent, barWidth)
+	alert := tickPosition(AlertPercent, barWidth)
+	if warn == alert {
+		return nil
+	}
+	return []int{warn, alert}
+}
+
+// historyLine renders a labelled history graph.
+func historyLine(label string, history []historySample, now time.Time, width int) string {
+	prefix := line(label, historyStart)
+	inner := width - historyStart - 2
+	if inner < 0 {
+		return line(prefix, width)
+	}
+	return prefix + "[" + historyGraph(history, inner, now) + "]"
+}

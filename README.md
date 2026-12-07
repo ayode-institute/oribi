@@ -29,6 +29,7 @@ that recorded it.
 - [The root is a launch parameter](#the-root-is-a-launch-parameter)
 - [Install](#install)
 - [Commands](#commands)
+- [The interactive view](#the-interactive-view)
 - [The liveness decision](#the-liveness-decision)
 - [What was done to help](#what-was-done-to-help)
 - [What a turn ended as](#what-a-turn-ended-as)
@@ -120,10 +121,15 @@ has. That distinction is the difference between a diagnosis and a false refusal.
 
 ## Install
 
-Requirements: Go 1.27.4 or newer. Linux, macOS and any platform Go supports;
-nothing here needs FUSE, credentials or network access. Oribi reads whatever
-path it is given, so it works against a mounted store or a plain directory
-holding the same bytes.
+Requirements: Go 1.27.4 or newer on Linux. The reading, console output and
+conformance suite need nothing beyond the standard library; the interactive view
+additionally uses `golang.org/x/term`, `github.com/mattn/go-runewidth` and
+`github.com/clipperhouse/uax29` for terminal raw mode and grapheme width. See
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+Oribi reads whatever path it is given, so it works against a mounted store or a
+plain directory holding the same bytes. Nothing here needs FUSE, credentials or
+network access.
 
 ```sh
 git clone https://github.com/ayode-institute/oribi.git
@@ -139,8 +145,20 @@ Oribi does not install dependencies, mount anything or start anything.
 ### `oribi live` — what is running now
 
 ```sh
-oribi live --root /srv/registry
+oribi live --root /srv/registry               # --mode=console, the default
+oribi live --root /srv/registry --mode=tui    # the interactive view
 ```
+
+The live view has two output modes, and nothing else in oribi does: every other
+command prints one document and exits.
+
+| Mode | Output |
+|---|---|
+| `console` (default) | one table, one line per instance, then each refusal in full |
+| `tui` | the interactive view: see [The interactive view](#the-interactive-view) |
+
+A leading flag names a live option, so `oribi --mode=tui --root DIR` and
+`oribi live --mode=tui --root DIR` are the same command.
 
 ```
 root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s)
@@ -246,6 +264,92 @@ ignored; a nudge refused with a reason; a step nothing tried to help; the two
 opposite duties (an upstream terminal error, and a caller cancellation); the
 umbrella cross-link; a pointer to a pointer; the killed instance whose link
 survives its dead target; and a healthy leaf.
+
+## The interactive view
+
+`--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
+band** that never scrolls, the live instances below it, and the selected
+instance's record beside them.
+
+```
+ORIBI · root: /tmp/opencode/oribi-corpus · read 22:11:35 UTC                                                                                                    
+CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 21.2% █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 91.9% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 53.3% █████████████████████████████████░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 432 (5s)        [·················································█] | Disk    [Unavailable                                                          ]
+Load 4.2/3.6/3.5 (5s)     [·················································█] |                                                                                
+VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
+13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        |                                                                                
+working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
+stalled     20m0s   thinking    blesbok-00000003                               | agent     implementer · step-2 · 063005s000000Z-500002                
+dead        0s      thinking    blesbok-00000006                               | verdict   working (verdict-working)                                            
+working     1s      thinking    blesbok-00000007                               | model     openrouter/openai/gpt-6-luna effort=high                             
+dead        -       -           blesbok-00000008                               | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
+dead        1h0m0s  idle        blesbok-00000011                               | es=0 seq=412                                                                   
+working     2s      thinking    blesbok-00000012                               | message   turns=1 bytes=1000 parts{reasoning=1}                                
+stalled     20m0s   thinking    blesbok-00000013                               | session   ready                                                                
+stalled     20m0s   thinking    blesbok-00000014                               | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+stalled     20m0s   thinking    blesbok-00000015                               | tried     not recorded — the leaf has no @interventions collection             
+stalled     20m0s   idle        blesbok-00000016                               | leaf      @liveness @provider @session @tools                                  
+unmeasured  -       -           blesbok-00000017                               |                                                                                
+stalled     20m0s   idle        blesbok-00000018                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+5s/column ·=no sample | ↑/↓ move · Tab (tree) · q quit                                                                                                          
+```
+
+| Row | Left pane | Right pane |
+|---|---|---|
+| 1 | title, root and read state | (spans both) |
+| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` |
+| 5 | process-count history | `Disk` |
+| 6 | load history | blank |
+| 7 | column headings | `SELECTED DETAILS` |
+| 8 | verdict tally | blank |
+| 9 … | the live instances | the selected instance's record |
+| last | control legend | |
+
+The band is fixed so that moving the selection can never move the resource
+graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
+screen renders exactly one line, `Unable to render with screen width < 143
+characters`, and the board returns as soon as the terminal is wide enough again.
+
+Host metrics are **whole local host** metrics, and they stay live when the
+registry is stale or unreadable — an unreadable registry marks the view `STALE`
+and keeps its rows, because an unreadable registry is not an empty fleet. Each
+history character is one five-second interval; `·` means no sample for that
+interval, never zero. All seven percentage gauges share the 80% and 90%
+thresholds for colour and draw both as `|` scale marks; they are scale
+references, not alerts, and they survive `--no-color`. A gauge with no value
+reads `Unavailable`, never `0%`.
+
+| Key | Action |
+|---|---|
+| `↑`/`↓` or `k`/`j` | move the selection, or scroll the details pane when it has focus |
+| `Page Up`/`Page Down` | move ten rows |
+| `Tab` | switch focus between the tree and the details pane |
+| `r` | re-read the registry now |
+| `q` | quit |
+
+`--interval` sets the registry refresh interval (default 15s; host metrics update
+every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
+the selection marker.
+
+The details pane shows the same rows the console view prints, in the same order,
+so the two views cannot disagree about an instance.
+
+To review the layout without a terminal — in a test, a review, a CI check — use
+`--print-frame`, which renders one frame at 160×30 and exits:
+
+```sh
+oribi live --mode=tui --print-frame --no-color --root /srv/registry
+```
 
 ## The liveness decision
 

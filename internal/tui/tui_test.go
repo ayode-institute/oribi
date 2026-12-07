@@ -1,0 +1,152 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func sampleStats() hostStats {
+	cpu, memory, swap, disk := 42.0, 71.5, 12.0, 33.0
+	root, home, tmp := 55.0, 81.0, 95.0
+	processes, load := 421, [3]float64{1.2, 1.1, 0.9}
+	return hostStats{
+		CPU: &cpu, Memory: &memory, Swap: &swap, SwapTotal: 1024, SwapKnown: true,
+		Processes: &processes, Load: &load,
+		Filesystems: [filesystemRows]*float64{&root, &home, &tmp},
+		Disk:        &disk,
+	}
+}
+
+func testModel() *Model {
+	return &Model{
+		Root:   "/srv/registry",
+		ReadAt: time.Date(2026, 12, 7, 21, 50, 12, 0, time.UTC),
+		Rows: []Row{
+			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", State: "tool_input", Details: []string{"issue     ayode-institute/blesbok#2"}},
+			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking", Details: []string{"refused: agent declared stalled"}},
+			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", State: "-"},
+		},
+	}
+}
+
+func split(frame string) []string { return strings.Split(frame, "\r\n") }
+
+// TestTooNarrowPrintsTheNotice pins the exact message the board prints.
+func TestTooNarrowPrintsTheNotice(t *testing.T) {
+	frame := testModel().Render(142, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.HasPrefix(frame, WidthNotice) {
+		t.Fatalf("frame = %q, want the width notice", frame)
+	}
+	if strings.Contains(frame, "\r\n") {
+		t.Fatal("a too-narrow screen renders exactly one line")
+	}
+}
+
+func TestTooShortPrintsTheHeightNotice(t *testing.T) {
+	frame := testModel().Render(160, 13, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(frame, "requires at least 14 rows") {
+		t.Fatalf("frame = %q", frame)
+	}
+}
+
+// TestHeaderBandLayout pins the eight-row band, the divider column, and what
+// occupies each row, which is the whole point of duplicating the board.
+func TestHeaderBandLayout(t *testing.T) {
+	const width, height = 160, 30
+	rows := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
+	if len(rows) != height {
+		t.Fatalf("rendered %d rows, want %d", len(rows), height)
+	}
+	if !strings.HasPrefix(rows[0], "ORIBI · root: /srv/registry · read 21:50:12 UTC") {
+		t.Errorf("row 1 = %q", rows[0])
+	}
+	left := treeWidth(width)
+	for index := 1; index < HeaderBandRows; index++ {
+		divider := strings.Index(rows[index], " | ")
+		if divider < 0 {
+			t.Errorf("row %d has no divider: %q", index+1, rows[index])
+			continue
+		}
+		if got := displayWidth(rows[index][:divider]); got != left {
+			t.Errorf("row %d left pane is %d columns, want %d", index+1, got, left)
+		}
+		if got := displayWidth(rows[index]); got != width {
+			t.Errorf("row %d is %d columns, want %d", index+1, got, width)
+		}
+	}
+	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
+		t.Errorf("row 2 = %q", rows[1])
+	}
+	if !strings.Contains(rows[4], "Processes 421 (5s)") || !strings.Contains(rows[4], "Disk") {
+		t.Errorf("row 5 = %q", rows[4])
+	}
+	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 (5s)") {
+		t.Errorf("row 6 = %q", rows[5])
+	}
+	if !strings.Contains(rows[6], "VERDICT") || !strings.Contains(rows[6], "SELECTED DETAILS") {
+		t.Errorf("row 7 = %q", rows[6])
+	}
+	if !strings.Contains(rows[7], "3 live") || !strings.Contains(rows[7], "1 stalled") {
+		t.Errorf("row 8 = %q", rows[7])
+	}
+	// The body starts at row 9 and the legend is the last row.
+	if !strings.Contains(rows[8], "blesbok-00000002") {
+		t.Errorf("row 9 = %q, want the first body row", rows[8])
+	}
+	if !strings.Contains(rows[len(rows)-1], "q quit") {
+		t.Errorf("last row = %q, want the legend", rows[len(rows)-1])
+	}
+}
+
+// TestGaugeCarriesTheSharedMarks pins the 80% and 90% scale marks and the
+// unavailable placeholder.
+func TestGaugeCarriesTheSharedMarks(t *testing.T) {
+	if ticks := gaugeTicks(40); len(ticks) != 2 || ticks[0] != 32 || ticks[1] != 36 {
+		t.Fatalf("gaugeTicks(40) = %v, want [32 36]", ticks)
+	}
+	if ticks := gaugeTicks(1); ticks != nil {
+		t.Fatalf("a bar too narrow for distinct marks must omit them, got %v", ticks)
+	}
+	value := 50.0
+	rendered := metric("CPU", &value, "", 60)
+	if !strings.Contains(rendered, " 50.0% ") || !strings.Contains(rendered, "|") {
+		t.Fatalf("metric = %q", rendered)
+	}
+	if got := metric("CPU", nil, "", 60); !strings.Contains(got, unavailableText) {
+		t.Fatalf("unavailable metric = %q", got)
+	}
+	if got := metric("Swap", nil, "no swap configured", 60); !strings.Contains(got, "no swap configured") {
+		t.Fatalf("noted metric = %q", got)
+	}
+}
+
+// TestHistoryDotsAreGaps pins that a missing sample is a dot, never a value.
+func TestHistoryDotsAreGaps(t *testing.T) {
+	now := time.Now()
+	slot := now.UnixNano() / int64(historyInterval)
+	graph := historyGraph([]historySample{{slot: slot, value: 4, valid: true}}, 5, now)
+	if !strings.HasSuffix(graph, "█") {
+		t.Fatalf("graph = %q, want the newest bucket filled", graph)
+	}
+	if strings.Count(graph, "·") != 4 {
+		t.Fatalf("graph = %q, want four gaps", graph)
+	}
+}
+
+func TestColumnsFitThePane(t *testing.T) {
+	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
+	rendered := columns(row, 70)
+	if got := displayWidth(rendered); got != 70 {
+		t.Fatalf("columns width = %d, want 70 (%q)", got, rendered)
+	}
+	if !strings.Contains(rendered, "unmeasured") {
+		t.Fatalf("columns = %q", rendered)
+	}
+}

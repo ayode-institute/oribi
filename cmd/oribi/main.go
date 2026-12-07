@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/address"
@@ -25,6 +26,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
+	"github.com/ayode-institute/oribi/internal/tui"
 	"github.com/ayode-institute/oribi/internal/verify"
 )
 
@@ -47,6 +49,12 @@ func main() {
 	if len(os.Args) < 2 {
 		usage(os.Stderr)
 		os.Exit(exitUsage)
+	}
+	// A leading flag names a live-view option, so `oribi --mode=tui --root DIR`
+	// and `oribi live --mode=tui --root DIR` are the same command. One spelling is
+	// not privileged over the other; both resolve to `live`.
+	if strings.HasPrefix(os.Args[1], "-") {
+		os.Args = append([]string{os.Args[0], "live"}, os.Args[1:]...)
 	}
 	var err error
 	switch os.Args[1] {
@@ -87,8 +95,21 @@ func usage(w *os.File) {
 The root is required and is supplied at launch. There is no default, no
 discovery and no legacy tree: a retired publication format is refused by name.
 
+Two output modes for the live view:
+  --mode=console  one table, one line per live instance, and the refusal text in
+                  full (the default)
+  --mode=tui      the interactive board: a fixed header band of host metrics and
+                  filesystem usage, the live instances below it, and the selected
+                  instance's record beside them. Keys: up/down (or k/j), Tab,
+                  Page Up/Down, r refresh, q quit.
+
+A leading flag names a live option, so "oribi --mode=tui --root DIR" and
+"oribi live --mode=tui --root DIR" are the same command.
+
 Usage:
-  oribi live    --root DIR [--json]                    what is running now
+  oribi live    --root DIR [--mode console|tui] [--json]
+                                                       what is running now
+                                                       tui: [--interval 15s] [--no-color]
   oribi show    --root DIR --issue OWNER/REPO#N [--json]
                                                        one issue's leaf
   oribi check   --root DIR --issue OWNER/REPO#N        the liveness decision
@@ -191,25 +212,13 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 	return instance
 }
 
-func liveCommand(args []string) error {
-	flags := flag.NewFlagSet("live", flag.ExitOnError)
-	rootPath := rootFlag(flags)
-	jsonFlag := flags.Bool("json", false, "print a JSON document")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if err := noArgs(flags); err != nil {
-		return err
-	}
-	root, err := openRoot(*rootPath)
-	if err != nil {
-		return err
-	}
+func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, error) {
 	links, err := root.LiveLinks()
 	if err != nil {
-		return err
+		return render.Live{}, nil, err
 	}
 	document := render.Live{Root: root.Path(), ReadAt: stamp(), Links: len(links), Instances: []render.Instance{}}
+	leaves := make(map[string]*registry.Leaf, len(links))
 	for _, link := range links {
 		if link.Err != nil {
 			// A dangling link is a link: it is reported, and its instance is
@@ -219,6 +228,7 @@ func liveCommand(args []string) error {
 			})
 			continue
 		}
+		leaves[link.Key] = link.Leaf
 		decision, err := conclude(link.Leaf)
 		if err != nil {
 			document.Instances = append(document.Instances, render.Instance{
@@ -228,11 +238,196 @@ func liveCommand(args []string) error {
 		}
 		document.Instances = append(document.Instances, instanceOf(link.Key, decision))
 	}
+	return document, leaves, nil
+}
+
+func liveCommand(args []string) error {
+	flags := flag.NewFlagSet("live", flag.ExitOnError)
+	rootPath := rootFlag(flags)
+	jsonFlag := flags.Bool("json", false, "print a JSON document")
+	mode := flags.String("mode", "console", "output mode: console or tui")
+	interval := flags.Duration("interval", 15*time.Second, "tui: registry refresh interval")
+	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
+	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit (for review and CI)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArgs(flags); err != nil {
+		return err
+	}
+	switch *mode {
+	case "console", "tui":
+	default:
+		return fmt.Errorf("unknown --mode %q: use console or tui", *mode)
+	}
+	root, err := openRoot(*rootPath)
+	if err != nil {
+		return err
+	}
+	if *mode == "tui" {
+		if *jsonFlag {
+			return errors.New("--json is a console option")
+		}
+		if *printFrame {
+			return printOneFrame(root, *noColour)
+		}
+		return runTUI(root, *interval, *noColour)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		return err
+	}
 	if *jsonFlag {
 		return render.WriteJSON(os.Stdout, document)
 	}
 	render.WriteLive(os.Stdout, document)
 	return nil
+}
+
+// printOneFrame renders a single frame outside a terminal, so the layout can be
+// reviewed and diffed without an interactive session.
+func printOneFrame(root *registry.Root, noColour bool) error {
+	model := &tui.Model{Root: root.Path()}
+	rows, readAt, failure := liveRows(root)
+	model.Rows, model.ReadAt, model.Err = rows, readAt, failure
+	fmt.Println(model.Frame(160, 30, !noColour))
+	return nil
+}
+
+// runTUI hands the live view to the terminal, refreshing it on the interval.
+func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
+	model := &tui.Model{Root: root.Path()}
+	return tui.Run(model, func() ([]tui.Row, time.Time, string) {
+		return liveRows(root)
+	}, interval, noColour)
+}
+
+// liveRows reads the registry and returns the rows the interactive view shows.
+//
+// An unreadable registry returns no rows and the failure, so the view keeps its
+// previous rows and marks itself stale rather than reporting an empty fleet.
+func liveRows(root *registry.Root) ([]tui.Row, time.Time, string) {
+	readAt := time.Now().UTC()
+	document, leaves, err := scanLive(root)
+	if err != nil {
+		return nil, readAt, err.Error()
+	}
+	rows := make([]tui.Row, 0, len(document.Instances))
+	for _, instance := range document.Instances {
+		row := tui.Row{
+			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
+			Idle: instance.Idle, State: instance.State,
+			Agent: instance.Agent, Step: instance.Step,
+		}
+		if leaf := leaves[instance.Key]; leaf != nil {
+			row.Details = describeLeaf(leaf, instance)
+		} else if instance.Error != "" {
+			row.Details = []string{"unreadable: " + instance.Error}
+		}
+		rows = append(rows, row)
+	}
+	return rows, readAt, ""
+}
+
+// describeLeaf renders one instance's record for the details pane. It reads the
+// same rows the console view prints, in the same order, so the two views cannot
+// disagree about an instance.
+func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
+	lines := []string{}
+	if instance.Issue != "" {
+		lines = append(lines, "issue     "+instance.Issue)
+	}
+	attribution := []string{}
+	for _, field := range []string{instance.Agent, instance.Step, instance.Instance} {
+		if field != "" {
+			attribution = append(attribution, field)
+		}
+	}
+	if len(attribution) > 0 {
+		lines = append(lines, "agent     "+strings.Join(attribution, " · "))
+	}
+	lines = append(lines, "verdict   "+instance.Verdict+" ("+instance.Reason+")")
+	if instance.Refusal != "" {
+		lines = append(lines, "refusal   "+instance.Refusal)
+	}
+	if instance.Model != "" {
+		lines = append(lines, "model     "+instance.Model)
+	}
+	if progress := instance.SinceStart; progress != nil {
+		lines = append(lines, fmt.Sprintf(
+			"progress  reasoning=%d content=%d toolArgs=%d endedToolCalls=%d turns=%d frames=%d seq=%d",
+			progress.ReasoningChars, progress.ContentChars, progress.ToolArgChars,
+			progress.EndedToolCalls, progress.Turns, progress.Frames, instance.ProgressSeq))
+	}
+	if instance.Message != "" {
+		lines = append(lines, "message   "+instance.Message)
+	}
+
+	if session, err := leaf.Session(); err == nil && session != nil {
+		detail := "session   " + string(session.Kind)
+		if collections := session.CoveredCollections(); len(collections) > 0 {
+			detail += " records " + strings.Join(collections, ",")
+		}
+		if issues := session.CoveredIssues(); len(issues) > 0 {
+			detail += " covers " + strings.Join(issues, ",")
+		}
+		if session.LiveKey != "" {
+			detail += " liveKey=" + session.LiveKey
+		}
+		lines = append(lines, detail)
+		if session.Kind == records.SessionStop {
+			lines = append(lines, fmt.Sprintf("ended     %s exit=%d wallMs=%d treeKilled=%s logFailures=%d",
+				valueOr(session.Reason), session.ExitCode, session.WallMs, valueOr(session.TreeKilled.String()), session.LogFailures))
+		}
+	}
+	if tools, err := leaf.Tools(); err == nil && tools != nil {
+		line := fmt.Sprintf("tools     %s phase=%s callId=%s inputCharsSoFar=%d",
+			valueOr(tools.Tool), tools.Phase, valueOr(tools.CallID), tools.InputCharsSoFar)
+		if tools.Source != "" {
+			line += " source=" + tools.Source
+		}
+		lines = append(lines, line)
+	}
+	if finish, err := leaf.LastProviderFinish(); err == nil && finish != nil {
+		if outcome, basis, err := records.ClassifyTurn(*finish); err == nil {
+			lines = append(lines, "turn      "+string(outcome)+" — "+basis)
+		}
+	}
+	if summary, err := leaf.Summary(); err == nil && summary != nil {
+		lines = append(lines, fmt.Sprintf("summary   turns=%d modelCalls=%d toolCalls=%d longestTurnMs=%d longestGapMs=%d",
+			summary.Turns, summary.ModelCalls, summary.ToolCalls, summary.LongestTurnMs, summary.LongestGapMs))
+	}
+	if supervision, err := leaf.Supervision(); err == nil && supervision != nil {
+		alive := supervision.Alive != nil && *supervision.Alive
+		lines = append(lines, fmt.Sprintf("process   pid=%d alive=%t rss=%dB cpu=%dticks openFiles=%d journalAgeMs=%d",
+			supervision.PID, alive, supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles, supervision.LastJournalAgeMs))
+	}
+	newest, recorded, err := leaf.LastIntervention()
+	switch {
+	case err != nil:
+		lines = append(lines, "tried     unreadable: "+err.Error())
+	case newest == nil && !recorded:
+		lines = append(lines, "tried     not recorded — the leaf has no @interventions collection")
+	case newest == nil:
+		lines = append(lines, "tried     nothing — the collection exists and holds no attempt")
+	default:
+		lines = append(lines, "tried     "+string(newest.Kind)+" ("+string(newest.Source)+") "+string(newest.Outcome)+" "+valueOr(newest.Reason))
+	}
+	if instance.LogFailures > 0 {
+		lines = append(lines, fmt.Sprintf("lost      logFailures=%d — the record itself is incomplete", instance.LogFailures))
+	}
+	if collections, err := leaf.Collections(); err == nil && len(collections) > 0 {
+		lines = append(lines, "leaf      "+strings.Join(collections, " "))
+	}
+	return lines
+}
+
+// valueOr renders a field, or a dash when it is absent.
+func valueOr(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "-"
+	}
+	return text
 }
 
 func showCommand(args []string) error {
