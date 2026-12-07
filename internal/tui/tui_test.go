@@ -105,6 +105,32 @@ func TestHeaderBandLayout(t *testing.T) {
 	}
 }
 
+// TestRowSevenIsTheInverseTitleBar pins that the pane title bar is one inverse
+// band across both panes when colour is on, and plain text when it is off.
+func TestRowSevenIsTheInverseTitleBar(t *testing.T) {
+	const width, height = 160, 30
+	const row = 6 // row 7 of the screen
+	colour := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), true))
+	plain := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
+
+	if !strings.Contains(colour[row], selectStyle) {
+		t.Fatalf("row 7 is not inverse: %q", colour[row])
+	}
+	if strings.Contains(plain[row], "\x1b[") {
+		t.Fatalf("row 7 carries an escape with colour disabled: %q", plain[row])
+	}
+	if displayWidth(colour[row]) != width || displayWidth(plain[row]) != width {
+		t.Fatalf("row 7 width = %d/%d, want %d", displayWidth(colour[row]), displayWidth(plain[row]), width)
+	}
+	if strings.Contains(colour[row], cyanStyle) {
+		t.Fatalf("the title bar must not also be cyan: %q", colour[row])
+	}
+	// The bar spans both panes: the divider is inside it too.
+	if !strings.Contains(colour[row], selectStyle+" | ") {
+		t.Fatalf("the divider is outside the bar: %q", colour[row])
+	}
+}
+
 // TestGaugeCarriesTheSharedMarks pins the 80% and 90% scale marks and the
 // unavailable placeholder.
 func TestGaugeCarriesTheSharedMarks(t *testing.T) {

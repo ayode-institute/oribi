@@ -143,6 +143,26 @@ func headerRow(left, right, leftStyle, rightStyle string, colour bool) string {
 	return style(left, leftStyle, colour) + " | " + style(right, rightStyle, colour)
 }
 
+// inverseRow renders one header row as a single continuous inverse bar.
+//
+// Each cell resets and re-applies the bar's attributes rather than nesting a
+// style inside another: an inner reset would cancel the inverse from that point
+// on and leave the row half-banded. Focus is marked with bold inside the bar,
+// because a second colour cannot be distinguished against it.
+func inverseRow(left, right string, leftStrong, rightStrong, colour bool) string {
+	if !colour {
+		return left + " | " + right
+	}
+	cell := func(text string, strong bool) string {
+		escape := selectStyle
+		if strong {
+			escape += boldStyle
+		}
+		return escape + text + resetStyle
+	}
+	return cell(left, leftStrong) + selectStyle + " | " + resetStyle + cell(right, rightStrong)
+}
+
 // treeWidth splits the screen into the two panes.
 func treeWidth(width int) int {
 	left := (width - 3) / 2
@@ -243,12 +263,10 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 	if stats.Load != nil {
 		load = fmt.Sprintf("Load %.1f/%.1f/%.1f (5s)", stats.Load[0], stats.Load[1], stats.Load[2])
 	}
-	treeHeading, detailsHeading := cyanStyle, cyanStyle
-	if m.DetailFocus {
-		detailsHeading += boldStyle
-	} else {
-		treeHeading += boldStyle
-	}
+	// Row 7 is the panes' title bar: one continuous inverse bar across both
+	// panes, with the focused pane's heading bold inside it. The bar is an SGR
+	// attribute, so it is gated on colour exactly as the selection marker is.
+	tallyHeading := cyanStyle
 	blank := line("", right)
 	return []string{
 		style(line(title, width), titleStyle, colour),
@@ -257,8 +275,8 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
 		headerRow(historyLine(process, sampler.processes, now, left), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
 		headerRow(historyLine(load, sampler.loads, now, left), blank, cyanStyle, "", colour),
-		headerRow(columnHeading(left), line("SELECTED DETAILS", right), treeHeading, detailsHeading, colour),
-		headerRow(line(m.tally(), left), blank, treeHeading, "", colour),
+		inverseRow(columnHeading(left), line("SELECTED DETAILS", right), !m.DetailFocus, m.DetailFocus, colour),
+		headerRow(line(m.tally(), left), blank, tallyHeading, "", colour),
 	}
 }
 

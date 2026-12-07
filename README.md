@@ -315,6 +315,10 @@ stalled     20m0s   idle        blesbok-00000018                               |
 | 9 … | the live instances | the selected instance's record |
 | last | control legend | |
 
+Row 7 is the panes' **title bar**, drawn as one continuous inverse band across
+both panes with the focused pane's heading bold inside it. Like the selection
+marker it is an SGR attribute, so `--no-color` renders it as plain text.
+
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
 screen renders exactly one line, `Unable to render with screen width < 143
