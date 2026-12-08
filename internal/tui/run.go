@@ -62,12 +62,36 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	sampler := &hostSampler{}
 	stats := sampler.sample()
 	sampler.recordHistory(stats, time.Now())
-	apply := func() {
-		rows, readAt, failure := refresh()
-		model.Rows, model.ReadAt, model.Err = rows, readAt, failure
-		reloadDetails(model, details)
+
+	// Both reads run off the event loop. A registry read is I/O — on a mount, tens
+	// to hundreds of milliseconds — and doing it inline made every arrow key wait
+	// for it, which is exactly what navigation feels like when it is wrong.
+	snapshots := make(chan snapshotMsg, 1)
+	records := make(chan recordMsg, 1)
+	fetching, wanted := false, ""
+
+	request := func() {
+		if fetching {
+			return
+		}
+		fetching = true
+		go func() {
+			rows, readAt, failure := refresh()
+			snapshots <- snapshotMsg{rows: rows, readAt: readAt, failure: failure}
+		}()
 	}
-	apply()
+	// wantRecord asks for the selected job's records unless that read is already in
+	// flight, and shows a placeholder meanwhile so the pane never describes a job
+	// the cursor has already left.
+	wantRecord := func() {
+		key := model.SelectedKey()
+		if details == nil || key == "" || key == wanted {
+			return
+		}
+		wanted = key
+		model.Records = pendingRecord()
+		go func(key string) { records <- recordMsg{key: key, record: details(key)} }(key)
+	}
 
 	colour := !noColour && os.Getenv("NO_COLOR") == ""
 	screen := &Screen{}
@@ -90,12 +114,22 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 		}
 		fmt.Print(screen.Update(model.Render(width, height, stats, sampler, time.Now(), colour), width, height))
 	}
+	request()
 	draw()
 
 	for {
 		select {
+		case msg := <-snapshots:
+			fetching = false
+			model.Rows, model.ReadAt, model.Err = msg.rows, msg.readAt, msg.failure
+			wantRecord()
+		case msg := <-records:
+			wanted = ""
+			if msg.key == model.SelectedKey() {
+				model.Records = msg.record
+			}
 		case <-refreshTicker.C:
-			apply()
+			request()
 		case <-cpuPrime:
 			stats = sampler.sample()
 		case <-hostTicker.C:
@@ -113,9 +147,9 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			}
 			switch {
 			case key == "refresh":
-				apply()
+				request()
 			case model.SelectedKey() != was:
-				reloadDetails(model, details)
+				wantRecord()
 			}
 		case received := <-interrupt:
 			if received != syscall.SIGWINCH {
@@ -126,25 +160,31 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	}
 }
 
+// snapshotMsg is one completed registry read.
+type snapshotMsg struct {
+	rows    []Row
+	readAt  time.Time
+	failure string
+}
+
+// recordMsg is one completed record read.
+type recordMsg struct {
+	key    string
+	record Record
+}
+
+// pendingRecord is what the pane shows while a record is being read: a statement
+// that the read is happening, not a stale record of the job the cursor left.
+func pendingRecord() Record {
+	return Record{Whole: []string{"reading…"}}
+}
+
 // defaultInterval is the registry refresh interval when none is given.
 const defaultInterval = 15 * time.Second
 
 // cpuPrimeDelay is how long after the first frame the second CPU reading is
 // taken, so the gauge stops reporting "warming up" without holding up the paint.
 const cpuPrimeDelay = 200 * time.Millisecond
-
-// reloadDetails loads the selected instance's record, and clears the pane when
-// nothing is selected.
-func reloadDetails(model *Model, details Details) {
-	model.Records = Record{}
-	model.DetailOffset, model.DetailCursor = 0, 0
-	if details == nil {
-		return
-	}
-	if key := model.SelectedKey(); key != "" {
-		model.Records = details(key)
-	}
-}
 
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {

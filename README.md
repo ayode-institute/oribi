@@ -362,6 +362,13 @@ reads `Unavailable`, never `0%`.
 | `r` | re-read the registry now |
 | `q` | quit |
 
+Navigation never waits for the registry. Both reads run off the event loop: the
+periodic refresh on its own goroutine, and the selected job's record on another,
+so an arrow key moves the cursor immediately even while a read is outstanding. The
+pane shows `reading…` until the selected job's record arrives rather than leaving
+the previous job's record in place, which would describe a job the cursor has
+already left.
+
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks
 what the arrow keys will act on.
