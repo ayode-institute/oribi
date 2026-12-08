@@ -104,3 +104,71 @@ func TestInterventionLogReadsEitherSpelling(t *testing.T) {
 		t.Fatalf("supervisor row = %+v", row)
 	}
 }
+
+// TestInterventionLogRecognizesHelp pins the union's decision boundary: contract
+// nudge/steer/interrupt and Eland's wake-issued/wake-refused are help attempts;
+// the other Eland actions are lifecycle facts.
+func TestInterventionLogRecognizesHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		row       InterventionLog
+		help      bool
+		delivered bool
+	}{
+		{"nudge delivered", InterventionLog{Kind: "nudge", Outcome: "delivered"}, true, true},
+		{"steer refused", InterventionLog{Kind: "steer", Outcome: "refused"}, true, false},
+		{"interrupt undelivered", InterventionLog{Kind: "interrupt", Outcome: "undelivered"}, true, false},
+		{"wake issued", InterventionLog{Action: "wake-issued"}, true, true},
+		{"wake refused", InterventionLog{Action: "wake-refused"}, true, false},
+		{"start", InterventionLog{Action: "start-issued", Outcome: "issued"}, false, false},
+		{"stop", InterventionLog{Action: "stop-issued", Outcome: "issued"}, false, false},
+		{"adopted", InterventionLog{Action: "adopted", Outcome: "adopted"}, false, false},
+	} {
+		if got := tc.row.IsHelp(); got != tc.help {
+			t.Errorf("%s: IsHelp = %t, want %t", tc.name, got, tc.help)
+		}
+		if got := tc.row.Delivered(); got != tc.delivered {
+			t.Errorf("%s: Delivered = %t, want %t", tc.name, got, tc.delivered)
+		}
+		if got := tc.row.Failed(); got != (tc.help && !tc.delivered) {
+			t.Errorf("%s: Failed = %t", tc.name, got)
+		}
+	}
+}
+
+// TestInterventionLogNamesAndOutcomes pins the display helpers for both
+// vocabularies.
+func TestInterventionLogNamesAndOutcomes(t *testing.T) {
+	if got := (InterventionLog{Kind: "nudge", Action: "ignored"}).Label(); got != "nudge" {
+		t.Fatalf("Label = %q, want kind first", got)
+	}
+	if got := (InterventionLog{Action: "wake-issued"}).Label(); got != "wake-issued" {
+		t.Fatalf("Label = %q, want action", got)
+	}
+	if got := (InterventionLog{Action: "wake-issued"}).OutcomeText(); got != "delivered" {
+		t.Fatalf("OutcomeText = %q, want delivered", got)
+	}
+	if got := (InterventionLog{Action: "wake-refused"}).OutcomeText(); got != "refused" {
+		t.Fatalf("OutcomeText = %q, want refused", got)
+	}
+	if got := (InterventionLog{Action: "adopted", Outcome: "adopted"}).OutcomeText(); got != "adopted" {
+		t.Fatalf("OutcomeText = %q, want the recorded outcome", got)
+	}
+}
+
+// TestNewestHelpSkipsLifecycleActions pins the selection the refusal cites: the
+// newest nudge/steer/wake, not the newest row.
+func TestNewestHelpSkipsLifecycleActions(t *testing.T) {
+	rows := []InterventionLog{
+		{Kind: "nudge", Outcome: "delivered"},
+		{Action: "wake-refused", Reason: "no wake target"},
+		{Action: "adopted"},
+	}
+	newest := NewestHelp(rows)
+	if newest == nil || newest.Label() != "wake-refused" {
+		t.Fatalf("NewestHelp = %+v, want wake-refused", newest)
+	}
+	if NewestHelp([]InterventionLog{{Action: "start-issued"}, {Action: "stop-issued"}}) != nil {
+		t.Fatal("lifecycle rows must not produce a help row")
+	}
+}

@@ -66,6 +66,8 @@ var Issues = struct {
 	LegacyShape      int64
 	StoppedLeaf      int64
 	RouteHistory     int64
+	ActionHelp       int64
+	ActionOnly       int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -87,6 +89,8 @@ var Issues = struct {
 	LegacyShape:      18,
 	StoppedLeaf:      19,
 	RouteHistory:     20,
+	ActionHelp:       21,
+	ActionOnly:       22,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -228,6 +232,24 @@ func Cases() []Case {
 			Issue:       Issues.RouteHistory,
 			Expect:      ExpectWorking,
 			Reason:      "verdict-working",
+		},
+		{
+			Name:          "wake-refused-is-a-help-attempt",
+			Description:   "Eland's wake-refused is a failed help attempt even when lifecycle actions follow it",
+			Issue:         Issues.ActionHelp,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "attempt",
+			RefusalQuotes: "no wake target",
+		},
+		{
+			Name:          "lifecycle-actions-are-not-help",
+			Description:   "start/stop/adopt action rows are displayed but are not nudge/steer help attempts",
+			Issue:         Issues.ActionOnly,
+			Expect:        ExpectStalled,
+			Reason:        "verdict-stalled",
+			Subject:       "agent",
+			RefusalQuotes: "no intervention was attempted",
 		},
 	}
 }
@@ -373,19 +395,27 @@ func Write(dir string) error {
 	t.leaf(Issues.NudgeDelivered, leaf{
 		liveness: stalled(),
 		session:  &sessionRow{kind: "ready"},
-		interventions: []interventionRow{{
-			kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
-			text: "You have completed 4 turns since your last checkpoint.", textDigest: "cf2691dc3f0a41b6",
-		}},
+		interventions: []interventionRow{
+			{
+				kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
+				text: "You have completed 4 turns since your last checkpoint.", textDigest: "cf2691dc3f0a41b6",
+			},
+			// A lifecycle action after the help row: it is displayed, but it is not
+			// the newest help attempt and must not change the refusal's subject.
+			{action: "stop-issued", source: "eland", outcome: "issued", reason: "operator stop"},
+		},
 	})
 	t.leaf(Issues.NudgeRefused, leaf{
 		liveness: stalled(),
 		session:  &sessionRow{kind: "ready"},
-		interventions: []interventionRow{{
-			kind: "nudge", source: "harness", delivery: "steer", outcome: "refused",
-			reason: "no live instance",
-			text:   "Re-read the plan and checkpoint.", textDigest: "91ab02feb5c7d118",
-		}},
+		interventions: []interventionRow{
+			{
+				kind: "nudge", source: "harness", delivery: "steer", outcome: "refused",
+				reason: "no live instance",
+				text:   "Re-read the plan and checkpoint.", textDigest: "91ab02feb5c7d118",
+			},
+			{action: "start-issued", source: "eland", outcome: "issued"},
+		},
 	})
 	t.leaf(Issues.NeverHelped, leaf{
 		liveness: stalled(),
@@ -556,10 +586,77 @@ func Write(dir string) error {
 				durationMs: 90000, evidence: []string{"evidence/" + RunID + "/feature-review.verdict"}},
 			{seq: 3, from: "feature-reviewed", to: "done", outcome: "completed", terminal: true},
 		},
-		interventions: []interventionRow{{
-			kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
-			text: "Checkpoint before the next turn.", textDigest: "cf2691dc3f0a41b6",
-		}},
+		interventions: []interventionRow{
+			{action: "start-issued", source: "eland", outcome: "issued"},
+			{
+				kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
+				text: "Checkpoint before the next turn.", textDigest: "cf2691dc3f0a41b6",
+			},
+			{action: "wake-issued", source: "eland", outcome: "issued"},
+			{action: "adopted", source: "eland", outcome: "adopted"},
+		},
+	})
+	// The same leaf's telemetry lives under the run's telemetry directory, not
+	// in Sassaby. The reader must keep the turn, summary and tool detail from it.
+	telemetryCommon := func(second int) map[string]any {
+		return map[string]any{
+			"v": 1, "ts": stamp(second), "issue": issueString(Issues.RouteHistory), "run": RunID,
+			"host": Host, "step": "step-20", "instance": "063005s000000Z-500020",
+			"agent": "implementer",
+		}
+	}
+	t.plainLines(filepath.Join(runDirRel(Issues.RouteHistory), "telemetry", "provider.jsonl"),
+		mergeRows(telemetryCommon(0), map[string]any{
+			"kind": "attempt", "attempt": 1, "provider": "openrouter",
+			"route": "openrouter/gpt-luna-high", "model": "openai/gpt-6-luna", "reqId": "gen_corpus_20",
+		}),
+		mergeRows(telemetryCommon(10), map[string]any{
+			"kind": "delta", "reqId": "gen_corpus_20", "windowMs": 5000, "class": "content",
+			"chars": 100, "cumulative": map[string]int64{"reasoning": 0, "content": 100, "toolArgs": 0},
+		}),
+		mergeRows(telemetryCommon(20), map[string]any{
+			"kind": "finish", "reqId": "gen_corpus_20", "outcome": "success", "finishReason": "stop",
+			"durationMs": 21000,
+			"chars":      map[string]int64{"reasoning": 0, "content": 100, "toolArgs": 0},
+			"terminal":   map[string]string{"kind": "stop", "source": "upstream", "frameId": "gen-corpus-20"},
+		}),
+	)
+	t.plainLines(filepath.Join(runDirRel(Issues.RouteHistory), "telemetry", "summary.jsonl"),
+		mergeRows(telemetryCommon(20), map[string]any{
+			"turns": 2, "modelCalls": 3, "toolCalls": 4, "longestTurnMs": 21000, "longestGapMs": 900,
+			"tokens": map[string]int64{"prompt": 1000, "completion": 100},
+			"chars":  map[string]int64{"reasoning": 0, "content": 100, "toolArgs": 0},
+		}),
+	)
+	t.plainLines(filepath.Join(runDirRel(Issues.RouteHistory), "telemetry", "tools.jsonl"),
+		mergeRows(telemetryCommon(20), map[string]any{
+			"callId": "call_corpus_20", "tool": "read", "phase": "end",
+			"status": "ok", "durationMs": 1200, "outputBytes": 42, "exitCode": 0,
+		}),
+	)
+
+	// Eland's help action that failed, with a newer lifecycle action after it:
+	// the collection is mixed, and the newest HELP row is the wake-refused one.
+	t.leaf(Issues.ActionHelp, leaf{
+		liveness: stalled(),
+		session:  &sessionRow{kind: "ready"},
+		interventions: []interventionRow{
+			{action: "start-issued", source: "eland", outcome: "issued"},
+			{action: "wake-refused", source: "eland", outcome: "refused", reason: "no wake target"},
+			{action: "adopted", source: "eland", outcome: "adopted"},
+		},
+	})
+
+	// Lifecycle actions only. They are recorded and displayed, but none is a
+	// nudge/steer help attempt: the collection exists and nothing tried to help.
+	t.leaf(Issues.ActionOnly, leaf{
+		liveness: stalled(),
+		session:  &sessionRow{kind: "ready"},
+		interventions: []interventionRow{
+			{action: "start-issued", source: "eland", outcome: "issued"},
+			{action: "adopted", source: "eland", outcome: "adopted"},
+			{action: "stop-issued", source: "eland", outcome: "issued"},
+		},
 	})
 
 	// The index is written by the launcher; every instance it names is indexed.
@@ -568,7 +665,7 @@ func Write(dir string) error {
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
 		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
-		Issues.RouteHistory,
+		Issues.RouteHistory, Issues.ActionHelp, Issues.ActionOnly,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -609,6 +706,7 @@ func allLeafRels() []string {
 		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
 		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
 		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf), leafRel(Issues.RouteHistory),
+		leafRel(Issues.ActionHelp), leafRel(Issues.ActionOnly),
 	}
 }
 
@@ -673,9 +771,11 @@ type leaf struct {
 	history int
 }
 
-// interventionRow is one attempt to correct a running step.
+// interventionRow is one attempt to correct a running step, in either the
+// contract's kind vocabulary or Eland's action vocabulary.
 type interventionRow struct {
 	kind        string
+	action      string
 	source      string
 	delivery    string
 	outcome     string
@@ -736,6 +836,20 @@ func (t *tree) plain(rel string, row any) {
 	t.plainFiles[rel] = string(encoded) + "\n"
 }
 
+// plainLines records a JSONL file of rows, written without a metadata trailer.
+func (t *tree) plainLines(rel string, rows ...any) {
+	var out strings.Builder
+	for _, row := range rows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			panic(err)
+		}
+		out.Write(encoded)
+		out.WriteByte('\n')
+	}
+	t.plainFiles[rel] = out.String()
+}
+
 // empty creates a collection that exists and holds no row. That is a different
 // statement from a collection that does not exist, and the reader must be able
 // to tell them apart.
@@ -749,6 +863,14 @@ func (t *tree) pointer(covered, umbrella int64) {
 	t.add(filepath.Join(leafRel(covered), "@pointer"), map[string]any{
 		"v": 1, "issue": issueString(covered), "umbrella": issueString(umbrella), "leaf": leafRel(umbrella),
 	})
+}
+
+// mergeRows overlays extra on base and returns base.
+func mergeRows(base map[string]any, extra map[string]any) map[string]any {
+	for key, value := range extra {
+		base[key] = value
+	}
+	return base
 }
 
 // storageRefs is the `@session.storage` object a new-contract ready row carries.
@@ -772,6 +894,11 @@ func stateDirRel(number int64) string {
 	return filepath.Join(Project, strconv.FormatInt(number, 10), "state")
 }
 
+// runDirRel is the issue's run directory, relative to the storage root.
+func runDirRel(number int64) string {
+	return filepath.Join(Project, strconv.FormatInt(number, 10), "logs", RunID)
+}
+
 func (t *tree) leaf(number int64, rows leaf) {
 	rel := leafRel(number)
 	common := func(step string) map[string]any {
@@ -781,12 +908,7 @@ func (t *tree) leaf(number int64, rows leaf) {
 			"agent": "implementer",
 		}
 	}
-	merge := func(base map[string]any, extra map[string]any) map[string]any {
-		for key, value := range extra {
-			base[key] = value
-		}
-		return base
-	}
+	merge := mergeRows
 	step := fmt.Sprintf("step-%d", number)
 
 	// A leaf is on the v2 contract when it has a run to describe and carries no
@@ -925,8 +1047,14 @@ func (t *tree) leaf(number int64, rows leaf) {
 	}
 	for _, attempt := range rows.interventions {
 		intervention := map[string]any{
-			"kind": attempt.kind, "source": attempt.source, "outcome": attempt.outcome,
+			"source": attempt.source, "outcome": attempt.outcome,
 			"interrupted": attempt.interrupted,
+		}
+		if attempt.kind != "" {
+			intervention["kind"] = attempt.kind
+		}
+		if attempt.action != "" {
+			intervention["action"] = attempt.action
 		}
 		if attempt.delivery != "" {
 			intervention["delivery"] = attempt.delivery

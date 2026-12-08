@@ -52,7 +52,8 @@ two current-state snapshots live beside it under the storage root:
 ├── sassaby/store/                  Sassaby backing store
 ├── logs/                           supervisor-level logs
 └── <project>/<issue>/
-    ├── logs/<run-id>/              raw journals, payloads, telemetry, console
+    ├── logs/<run-id>/              raw journal, payloads, console
+    │   └── telemetry/              provider.jsonl, summary.jsonl, tools.jsonl
     ├── plans/<run-id>/             plan/session/route/handoff documents
     ├── evidence/<run-id>/          verdicts, validation logs, diffs, attachments
     └── state/                      ready/launch/config, liveness.json,
@@ -243,6 +244,13 @@ newest first; its first row is the current route state and result. When a leaf
 has no `@state` the section is absent rather than empty, and the legacy
 collections fill the rest of the record.
 
+The tool, turn and summary detail is read from the run's local telemetry first —
+`logs/<run-id>/telemetry/tools.jsonl`, `provider.jsonl` and `summary.jsonl`,
+resolved through `@session.storage.logDir` or derived from the issue and
+`@state.run`. A legacy leaf with no local directory keeps reading
+`@tools`/`@provider`/`@summary`. The report states the telemetry directory it
+resolved, so a reader can see which store the detail came from.
+
 The umbrella relation reads from either end: a covered issue answers from the
 umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
 pointer to a pointer is a defect and is refused — one hop only.
@@ -273,14 +281,17 @@ oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1
 ```
 
 ```
-AT            KIND       SOURCE    OUTCOME      REASON
-00:00:00Z     nudge      harness   refused      no live instance
+AT            KIND/ACTION    SOURCE    OUTCOME      REASON
+00:00:00Z     nudge          harness   refused      no live instance
 
 newest: tried: nudge (harness) at 00:00:00Z — refused: no live instance —
         the step was never helped, so the refusal is about the attempt
 ```
 
-Every attempt is listed, including the ones that never arrived. An empty
+Every recorded row is listed, including the attempts that never arrived and
+Eland's lifecycle actions. The `newest:` line cites the newest **help** row, not
+the newest row: a later `start-issued`/`stop-issued`/`adopted` cannot become the
+attempt a refusal is about. An empty
 collection prints the sentence that goes with it — *nothing tried to help* —
 rather than an empty table, because that is the answer to the only question the
 collection exists to answer.
@@ -635,7 +646,9 @@ What the view reads is deliberately narrow. The tree needs one current-state
 read per live instance — the local `state/liveness.json` and
 `state/supervision.json`, or the legacy collections when those files are absent;
 the details pane is filled for the **selected** instance only, on
-startup and whenever the selection moves. Reading every leaf to fill the rows
+startup and whenever the selection moves. Its tool, turn and summary detail comes
+from the run's local telemetry (`logs/<run-id>/telemetry/*.jsonl`), with the
+legacy collections as the fallback. Reading every leaf to fill the rows
 nobody is looking at cost 1.4 seconds to open a 300-instance registry, and a
 details pane shows one record. On a legacy leaf, the last `finish` row is found
 by walking back at most 64 rows with the store's index selectors where the mount
@@ -700,17 +713,19 @@ that was helped and did not respond are different situations, and only the
 intervention record tells them apart: *silence about a failed intervention is how
 a stalled step gets mistaken for a stubborn one.*
 
-`@interventions`, one row per attempt:
+`@interventions` records both vocabularies the writers use:
 
-| field | values |
-|---|---|
-| `kind` | `nudge` \| `steer` \| `interrupt` |
-| `source` | `harness` \| `operator` |
-| `delivery` | `steer` \| `queue` |
-| `outcome` | `delivered` \| `refused` \| `undelivered` |
-| `reason` | required whenever `outcome` is not `delivered` |
-| `inboxID` | the item that carried it, when one was created |
-| `text` / `textDigest` | what the agent was told |
+| row | fields | meaning |
+|---|---|---|
+| contract attempt | `kind` = `nudge` \| `steer` \| `interrupt`; `source` = `harness` \| `operator`; `delivery` = `steer` \| `queue`; `outcome` = `delivered` \| `refused` \| `undelivered`; `reason` required unless delivered; `inboxID`, `text`, `textDigest` | an attempt to help the running step |
+| Eland help action | `action` = `wake-issued` \| `wake-refused`; `source`, `reason` | a wake attempt: issued reached the session, refused did not |
+| Eland lifecycle action | `action` = `start-issued`, `stop-issued`, `adopted`, `unobservable`, ... | what Eland did to the session; displayed, but **not** a nudge/steer help attempt |
+
+Oribi reads the union rather than refusing a row that chose the other
+vocabulary. Only the help rows — contract nudges/steers/interrupts and Eland
+wakes — take part in the liveness decision. A lifecycle action is shown in
+`show`, `interventions` and the log strip, but it never becomes "the newest
+attempt" and never turns a silence into a refused or delivered help.
 
 **An absent collection is not an empty one.** Until a producer writes
 `@interventions`, a refused steer is recorded elsewhere: Klipspringer emits
@@ -721,14 +736,14 @@ fact. So a leaf with no collection reports **`not recorded`**, which is true,
 instead of **`nothing tried`**, which would be the false negative the collection
 exists to prevent.
 
-Oribi reads the newest row before it reports idleness, and what it says depends
-on the answer:
+Oribi reads the newest **help** row before it reports idleness, and what it says
+depends on the answer:
 
-| newest row | the refusal is about |
+| newest help row | the refusal is about |
 |---|---|
-| `outcome:"delivered"` | the **agent** — it was helped and did not respond |
-| `outcome:"refused"` / `"undelivered"` | the **attempt** — the step was never helped, and the reason is quoted |
-| no row, collection exists | the **agent** — nothing tried to help |
+| contract `outcome:"delivered"`, or `wake-issued` | the **agent** — it was helped and did not respond |
+| contract `outcome:"refused"`/`"undelivered"`, or `wake-refused` | the **attempt** — the step was never helped, and the reason is quoted |
+| no help row, collection exists (empty or lifecycle rows only) | the **agent** — nothing tried to help |
 | no `@interventions` collection at all | **unknown** — the leaf records nothing about interventions, and an absent record is not evidence that nothing was attempted |
 
 ```
@@ -743,12 +758,14 @@ Two rules this reader enforces rather than repeats:
 - **An intervention never counts as progress.** It is a fact about the run, not
   about the work: landing one does not renew the idle window and does not move
   `progressSeq`. What renews the window is the agent's *response* to it. Oribi
-  therefore still reports `stalled` after a delivered nudge — with a different
-  refusal, not a different verdict.
-- **A refusal must say why.** A row whose outcome is not `delivered` and whose
-  reason is empty is refused at decode and reported by `verify` against its leaf,
-  because a reasonless failure leaves the next reader unable to decide whether to
-  retry or to stop retrying.
+  therefore still reports `stalled` after a delivered nudge or wake — with a
+  different refusal, not a different verdict.
+- **A contract refusal must say why.** A `nudge`/`steer`/`interrupt` row whose
+  outcome is not `delivered` and whose reason is empty is refused at decode and
+  reported by `verify` against its leaf, because a reasonless failure leaves the
+  next reader unable to decide whether to retry or to stop retrying. Other
+  writers' action rows are displayed as recorded and are not judged by that
+  contract rule.
 
 `live` reads `@interventions` only for an instance whose verdict is not
 `working`. A working verdict never depends on the record, so the fleet view stays
@@ -769,11 +786,14 @@ attempt summary  failure:"partial_stream"  error.kind:"parent_canceled"  termina
 ```
 
 So `@provider` finish rows carry `terminal:{kind,source,frameId,provider,model}`,
-and oribi classifies from it:
+and oribi classifies from it. On a new leaf the same rows are read from
+`logs/<run-id>/telemetry/provider.jsonl`; the legacy `@provider` collection is
+the fallback. The rule is unchanged, and the reader does not invent a turn from
+a journal it did not parse.
 
 > A new leaf keeps provider telemetry under the storage tree, not in Sassaby, so
-> this classification is read from the legacy `@provider` collection. The rule is
-> unchanged; the reader does not invent a turn from a journal it did not parse.
+> this classification is read from the run's local `provider.jsonl`. The last
+> **finish** row is used, never the newest delta.
 
 | Terminal | Outcome |
 |---|---|

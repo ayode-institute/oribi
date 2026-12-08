@@ -35,9 +35,9 @@ func row(verdict records.Verdict) *records.Liveness {
 }
 
 func attempt(outcome records.InterventionOutcome, reason string) InterventionState {
-	return InterventionState{Recorded: true, Newest: &records.Intervention{
-		Kind: records.InterventionNudge, Source: records.SourceHarness, Delivery: records.DeliverySteer,
-		Outcome: outcome, Reason: reason, TS: "2026-12-05T04:44:00Z",
+	return InterventionState{Recorded: true, Newest: &records.InterventionLog{
+		Kind: string(records.InterventionNudge), Source: string(records.SourceHarness), Delivery: string(records.DeliverySteer),
+		Outcome: string(outcome), Reason: reason, TS: "2026-12-05T04:44:00Z",
 	}}
 }
 
@@ -323,5 +323,51 @@ func TestClockFallsBack(t *testing.T) {
 	}
 	if got := Clock(time.Time{}.Format(time.RFC3339Nano)); got != "00:00:00Z" {
 		t.Fatalf("Clock zero = %q", got)
+	}
+}
+
+// TestElandWakeActionsAreHelp pins the union's decision rule: wake-issued is a
+// delivered help attempt and wake-refused is a failed one.
+func TestElandWakeActionsAreHelp(t *testing.T) {
+	for _, tc := range []struct {
+		action  string
+		verdict InterventionVerdict
+		subject RefusalSubject
+	}{
+		{"wake-issued", InterventionDelivered, SubjectAgent},
+		{"wake-refused", InterventionFailed, SubjectAttempt},
+	} {
+		help := &records.InterventionLog{Action: tc.action, Source: "eland", Reason: "no wake target", TS: "2026-12-05T04:44:00Z"}
+		decision, err := Decide(row(records.VerdictStalled), nil, InterventionState{Recorded: true, Newest: help})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.InterventionVerdict != tc.verdict {
+			t.Errorf("%s: intervention verdict = %s, want %s", tc.action, decision.InterventionVerdict, tc.verdict)
+		}
+		if decision.Subject != tc.subject {
+			t.Errorf("%s: subject = %s, want %s", tc.action, decision.Subject, tc.subject)
+		}
+		if !strings.Contains(decision.Refusal, tc.action) {
+			t.Errorf("%s: refusal must name the action: %q", tc.action, decision.Refusal)
+		}
+	}
+}
+
+// TestLifecycleActionsAreNotHelpAttempts pins that start/stop/adopt rows are
+// displayed elsewhere but do not populate the newest help attempt.
+func TestLifecycleActionsAreNotHelpAttempts(t *testing.T) {
+	for _, action := range []string{"start-issued", "stop-issued", "adopted", "unobservable"} {
+		help := &records.InterventionLog{Action: action, Source: "eland", Outcome: "issued", TS: "2026-12-05T04:44:00Z"}
+		if help.IsHelp() {
+			t.Errorf("%s must not be a help attempt", action)
+		}
+		decision, err := Decide(row(records.VerdictStalled), nil, InterventionState{Recorded: true, Newest: nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision.InterventionVerdict != InterventionAbsent {
+			t.Errorf("%s: intervention verdict = %s, want absent", action, decision.InterventionVerdict)
+		}
 	}
 }

@@ -589,26 +589,53 @@ func checkStateSequence(leaf *registry.Leaf, rows map[string][]json.RawMessage) 
 
 // checkInterventions applies the rules a recorded attempt must keep.
 //
+// A row is read as the union of both writers' vocabularies. A contract kind row
+// (nudge/steer/interrupt) is validated against the contract. An Eland action row
+// (wake-issued, start-issued, adopted, ...) is a lifecycle fact and is accepted as
+// recorded; only the contract rows carry the nudge/steer rules. Help rows are
+// counted for the summary; other actions are counted apart so the report does not
+// call them attempts.
+//
 // Only rows that exist can be checked. That every attempt produced a row is the
 // other half of the invariant, and it is not provable from the tree at all — Run
 // reports that half as a permanent advisory so the gap is visible rather than
 // silently assumed.
 func checkInterventions(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
 	var problems []string
-	var delivered, failed int
+	var delivered, failed, actions int
 	for index, raw := range rows["@interventions"] {
-		var row records.Intervention
-		if err := json.Unmarshal(raw, &row); err != nil {
+		var logRow records.InterventionLog
+		if err := json.Unmarshal(raw, &logRow); err != nil {
 			problems = append(problems, fmt.Sprintf("@interventions[%d]: %v", index, err))
 			continue
 		}
-		if detail := row.Validate(); detail != "" {
-			problems = append(problems, fmt.Sprintf("@interventions[%d]: %s", index, detail))
-		}
-		if row.Outcome.Delivered() {
-			delivered++
-		} else {
-			failed++
+		switch {
+		case logRow.Kind != "":
+			var row records.Intervention
+			if err := json.Unmarshal(raw, &row); err != nil {
+				problems = append(problems, fmt.Sprintf("@interventions[%d]: %v", index, err))
+				continue
+			}
+			if detail := row.Validate(); detail != "" {
+				problems = append(problems, fmt.Sprintf("@interventions[%d]: %s", index, detail))
+			}
+			if logRow.Delivered() {
+				delivered++
+			} else {
+				failed++
+			}
+		case logRow.Action != "":
+			if logRow.IsHelp() {
+				if logRow.Delivered() {
+					delivered++
+				} else {
+					failed++
+				}
+			} else {
+				actions++
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("@interventions[%d] carries neither a kind nor an action", index))
 		}
 	}
 	if len(problems) > 0 {
@@ -617,6 +644,11 @@ func checkInterventions(leaf *registry.Leaf, rows map[string][]json.RawMessage) 
 	if len(rows["@interventions"]) == 0 {
 		return []Finding{{Invariant: InvInterventions, Status: Pass, Leaf: leaf.Rel,
 			Detail: "no attempt recorded; every attempt that does exist keeps the rules"}}
+	}
+	if actions > 0 {
+		return []Finding{{Invariant: InvInterventions, Status: Pass, Leaf: leaf.Rel,
+			Detail: fmt.Sprintf("%d help attempt(s): %d delivered, %d that never reached the session; %d lifecycle action row(s) recorded and not counted as help",
+				delivered+failed, delivered, failed, actions)}}
 	}
 	return []Finding{{Invariant: InvInterventions, Status: Pass, Leaf: leaf.Rel,
 		Detail: fmt.Sprintf("%d attempt(s): %d delivered, %d that never reached the session", delivered+failed, delivered, failed)}}

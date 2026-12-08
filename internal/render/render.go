@@ -46,8 +46,8 @@ type Instance struct {
 	InterventionVerdict string `json:"interventionVerdict,omitempty"`
 	// Subject says what a stalled refusal is about: the agent or the attempt.
 	Subject string `json:"subject,omitempty"`
-	// Intervention is the newest attempt, absent when nothing tried to help.
-	Intervention *records.Intervention `json:"intervention,omitempty"`
+	// Intervention is the newest help attempt, absent when nothing tried to help.
+	Intervention *records.InterventionLog `json:"intervention,omitempty"`
 	// LogFailures is how many writes this instance could not keep. A non-zero
 	// value means the record itself is incomplete, so a reader must say so.
 	LogFailures int64 `json:"logFailures,omitempty"`
@@ -92,19 +92,19 @@ type Live struct {
 
 // Show is the document `oribi show` prints for one issue.
 type Show struct {
-	Root          string                 `json:"root"`
-	ReadAt        string                 `json:"readAt"`
-	Issue         string                 `json:"issue"`
-	Leaf          string                 `json:"leaf"`
-	Via           *records.Pointer       `json:"via,omitempty"`
-	Found         bool                   `json:"found"`
-	Decision      *Instance              `json:"decision,omitempty"`
-	Session       *records.Session       `json:"session,omitempty"`
-	Tools         *records.Tools         `json:"tools,omitempty"`
-	Summary       *records.Summary       `json:"summary,omitempty"`
-	Turn          *Turn                  `json:"turn,omitempty"`
-	Supervision   *records.Supervision   `json:"supervision,omitempty"`
-	Interventions []records.Intervention `json:"interventions,omitempty"`
+	Root          string                    `json:"root"`
+	ReadAt        string                    `json:"readAt"`
+	Issue         string                    `json:"issue"`
+	Leaf          string                    `json:"leaf"`
+	Via           *records.Pointer          `json:"via,omitempty"`
+	Found         bool                      `json:"found"`
+	Decision      *Instance                 `json:"decision,omitempty"`
+	Session       *records.Session          `json:"session,omitempty"`
+	Tools         *records.Tools            `json:"tools,omitempty"`
+	Summary       *records.Summary          `json:"summary,omitempty"`
+	Turn          *Turn                     `json:"turn,omitempty"`
+	Supervision   *records.Supervision      `json:"supervision,omitempty"`
+	Interventions []records.InterventionLog `json:"interventions,omitempty"`
 	// InterventionsRecorded distinguishes an empty collection from an absent one.
 	InterventionsRecorded bool     `json:"interventionsRecorded"`
 	Collections           []string `json:"collections,omitempty"`
@@ -119,6 +119,9 @@ type Show struct {
 	// StateDir is the local state directory the reader resolved, whether or not
 	// the local snapshots exist.
 	StateDir string `json:"stateDir,omitempty"`
+	// TelemetryDir is the local telemetry directory the reader resolved, when
+	// one exists. Provider/summary/tool detail below may come from it.
+	TelemetryDir string `json:"telemetryDir,omitempty"`
 	// LivenessSource and SupervisionSource say whether each current record came
 	// from the local file or from the legacy collection.
 	LivenessSource    string `json:"livenessSource,omitempty"`
@@ -127,13 +130,16 @@ type Show struct {
 
 // Interventions is the document `oribi interventions` prints.
 type Interventions struct {
-	Root     string                 `json:"root"`
-	ReadAt   string                 `json:"readAt"`
-	Issue    string                 `json:"issue"`
-	Leaf     string                 `json:"leaf"`
-	Count    int                    `json:"count"`
-	Recorded bool                   `json:"recorded"`
-	Rows     []records.Intervention `json:"rows"`
+	Root     string                    `json:"root"`
+	ReadAt   string                    `json:"readAt"`
+	Issue    string                    `json:"issue"`
+	Leaf     string                    `json:"leaf"`
+	Count    int                       `json:"count"`
+	Recorded bool                      `json:"recorded"`
+	Rows     []records.InterventionLog `json:"rows"`
+	// Newest is the newest help row over the whole collection, even when Rows is
+	// bounded for display. It is the row a refusal cites.
+	Newest *records.InterventionLog `json:"newest,omitempty"`
 }
 
 // Turn is the classification of a leaf's last provider finish.
@@ -236,6 +242,9 @@ func WriteShow(w io.Writer, document Show) {
 	if document.StateDir != "" {
 		fmt.Fprintf(w, "local  stateDir=%s liveness=%s supervision=%s\n",
 			document.StateDir, orDash(document.LivenessSource), orDash(document.SupervisionSource))
+	}
+	if document.TelemetryDir != "" {
+		fmt.Fprintf(w, "telemetry %s\n", document.TelemetryDir)
 	}
 	if route := document.Route; route != nil {
 		text := fmt.Sprintf("route  %s → %s (%s) seq=%d", orDash(route.From), orDash(route.To), orDash(string(route.Outcome)), route.Seq)
@@ -400,10 +409,10 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	switch {
 	case len(document.Interventions) > 0:
-		fmt.Fprintf(w, "tried  %d attempt(s):\n", len(document.Interventions))
+		fmt.Fprintf(w, "tried  %d row(s):\n", len(document.Interventions))
 		for _, attempt := range document.Interventions {
-			fmt.Fprintf(w, "       %s  %-9s %-8s %-11s %s\n",
-				decide.Clock(attempt.TS), attempt.Kind, attempt.Source, attempt.Outcome, orDash(attempt.Reason))
+			fmt.Fprintf(w, "       %s  %-12s %-8s %-11s %s\n",
+				decide.Clock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
 		}
 	case document.InterventionsRecorded:
 		fmt.Fprintln(w, "tried  nothing — the collection exists and holds no attempt")
@@ -420,7 +429,7 @@ func WriteShow(w io.Writer, document Show) {
 func WriteInterventions(w io.Writer, document Interventions) {
 	fmt.Fprintf(w, "issue %s\n", document.Issue)
 	fmt.Fprintf(w, "leaf  %s\n", document.Leaf)
-	fmt.Fprintf(w, "root  %s at %s — %d attempt(s)\n", document.Root, document.ReadAt, document.Count)
+	fmt.Fprintf(w, "root  %s at %s — %d row(s)\n", document.Root, document.ReadAt, document.Count)
 	if len(document.Rows) == 0 {
 		if !document.Recorded {
 			fmt.Fprintln(w, "not recorded: this leaf has no @interventions collection, so nothing here says whether anything tried to help")
@@ -429,14 +438,24 @@ func WriteInterventions(w io.Writer, document Interventions) {
 		fmt.Fprintln(w, "nothing tried to help: the collection exists and holds no attempt, so any refusal is about the agent")
 		return
 	}
-	fmt.Fprintf(w, "%-13s %-10s %-9s %-12s %s\n", "AT", "KIND", "SOURCE", "OUTCOME", "REASON")
+	fmt.Fprintf(w, "%-13s %-14s %-9s %-12s %s\n", "AT", "KIND/ACTION", "SOURCE", "OUTCOME", "REASON")
 	for _, attempt := range document.Rows {
-		fmt.Fprintf(w, "%-13s %-10s %-9s %-12s %s\n",
-			decide.Clock(attempt.TS), attempt.Kind, attempt.Source, attempt.Outcome, orDash(attempt.Reason))
+		fmt.Fprintf(w, "%-13s %-14s %-9s %-12s %s\n",
+			decide.Clock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
 	}
-	// The newest row is the one the contract says a refusal must cite.
-	newest := document.Rows[len(document.Rows)-1]
-	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(decide.InterventionState{Recorded: true, Newest: &newest}))
+	// The newest HELP row is the one the contract says a refusal must cite.
+	// Lifecycle action rows may be newer, and a bounded list may omit an older
+	// help row, so the document carries the answer computed over the whole
+	// collection.
+	newest := document.Newest
+	if newest == nil {
+		newest = records.NewestHelp(document.Rows)
+	}
+	if newest == nil {
+		fmt.Fprintln(w, "\nnewest: no help attempt — the recorded rows are lifecycle actions, not nudges or wakes")
+		return
+	}
+	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(decide.InterventionState{Recorded: true, Newest: newest}))
 }
 
 // WriteIndex prints an index table.

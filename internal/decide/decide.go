@@ -26,12 +26,13 @@
 //   - a supervisor reporting the process gone → **dead**, whichever half is
 //     missing;
 //   - no `@interventions` collection at all → the reader cannot say whether the
-//     step was helped. That is different from an empty collection, which says
-//     nothing tried.
+//     step was helped. That is different from an empty collection, or one holding
+//     only lifecycle actions, which says nothing helped.
 package decide
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/records"
@@ -62,14 +63,17 @@ const (
 	ReasonUnmeasured Reason = "liveness-absent-supervisor-alive"
 )
 
-// InterventionState is what a leaf's `@interventions` collection says.
+// InterventionState is what a leaf's `@interventions` collection says about the
+// newest attempt to help the step.
 //
 // Recorded is separate from Newest on purpose: a collection that exists and
-// holds no rows states that nothing tried to help, and a collection that does not
-// exist states nothing at all.
+// holds no help row states that nothing tried to help, and a collection that does
+// not exist states nothing at all. Lifecycle action rows (start-issued,
+// stop-issued, adopted) are recorded in the collection but do not populate
+// Newest: they are not nudge/steer help attempts.
 type InterventionState struct {
 	Recorded bool
-	Newest   *records.Intervention
+	Newest   *records.InterventionLog
 }
 
 // InterventionVerdict is what the intervention record says about the step.
@@ -123,9 +127,9 @@ type Decision struct {
 	// is evidence for every verdict, not only the one it overrules: the process
 	// table is the only record a wedged agent cannot write for itself.
 	Supervision *records.Supervision
-	// Intervention is the newest `@interventions` row, absent when there was
-	// none.
-	Intervention *records.Intervention
+	// Intervention is the newest help row (`nudge`/`steer`/`interrupt`, or
+	// Eland's `wake-issued`/`wake-refused`), absent when there was none.
+	Intervention *records.InterventionLog
 	// InterventionVerdict says whether an attempt landed, for every verdict.
 	InterventionVerdict InterventionVerdict
 	// Subject says what a stalled refusal is about; empty for other verdicts.
@@ -216,7 +220,7 @@ func interventionVerdict(interventions InterventionState) InterventionVerdict {
 	if interventions.Newest == nil {
 		return InterventionAbsent
 	}
-	if interventions.Newest.Outcome.Delivered() {
+	if interventions.Newest.Delivered() {
 		return InterventionDelivered
 	}
 	return InterventionFailed
@@ -272,16 +276,24 @@ func InterventionLine(interventions InterventionState) string {
 		return "tried: nothing — no intervention was attempted, so the refusal is about the agent"
 	}
 	when := Clock(newest.TS)
-	if newest.Outcome.Delivered() {
+	if newest.Delivered() {
 		return fmt.Sprintf(
 			"tried: %s (%s) at %s — delivered, so the agent was helped and did not respond: the refusal is about the agent",
-			newest.Kind, newest.Source, when,
+			newest.Label(), valueOrDash(newest.Source), when,
 		)
 	}
 	return fmt.Sprintf(
 		"tried: %s (%s) at %s — %s: %s — the step was never helped, so the refusal is about the attempt",
-		newest.Kind, newest.Source, when, newest.Outcome, newest.Reason,
+		newest.Label(), valueOrDash(newest.Source), when, valueOrDash(newest.OutcomeText()), newest.Reason,
 	)
+}
+
+// valueOrDash renders a field, or a dash when the row did not record it.
+func valueOrDash(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "-"
+	}
+	return text
 }
 
 // Idleness renders a millisecond idleness as a rounded-down duration, so a

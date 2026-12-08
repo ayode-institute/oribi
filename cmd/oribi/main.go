@@ -709,7 +709,9 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 				valueOr(session.TreeKilled.String()), session.LogFailures))
 		}
 	}
-	if tools, err := leaf.Tools(); err == nil && tools != nil {
+	telemetry, telemetryErr := leaf.CurrentTelemetry()
+	if telemetryErr == nil && telemetry.Tools != nil {
+		tools := telemetry.Tools
 		detail := fmt.Sprintf("tools     %s phase=%s callId=%s inputCharsSoFar=%d",
 			valueOr(tools.Tool), tools.Phase, valueOr(tools.CallID), tools.InputCharsSoFar)
 		if tools.Source != "" {
@@ -717,14 +719,18 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 		}
 		lines = append(lines, detail)
 	}
-	if finish, err := leaf.LastProviderFinish(); err == nil && finish != nil {
-		if outcome, basis, err := records.ClassifyTurn(*finish); err == nil {
+	if telemetryErr == nil && telemetry.Provider != nil {
+		if outcome, basis, err := records.ClassifyTurn(*telemetry.Provider); err == nil {
 			lines = append(lines, "turn      "+string(outcome)+" — "+basis)
 		}
 	}
-	if summary, err := leaf.Summary(); err == nil && summary != nil {
+	if telemetryErr == nil && telemetry.Summary != nil {
+		summary := telemetry.Summary
 		lines = append(lines, fmt.Sprintf("summary   turns=%d modelCalls=%d toolCalls=%d longestTurnMs=%d longestGapMs=%d",
 			summary.Turns, summary.ModelCalls, summary.ToolCalls, summary.LongestTurnMs, summary.LongestGapMs))
+	}
+	if telemetryErr != nil {
+		lines = append(lines, "telemetry unreadable: "+telemetryErr.Error())
 	}
 	newest, recorded, err := leaf.LastIntervention()
 	switch {
@@ -733,9 +739,9 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	case newest == nil && !recorded:
 		lines = append(lines, "tried     not recorded — the leaf has no @interventions collection")
 	case newest == nil:
-		lines = append(lines, "tried     nothing — the collection exists and holds no attempt")
+		lines = append(lines, "tried     nothing — the collection exists and holds no help attempt")
 	default:
-		lines = append(lines, "tried     "+string(newest.Kind)+" ("+string(newest.Source)+") "+string(newest.Outcome)+" "+valueOr(newest.Reason))
+		lines = append(lines, "tried     "+newest.Label()+" ("+valueOr(newest.Source)+") "+valueOr(newest.OutcomeText())+" "+valueOr(newest.Reason))
 	}
 	if instance.LogFailures > 0 {
 		lines = append(lines, fmt.Sprintf("lost      logFailures=%d — the record itself is incomplete", instance.LogFailures))
@@ -805,12 +811,12 @@ func showCommand(args []string) error {
 		if document.Session, err = leaf.Session(); err != nil {
 			return err
 		}
-		if document.Tools, err = leaf.Tools(); err != nil {
+		telemetry, err := leaf.CurrentTelemetry()
+		if err != nil {
 			return err
 		}
-		if document.Summary, err = leaf.Summary(); err != nil {
-			return err
-		}
+		document.TelemetryDir = telemetry.Dir
+		document.Tools, document.Summary = telemetry.Tools, telemetry.Summary
 		document.Supervision = current.Supervision
 		document.Interventions, document.InterventionsRecorded, err = leaf.Interventions()
 		if err != nil {
@@ -819,11 +825,7 @@ func showCommand(args []string) error {
 		if document.Collections, err = leaf.Collections(); err != nil {
 			return err
 		}
-		finish, err := leaf.LastProviderFinish()
-		if err != nil {
-			return err
-		}
-		if finish != nil {
+		if finish := telemetry.Provider; finish != nil {
 			outcome, basis, err := records.ClassifyTurn(*finish)
 			if err != nil {
 				return err
@@ -999,12 +1001,13 @@ func interventionsCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	newest := records.NewestHelp(rows)
 	if *limit > 0 && len(rows) > *limit {
 		rows = rows[len(rows)-*limit:]
 	}
 	document := render.Interventions{
 		Root: root.Path(), ReadAt: stamp(), Issue: issue.String(), Leaf: leaf.Rel,
-		Count: len(rows), Rows: rows, Recorded: recorded,
+		Count: len(rows), Rows: rows, Recorded: recorded, Newest: newest,
 	}
 	if *jsonFlag {
 		return render.WriteJSON(os.Stdout, document)

@@ -598,12 +598,13 @@ func lastFinishBySelector(path string, total int64) (*records.Provider, bool, er
 // Interventions returns every `@interventions` row in file order, and whether
 // the collection exists at all.
 //
-// The two answers are distinct: a collection that exists and holds no rows says
-// nothing tried to help, and a collection that does not exist says nothing at
-// all. Collapsing them would report "no attempt" whenever no producer has ever
-// written the collection, which is the false negative the collection exists to
-// prevent.
-func (l *Leaf) Interventions() ([]records.Intervention, bool, error) {
+// Rows are decoded as the union of both writers' vocabularies: the contract's
+// kind rows and Eland's action rows. The two answers are distinct: a collection
+// that exists and holds no rows says nothing tried to help, and a collection that
+// does not exist says nothing at all. Collapsing them would report "no attempt"
+// whenever no producer has ever written the collection, which is the false
+// negative the collection exists to prevent.
+func (l *Leaf) Interventions() ([]records.InterventionLog, bool, error) {
 	path := filepath.Join(l.Path, "@interventions")
 	rows, err := sassaby.All(path)
 	if err != nil {
@@ -612,9 +613,9 @@ func (l *Leaf) Interventions() ([]records.Intervention, bool, error) {
 		}
 		return nil, false, err
 	}
-	out := make([]records.Intervention, 0, len(rows))
+	out := make([]records.InterventionLog, 0, len(rows))
 	for _, row := range rows {
-		decoded, err := records.DecodeIntervention(row.Bytes)
+		decoded, err := records.DecodeInterventionLog(row.Bytes)
 		if err != nil {
 			return nil, true, err
 		}
@@ -623,11 +624,18 @@ func (l *Leaf) Interventions() ([]records.Intervention, bool, error) {
 	return out, true, nil
 }
 
-// LastIntervention returns the newest `@interventions` row and whether the
-// collection exists.
-func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
+// LastIntervention returns the newest HELP row in `@interventions` and whether
+// the collection exists.
+//
+// The newest row may be a lifecycle action (start-issued, stop-issued, adopted),
+// which says what Eland did to the session rather than whether the step was
+// helped. The decision needs the newest nudge/steer/interrupt or wake row, so the
+// collection is scanned from the end and the first help row is returned. When no
+// help row exists the result is nil, and Recorded still distinguishes an empty
+// collection (nothing tried) from an absent one (nothing recorded).
+func (l *Leaf) LastIntervention() (*records.InterventionLog, bool, error) {
 	path := filepath.Join(l.Path, "@interventions")
-	row, err := sassaby.Last(path)
+	rows, err := sassaby.All(path)
 	if err != nil {
 		if errors.Is(err, sassaby.ErrNoRecord) {
 			// A missing collection and an empty one both answer ENOENT, so the
@@ -640,11 +648,15 @@ func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
 		}
 		return nil, false, err
 	}
-	decoded, err := records.DecodeIntervention(row.Bytes)
-	if err != nil {
-		return nil, true, err
+	out := make([]records.InterventionLog, 0, len(rows))
+	for _, row := range rows {
+		decoded, err := records.DecodeInterventionLog(row.Bytes)
+		if err != nil {
+			return nil, true, err
+		}
+		out = append(out, decoded)
 	}
-	return &decoded, true, nil
+	return records.NewestHelp(out), true, nil
 }
 
 // Log returns the most recent rows of one collection, oldest first, each as

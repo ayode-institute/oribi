@@ -115,12 +115,15 @@ type Intervention struct {
 }
 
 // InterventionLog is the union the writers of `@interventions` have produced: the
-// contract's nudge/steer/interrupt row and the supervisor's own action row
-// (start-issued, adopted, unobservable, ...).
+// contract's nudge/steer/interrupt row and Eland's own action row
+// (wake-issued, wake-refused, start-issued, stop-issued, adopted, ...).
 //
 // A log reader reads this union because a row that chose the other vocabulary is
-// still a real attempt, and reporting it unreadable would hide the one record that
-// says what was tried. Nothing here decides which vocabulary is right.
+// still a real attempt or a real lifecycle action, and reporting it unreadable
+// would hide the one record that says what was tried. The distinction that
+// matters is whether the row is an attempt to HELP a running step: a contract
+// nudge/steer/interrupt, or Eland's wake-issued/wake-refused. Other Eland actions
+// are lifecycle facts and are displayed without being counted as a nudge/steer.
 type InterventionLog struct {
 	Common
 	Kind     string `json:"kind,omitempty"`
@@ -138,6 +141,83 @@ func DecodeInterventionLog(raw []byte) (InterventionLog, error) {
 		return InterventionLog{}, fmt.Errorf("decode @interventions: %w", err)
 	}
 	return row, nil
+}
+
+// Eland's help actions. `wake-issued` means the wake reached the session;
+// `wake-refused` means it did not. The other action names are lifecycle facts
+// and are not help attempts.
+const (
+	ActionWakeIssued  = "wake-issued"
+	ActionWakeRefused = "wake-refused"
+)
+
+// Label names the row's vocabulary: its `kind` when it carries the contract's
+// spelling, otherwise its `action`.
+func (r InterventionLog) Label() string {
+	if r.Kind != "" {
+		return r.Kind
+	}
+	return r.Action
+}
+
+// IsHelp reports whether the row is an attempt to help a running step.
+//
+// A contract `nudge`, `steer` or `interrupt` is a help attempt. Eland's
+// `wake-issued` and `wake-refused` are help attempts. `start-issued`,
+// `stop-issued`, `adopted` and the other lifecycle actions are not: they say what
+// Eland did to the session, not that the step was helped.
+func (r InterventionLog) IsHelp() bool {
+	switch InterventionKind(r.Kind) {
+	case InterventionNudge, InterventionSteer, InterventionInterrupt:
+		return true
+	}
+	switch r.Action {
+	case ActionWakeIssued, ActionWakeRefused:
+		return true
+	}
+	return false
+}
+
+// Delivered reports whether the help attempt reached the session.
+//
+// A contract row's `outcome` is authoritative. An Eland wake row's action name is
+// authoritative, because that vocabulary records the result as the action itself.
+func (r InterventionLog) Delivered() bool {
+	if InterventionKind(r.Kind).Known() {
+		return InterventionOutcome(r.Outcome).Delivered()
+	}
+	return r.Action == ActionWakeIssued
+}
+
+// Failed reports whether the row is a help attempt that did not reach the session.
+func (r InterventionLog) Failed() bool { return r.IsHelp() && !r.Delivered() }
+
+// NewestHelp returns the newest help row in file order, or nil when the rows hold
+// no help attempt. Lifecycle action rows are skipped, so a newer start/stop/adopt
+// row cannot hide the nudge/steer/wake the refusal must cite.
+func NewestHelp(rows []InterventionLog) *InterventionLog {
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].IsHelp() {
+			row := rows[index]
+			return &row
+		}
+	}
+	return nil
+}
+
+// OutcomeText returns the outcome to display: the recorded outcome when the row
+// has one, otherwise the outcome an Eland wake action implies.
+func (r InterventionLog) OutcomeText() string {
+	if r.Outcome != "" {
+		return r.Outcome
+	}
+	switch r.Action {
+	case ActionWakeIssued:
+		return "delivered"
+	case ActionWakeRefused:
+		return "refused"
+	}
+	return ""
 }
 
 // DecodeIntervention decodes one `@interventions` row.

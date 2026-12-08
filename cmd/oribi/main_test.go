@@ -7,9 +7,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
 )
@@ -54,5 +57,55 @@ func TestHartebeestRecordStillNamesTheLeaf(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the record must still print the leaf's address")
+	}
+}
+
+// TestBlesbokRecordReadsLocalTelemetry pins the storage v2 detail: the selected
+// job's turn, summary and tool come from the run's telemetry directory, not from
+// the legacy collections that a new leaf does not have.
+func TestBlesbokRecordReadsLocalTelemetry(t *testing.T) {
+	storage := t.TempDir()
+	registryRoot := filepath.Join(storage, "registry")
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	telemetryDir := filepath.Join(storage, "proj", "1", "logs", "run1", "telemetry")
+	if err := os.MkdirAll(leafDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(telemetryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	session := `{"v":1,"ts":"2026-12-08T00:00:00Z","kind":"ready","issue":"o/proj#1",` +
+		`"storage":{"root":"` + storage + `","issueDir":"` + filepath.Join(storage, "proj", "1") + `",` +
+		`"logDir":"` + telemetryDir + `","stateDir":"` + filepath.Join(storage, "proj", "1", "state") + `"}}` +
+		"\n" + `{"_metadata":{"fileVersion":"0000000000000000000000000000000000000000000000000000000000000000"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(leafDir, "@session"), []byte(session), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"provider.jsonl": `{"v":1,"ts":"2026-12-08T00:00:20Z","kind":"finish","reqId":"gen","outcome":"success","finishReason":"stop","chars":{"reasoning":0,"content":10,"toolArgs":0},"terminal":{"kind":"stop","source":"upstream"}}`,
+		"summary.jsonl":  `{"v":1,"ts":"2026-12-08T00:00:20Z","turns":2,"modelCalls":3,"toolCalls":4}`,
+		"tools.jsonl":    `{"v":1,"ts":"2026-12-08T00:00:20Z","callId":"c","tool":"read","phase":"end"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(telemetryDir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := registry.Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, found, err := root.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	lines := strings.Join(blesbokRecord(leaf, render.Instance{}), "\n")
+	for _, want := range []string{"turn      final-answer", "summary   turns=2", "tools     read phase=end"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("record must contain %q:\n%s", want, lines)
+		}
 	}
 }

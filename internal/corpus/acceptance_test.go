@@ -248,11 +248,12 @@ func TestFailedInterventionIsQuoted(t *testing.T) {
 	if !recorded {
 		t.Fatal("the fixture must record its interventions collection")
 	}
-	if len(interventions) != 1 {
-		t.Fatalf("got %d attempt(s), want 1", len(interventions))
+	if len(interventions) != 2 {
+		t.Fatalf("got %d row(s), want the nudge and the start-issued action", len(interventions))
 	}
-	if interventions[0].Outcome != records.OutcomeRefused {
-		t.Fatalf("outcome = %s, want refused", interventions[0].Outcome)
+	nudge := interventions[0]
+	if nudge.Label() != "nudge" || nudge.Outcome != string(records.OutcomeRefused) {
+		t.Fatalf("first row = %+v, want the refused nudge", nudge)
 	}
 
 	decision := conclude(t, leaf)
@@ -265,8 +266,17 @@ func TestFailedInterventionIsQuoted(t *testing.T) {
 	if strings.Contains(decision.Refusal, "the refusal is about the agent") {
 		t.Fatalf("a failed nudge must not be reported as the agent's fault: %q", decision.Refusal)
 	}
-	if !strings.Contains(decision.Refusal, interventions[0].Reason) {
-		t.Fatalf("refusal must quote %q: %q", interventions[0].Reason, decision.Refusal)
+	if !strings.Contains(decision.Refusal, nudge.Reason) {
+		t.Fatalf("refusal must quote %q: %q", nudge.Reason, decision.Refusal)
+	}
+	// The newer start-issued action is not a help attempt: the refusal still
+	// cites the nudge.
+	newest, recorded, err := leaf.LastIntervention()
+	if err != nil || !recorded {
+		t.Fatalf("LastIntervention: %v recorded=%v", err, recorded)
+	}
+	if newest == nil || newest.Label() != "nudge" || newest.Reason != "no live instance" {
+		t.Fatalf("newest help row = %+v, want the refused nudge", newest)
 	}
 }
 
@@ -284,6 +294,15 @@ func TestDeliveredInterventionStillStalls(t *testing.T) {
 	}
 	if decision.Subject != decide.SubjectAgent {
 		t.Fatalf("subject = %s, want agent", decision.Subject)
+	}
+	// The newer stop-issued action is lifecycle, not help: the delivered nudge is
+	// still the newest help row.
+	newest, recorded, err := leaf.LastIntervention()
+	if err != nil || !recorded {
+		t.Fatalf("LastIntervention: %v recorded=%v", err, recorded)
+	}
+	if newest == nil || newest.Label() != "nudge" || !newest.Delivered() {
+		t.Fatalf("newest help row = %+v, want the delivered nudge", newest)
 	}
 }
 
@@ -462,14 +481,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 20 {
-		t.Fatalf("got %d agent rows, want 20", len(agents))
+	if len(agents) != 22 {
+		t.Fatalf("got %d agent rows, want 22", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 20 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 22 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -490,8 +509,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 20 {
-		t.Fatalf("inspected %d leaves, want 20", report.Leaves)
+	if report.Leaves != 22 {
+		t.Fatalf("inspected %d leaves, want 22", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -807,4 +826,155 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestElandWakeRefusedIsAHelpAttempt pins the union's decision rule: Eland's
+// wake-refused is a failed help attempt even when a newer lifecycle action
+// follows it, and the refusal quotes the wake's reason.
+func TestElandWakeRefusedIsAHelpAttempt(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.ActionHelp))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	rows, recorded, err := leaf.Interventions()
+	if err != nil || !recorded {
+		t.Fatalf("Interventions: %v recorded=%v", err, recorded)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want the two lifecycle actions and the wake", len(rows))
+	}
+	newest, recorded, err := leaf.LastIntervention()
+	if err != nil || !recorded {
+		t.Fatalf("LastIntervention: %v recorded=%v", err, recorded)
+	}
+	if newest == nil || newest.Label() != "wake-refused" || !newest.Failed() {
+		t.Fatalf("newest help row = %+v, want wake-refused", newest)
+	}
+	decision := conclude(t, leaf)
+	if decision.Subject != decide.SubjectAttempt {
+		t.Fatalf("subject = %s, want attempt", decision.Subject)
+	}
+	if decision.InterventionVerdict != decide.InterventionFailed {
+		t.Fatalf("intervention verdict = %s", decision.InterventionVerdict)
+	}
+	if !strings.Contains(decision.Refusal, "no wake target") {
+		t.Fatalf("refusal must quote the wake reason: %q", decision.Refusal)
+	}
+}
+
+// TestLifecycleActionsAreNotHelp pins the other half: action rows are displayed,
+// but a collection holding only start/stop/adopt says nothing tried to help.
+func TestLifecycleActionsAreNotHelp(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.ActionOnly))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	rows, recorded, err := leaf.Interventions()
+	if err != nil || !recorded {
+		t.Fatalf("Interventions: %v recorded=%v", err, recorded)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want three lifecycle actions", len(rows))
+	}
+	newest, recorded, err := leaf.LastIntervention()
+	if err != nil || !recorded || newest != nil {
+		t.Fatalf("LastIntervention = %+v recorded=%v, want no help row in an existing collection", newest, recorded)
+	}
+	decision := conclude(t, leaf)
+	if decision.Subject != decide.SubjectAgent {
+		t.Fatalf("subject = %s, want agent", decision.Subject)
+	}
+	if decision.InterventionVerdict != decide.InterventionAbsent {
+		t.Fatalf("intervention verdict = %s, want absent", decision.InterventionVerdict)
+	}
+	if !strings.Contains(decision.Refusal, "no intervention was attempted") {
+		t.Fatalf("refusal must say nothing was attempted: %q", decision.Refusal)
+	}
+}
+
+// TestInterventionLogDisplaysBothVocabularies pins that show's collection read
+// returns every row, in order, across both spellings.
+func TestInterventionLogDisplaysBothVocabularies(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	rows, recorded, err := leaf.Interventions()
+	if err != nil || !recorded {
+		t.Fatalf("Interventions: %v recorded=%v", err, recorded)
+	}
+	want := []string{"start-issued", "nudge", "wake-issued", "adopted"}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %d, want %d", len(rows), len(want))
+	}
+	for index, label := range want {
+		if rows[index].Label() != label {
+			t.Errorf("row %d label = %q, want %q", index, rows[index].Label(), label)
+		}
+	}
+}
+
+// TestLocalTelemetryKeepsTurnDetail pins the storage v2 telemetry read: the
+// provider finish, summary and last tool come from the run's telemetry
+// directory, while the legacy collections are absent.
+func TestLocalTelemetryKeepsTurnDetail(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	// This fixture has no legacy telemetry collections.
+	if finish, err := leaf.LastProviderFinish(); err != nil || finish != nil {
+		t.Fatalf("legacy LastProviderFinish = %+v err=%v, want none", finish, err)
+	}
+	telemetry, err := leaf.CurrentTelemetry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if telemetry.Dir == "" || !strings.Contains(telemetry.Dir, filepath.Join("logs", corpus.RunID, "telemetry")) {
+		t.Fatalf("telemetry dir = %q", telemetry.Dir)
+	}
+	if telemetry.Provider == nil || telemetry.ProviderSource != registry.SourceLocal {
+		t.Fatalf("provider = %+v source = %q", telemetry.Provider, telemetry.ProviderSource)
+	}
+	outcome, _, err := records.ClassifyTurn(*telemetry.Provider)
+	if err != nil || outcome != records.OutcomeFinalAnswer {
+		t.Fatalf("turn = %s err=%v, want final-answer", outcome, err)
+	}
+	if telemetry.Summary == nil || telemetry.SummarySource != registry.SourceLocal || telemetry.Summary.Turns != 2 {
+		t.Fatalf("summary = %+v source = %q", telemetry.Summary, telemetry.SummarySource)
+	}
+	if telemetry.Tools == nil || telemetry.ToolsSource != registry.SourceLocal || telemetry.Tools.Tool != "read" {
+		t.Fatalf("tools = %+v source = %q", telemetry.Tools, telemetry.ToolsSource)
+	}
+}
+
+// TestTelemetryFallsBackToLegacy pins the old leaves: with no local telemetry
+// directory the legacy @provider/@summary/@tools collections still fill the
+// record.
+func TestTelemetryFallsBackToLegacy(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.BlesbokShape))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	telemetry, err := leaf.CurrentTelemetry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if telemetry.Dir != "" {
+		t.Fatalf("telemetry dir = %q, want none for a legacy leaf", telemetry.Dir)
+	}
+	if telemetry.Provider == nil || telemetry.ProviderSource != registry.SourceLegacy {
+		t.Fatalf("provider = %+v source = %q", telemetry.Provider, telemetry.ProviderSource)
+	}
+	if telemetry.Summary == nil || telemetry.SummarySource != registry.SourceLegacy {
+		t.Fatalf("summary = %+v source = %q", telemetry.Summary, telemetry.SummarySource)
+	}
+	if telemetry.Tools == nil || telemetry.ToolsSource != registry.SourceLegacy {
+		t.Fatalf("tools = %+v source = %q", telemetry.Tools, telemetry.ToolsSource)
+	}
 }

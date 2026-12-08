@@ -77,17 +77,17 @@ func (l *Leaf) StorageRefs() (*records.Storage, error) {
 	return nil, nil
 }
 
-// DerivedStateDir returns the state directory implied by the storage root and the
-// leaf's address, and whether that path could be derived.
+// DerivedIssueDir returns the storage issue directory implied by the storage
+// root and the leaf's address, and whether that path could be derived.
 //
 // The storage layout names a leaf by its project and its decimal issue number,
 // not by the registry's sharded geometry:
 //
-//	<storage-root>/<project>/<issue>/state
+//	<storage-root>/<project>/<issue>
 //
 // The leaf's own path supplies both facts, so a reader needs no second address
 // function and cannot disagree with the writer about where a run wrote.
-func (l *Leaf) DerivedStateDir() (string, bool) {
+func (l *Leaf) DerivedIssueDir() (string, bool) {
 	if l.storageRoot == "" || l.Rel == "" {
 		return "", false
 	}
@@ -105,7 +105,17 @@ func (l *Leaf) DerivedStateDir() (string, bool) {
 	if err != nil || number < 1 {
 		return "", false
 	}
-	return filepath.Join(l.storageRoot, project, strconv.FormatInt(number, 10), "state"), true
+	return filepath.Join(l.storageRoot, project, strconv.FormatInt(number, 10)), true
+}
+
+// DerivedStateDir returns the state directory implied by the storage root and
+// the leaf's address.
+func (l *Leaf) DerivedStateDir() (string, bool) {
+	dir, ok := l.DerivedIssueDir()
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(dir, "state"), true
 }
 
 // currentStateDir resolves the local state directory, preferring the references
