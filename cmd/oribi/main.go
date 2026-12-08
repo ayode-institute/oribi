@@ -374,10 +374,13 @@ func jobTree(instance render.Instance, leaf *registry.Leaf) []tui.Node {
 		Detail:   klipspringerDetail(instance),
 		Children: []tui.Node{blesbok},
 	}
+	// Hartebeest publishes no registry rows, so this level has no detail of its
+	// own: it names the job, and the producers that recorded it hang beneath it.
+	// The absence is stated once in the README rather than on every job, where a
+	// line identical on every row is read once and then ignored.
 	hartebeest := tui.Node{
 		ID:       "hartebeest:" + key,
 		Label:    "Hartebeest  " + hartebeestLabel(instance, leaf),
-		Detail:   hartebeestDetail(instance),
 		Children: []tui.Node{klipspringer},
 	}
 	return []tui.Node{hartebeest}
@@ -402,16 +405,6 @@ func processIssue(instance render.Instance) string {
 		return ""
 	}
 	return instance.Process.Issue
-}
-
-// hartebeestDetail states the absence that level has.
-//
-// Hartebeest publishes no registry rows, and its own route id — <date>T<time>Z-<16
-// hex> under its --state-root — appears in no collection here. The run key the
-// supervisor records is Klipspringer's, so printing it at this level would name one
-// producer's directory as another's route.
-func hartebeestDetail(instance render.Instance) []string {
-	return []string{"(Hartebeest publishes no registry rows)"}
 }
 
 // klipspringerLabel names the session: the role and the step it serves.
