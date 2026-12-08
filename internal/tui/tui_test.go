@@ -361,6 +361,76 @@ func TestProducersIndentUnderTheirOwner(t *testing.T) {
 	}
 }
 
+// TestLogColourFollowsJQ pins the log palette: keys bold blue, strings green,
+// numbers and booleans in the default colour, and the pane's absent marker grey
+// where jq puts null.
+func TestLogColourFollowsJQ(t *testing.T) {
+	key := func(text string) string { return jqKey + text + resetStyle }
+	str := func(text string) string { return jqString + text + resetStyle }
+
+	got := logColour("00:00:00 liveness thinking verdict=working idleMs=5000 alive=true missing=-")
+	want := "00:00:00 " + key("liveness") + " " + str("thinking") + " " +
+		key("verdict=") + str("working") + " " + key("idleMs=") + "5000 " +
+		key("alive=") + "true " + key("missing=") + jqNull + "-" + resetStyle
+	if got != want {
+		t.Fatalf("logColour =\n%q\nwant\n%q", got, want)
+	}
+
+	// A line without a clock: its first field is the collection, not a value.
+	got = logColour("summary turns=1")
+	want = key("summary") + " " + key("turns=") + "1"
+	if got != want {
+		t.Fatalf("logColour = %q, want %q", got, want)
+	}
+
+	// The zero-time line is prefixed with blanks, which must survive untouched.
+	got = logColour("        session ready")
+	want = "        " + key("session") + " " + str("ready")
+	if got != want {
+		t.Fatalf("logColour = %q, want %q", got, want)
+	}
+}
+
+// TestLogPaneUsesJQColours pins that the pane applies the palette to a rendered
+// row, and that --no-color emits none of it.
+func TestLogPaneUsesJQColours(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+	model.Log = []string{"00:00:05 liveness thinking verdict=working idleMs=5000"}
+	render := func(colour bool) string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour)
+	}
+
+	coloured := render(true)
+	if !strings.Contains(coloured, jqKey+"liveness"+resetStyle) {
+		t.Fatal("the collection must be a jq key")
+	}
+	if !strings.Contains(coloured, jqString+"working"+resetStyle) {
+		t.Fatal("a string value must be green")
+	}
+	if strings.Contains(coloured, jqString+"5000") || strings.Contains(coloured, jqKey+"5000") {
+		t.Fatal("a number must stay in the default colour")
+	}
+
+	plain := render(false)
+	for _, escape := range []string{jqKey, jqString, jqNull} {
+		if strings.Contains(plain, escape) {
+			t.Fatalf("--no-color must emit no palette, found %q", escape)
+		}
+	}
+}
+
+// TestUnreadableLogLineIsAMessage pins that a row the reader could not decode is
+// painted as a warning rather than as a value.
+func TestUnreadableLogLineIsAMessage(t *testing.T) {
+	got := logLine("@summary unreadable: decode @summary: bad row", 80, true)
+	if !strings.HasPrefix(got, yellowStyle) || !strings.HasSuffix(got, resetStyle) {
+		t.Fatalf("logLine = %q, want the warning colour", got)
+	}
+}
+
 // TestLogStripChoosesTheLog pins that the log is chosen on the records pane's
 // first row: Left and Right run along it, and the choice is held by name.
 func TestLogStripChoosesTheLog(t *testing.T) {

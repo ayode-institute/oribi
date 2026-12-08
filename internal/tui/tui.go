@@ -489,6 +489,113 @@ func (m *Model) focusName() string {
 	return "tree"
 }
 
+// jq's palette, so a log line reads the way `jq -C` colours the same fields:
+// keys bold blue, strings green, numbers and booleans in the terminal's default
+// colour, and null bright black. The punctuation escapes jq uses around them are
+// not needed here: the pane prints fields, not braces.
+const (
+	jqKey    = "\x1b[1;34m"
+	jqString = "\x1b[0;32m"
+	jqNull   = "\x1b[0;90m"
+)
+
+// logLine renders one log row in the log pane.
+//
+// The text is fitted first and coloured after, because line() sanitises control
+// characters and would strip an escape sequence applied before it.
+func logLine(text string, width int, colour bool) string {
+	fitted := line(text, width)
+	if !colour {
+		return fitted
+	}
+	if strings.Contains(fitted, " unreadable: ") {
+		// A message about a row, not the row: jq has no colour for this, and
+		// green would read as a value that was recorded.
+		return yellowStyle + fitted + resetStyle
+	}
+	return logColour(fitted)
+}
+
+// logColour styles a log line's fields: the collection and every name before an
+// '=' are keys, and each value is coloured by its shape. The leading clock is
+// left plain — it is the pane's own gutter, not a field of the row.
+func logColour(text string) string {
+	fields := strings.Split(text, " ")
+	var out strings.Builder
+	seen := 0
+	for index, field := range fields {
+		if index > 0 {
+			out.WriteByte(' ')
+		}
+		if field == "" {
+			continue
+		}
+		switch {
+		case seen == 0 && isClock(field):
+			out.WriteString(field)
+		case seen == 0, seen == 1 && isClock(fields[0]):
+			out.WriteString(jqKey + field + resetStyle)
+		default:
+			if name, value, named := strings.Cut(field, "="); named {
+				out.WriteString(jqKey + name + "=" + resetStyle)
+				out.WriteString(jqValue(value))
+				break
+			}
+			out.WriteString(jqValue(field))
+		}
+		seen++
+	}
+	return out.String()
+}
+
+// jqValue colours a value the way jq colours the JSON it came from.
+func jqValue(value string) string {
+	switch {
+	case value == "":
+		return ""
+	case value == "null" || value == "-":
+		// The pane's own marker for an absent field stands where jq's null would.
+		return jqNull + value + resetStyle
+	case isNumber(value), value == "true", value == "false":
+		// jq leaves numbers and booleans in the default colour.
+		return value
+	default:
+		return jqString + value + resetStyle
+	}
+}
+
+// isNumber reports whether a value is a bare integer.
+func isNumber(value string) bool {
+	if value == "" {
+		return false
+	}
+	if value[0] == '-' {
+		value = value[1:]
+	}
+	if value == "" {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] < '0' || value[index] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isClock reports whether a field is the pane's own "15:04:05" gutter.
+func isClock(field string) bool {
+	if len(field) != 8 || field[2] != ':' || field[5] != ':' {
+		return false
+	}
+	for _, at := range []int{0, 1, 3, 4, 6, 7} {
+		if field[at] < '0' || field[at] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // bar renders a line as a pane title bar: black on cyan, the same band the column
 // headings use, so a title reads as a title and not as coloured text.
 func bar(text string, width int, colour bool) string {
@@ -936,7 +1043,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			} else if index == detailRows+1 && len(m.Log) == 0 && !m.LogPending && m.LogName != "" {
 				text = noRowsText
 			}
-			detail = line(text, right)
+			if text == noRowsText {
+				detail = line(text, right)
+			} else {
+				detail = logLine(text, right, colour)
+			}
 		case index == 0:
 			// The records pane's first row is the log strip: the leaf's
 			// collections, with the chosen one marked.

@@ -506,7 +506,13 @@ does have. The log therefore no longer follows the tree line — selecting
 Klipspringer or Blesbok changes the record above, not the log below.
 
 Rows are shown **newest first**, like a history, and `↑`/`↓` scroll back through the
-older ones. The chosen collection carries the inverse of the cursor while the strip
+older ones. Each line carries **jq's palette**, the one a reader of `jq -C` already
+knows: the collection and every field name in bold blue, string values in green,
+numbers and booleans in the terminal's default colour, and the pane's `-` marker in
+the bright black jq gives `null`. A row the reader could not decode is shown in
+yellow — a message about the row, not a value it recorded.
+
+The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
 — `@interventions`, `@liveness`, `@provider`, `@session`, `@supervision`, `@tools`,
 whichever the writers produced. A collection with no rows says `(no rows)`, which
