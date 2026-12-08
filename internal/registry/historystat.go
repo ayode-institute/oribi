@@ -32,6 +32,7 @@ type HistoryStat struct {
 	Running         bool
 	Wall            time.Duration
 	CostUSD         *float64
+	CostEstimated   bool
 	InputTokens     int64
 	CachedTokens    int64
 	OutputTokens    int64
@@ -83,6 +84,7 @@ func (l *Leaf) HistoryStat(instance string) (HistoryStat, error) {
 		stat.InputTokens, stat.CachedTokens, stat.OutputTokens, stat.ReasoningTokens =
 			usage.input, usage.cached, usage.output, usage.reasoning
 		stat.CostUSD = usage.cost
+		stat.CostEstimated = usage.costEstimated
 	}
 	stat.ToolCalls = toolCalls(telemetryDir(span.Storage.LogDir), instance)
 	if cost := sessionCost(span.SessionID); cost != nil {
@@ -98,6 +100,7 @@ func (l *Leaf) HistoryStat(instance string) (HistoryStat, error) {
 type rawUsage struct {
 	input, cached, output, reasoning int64
 	cost                             *float64
+	costEstimated                    bool
 }
 
 // rawTokenUsage sums the measured usage on each provider attempt in the step's
@@ -173,6 +176,7 @@ func rawTokenUsage(rawDir string) rawUsage {
 	var total rawUsage
 	estimated := 0.0
 	allPriced := true
+	estimatedAny := false
 	for _, row := range attempts {
 		if !row.known {
 			continue
@@ -191,9 +195,11 @@ func rawTokenUsage(rawDir string) rawUsage {
 			continue
 		}
 		estimated += price.cost(row.input, row.cached, row.output)
+		estimatedAny = true
 	}
 	if allPriced && len(attempts) > 0 {
 		total.cost = &estimated
+		total.costEstimated = estimatedAny
 	}
 	return total
 }

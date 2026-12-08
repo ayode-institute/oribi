@@ -622,9 +622,10 @@ The selected history row also adds the instance's **measured metrics** to the
 right pane: start, end and wall time, cost, input, cached, output and reasoning
 tokens, cache rate (cached / input) and tool calls. Tokens are summed from the
 measured provider attempts in the gateway journal; cost uses the provider's
-published per-token price for those attempts (the journal does not record the
-price at attempt time), and is shown as `—` when any attempt has no price, never
-as an invented zero. A stopped instance's end is its
+published per-token price for those attempts when the gateway did not record
+the provider's own `usage.cost`; a total that includes any such estimate is
+marked `* estimated`, while a fully provider-recorded total is unmarked. A cost
+that cannot be determined is `—`, never an invented zero. A stopped instance's end is its
 stop row; a running one says `running`.
 
 **Hartebeest writes `@state`**, so that level carries the current route state

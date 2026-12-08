@@ -197,6 +197,7 @@ type HistoryStat struct {
 	Running         bool
 	Wall            time.Duration
 	CostUSD         *float64
+	CostEstimated   bool
 	InputTokens     int64
 	CachedTokens    int64
 	OutputTokens    int64
@@ -668,8 +669,8 @@ func historyStatLines(stat HistoryStat, width int) []string {
 	if valueWidth < 12 {
 		valueWidth = 12
 	}
-	if valueWidth > 18 {
-		valueWidth = 18
+	if valueWidth > 20 {
+		valueWidth = 20
 	}
 	start, end := "—", "—"
 	if !stat.Start.IsZero() {
@@ -684,6 +685,9 @@ func historyStatLines(stat HistoryStat, width int) []string {
 	cost := "—"
 	if stat.CostUSD != nil {
 		cost = fmt.Sprintf("$%.2f", *stat.CostUSD)
+		if stat.CostEstimated {
+			cost += " * estimated"
+		}
 	}
 	cacheRate := "—"
 	if stat.InputTokens > 0 {

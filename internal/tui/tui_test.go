@@ -1511,7 +1511,7 @@ func TestHistoryStatBlockAlignsValues(t *testing.T) {
 	start := time.Date(2026, 12, 8, 12, 34, 56, 0, time.UTC)
 	stat := HistoryStat{
 		Start: start, End: start.Add(12*time.Hour + 34*time.Minute + 12*time.Second),
-		Wall: 12*time.Hour + 34*time.Minute + 12*time.Second, CostUSD: &cost,
+		Wall: 12*time.Hour + 34*time.Minute + 12*time.Second, CostUSD: &cost, CostEstimated: true,
 		InputTokens: 1000, CachedTokens: 10, OutputTokens: 0, ReasoningTokens: 1234567, ToolCalls: 15,
 	}
 	lines := historyStatLines(stat, 70)
@@ -1526,17 +1526,26 @@ func TestHistoryStatBlockAlignsValues(t *testing.T) {
 		if !strings.Contains(line, want[index]) {
 			t.Fatalf("line %d = %q, want label %q", index, line, want[index])
 		}
-		if displayWidth(line) != 36 {
+		if displayWidth(line) != 38 {
 			t.Fatalf("line %d = %q, width %d, want the 36-column table", index, line, displayWidth(line))
 		}
 	}
 	for index, suffix := range map[int]string{
 		0: "20261208T12:34:56Z", 1: "20261209T01:09:08Z", 2: "12h 34m 12s",
-		3: "$12.34", 4: "1,000", 5: "10", 6: "1%", 7: "0", 8: "1,234,567", 9: "15",
+		3: "$12.34 * estimated", 4: "1,000", 5: "10", 6: "1%", 7: "0", 8: "1,234,567", 9: "15",
 	} {
 		if !strings.HasSuffix(lines[index], suffix) {
 			t.Fatalf("line %d = %q, want suffix %q", index, lines[index], suffix)
 		}
+	}
+}
+
+// A fully recorded provider cost carries no estimate marker.
+func TestHistoryStatRecordedCostHasNoMarker(t *testing.T) {
+	cost := 12.34
+	lines := historyStatLines(HistoryStat{CostUSD: &cost, CostEstimated: false}, 70)
+	if !strings.HasSuffix(lines[3], "$12.34") || strings.Contains(lines[3], "estimated") {
+		t.Fatalf("cost line = %q", lines[3])
 	}
 }
 

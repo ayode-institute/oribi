@@ -602,7 +602,8 @@ func statsFunc(current *liveState) tui.Stats {
 		}
 		return tui.HistoryStat{
 			Start: stat.Start, End: stat.End, Running: stat.Running, Wall: stat.Wall,
-			CostUSD: stat.CostUSD, InputTokens: stat.InputTokens, CachedTokens: stat.CachedTokens,
+			CostUSD: stat.CostUSD, CostEstimated: stat.CostEstimated,
+			InputTokens: stat.InputTokens, CachedTokens: stat.CachedTokens,
 			OutputTokens: stat.OutputTokens, ReasoningTokens: stat.ReasoningTokens,
 			ToolCalls: stat.ToolCalls,
 		}
