@@ -573,8 +573,8 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 	if process.Instance != "" {
 		lines = append(lines, "instance  "+process.Instance)
 	}
-	lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%dticks openFiles=%d",
-		process.PID, process.Alive, mebibytes(process.RSSBytes), process.CPUTicks, process.OpenFiles))
+	lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%s openFiles=%d",
+		process.PID, process.Alive, mebibytes(process.RSSBytes), records.CPUTime(process.CPUTicks), process.OpenFiles))
 	lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
 		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
 	if instance.SessionID != "" {

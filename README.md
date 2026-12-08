@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 03:03:36 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 03:11:32 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 25.0% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 82.2% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 428/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
-Load 2.9/2.8/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 25.9% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 81.5% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 431/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 4.2/3.2/3.0 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
 ▾ working     5s      tool_input  blesbok-00000002                             | LOGS  [@liveness]  @provider  @session  @supervision  @tools                   
@@ -287,7 +287,7 @@ Net KB/s unavailable      [··························�
         Blesbok  tool_input · working · idle 5s                                | role      implementer                                                 
 ▾ stalled     20m0s   thinking    blesbok-00000003                             | step      step-2                                                               
   ▾ Hartebeest  ayode-institute/blesbok#3                                      | instance  063005s000000Z-500002                                                
-    ▾ Klipspringer  implementer · step-3                              | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
+    ▾ Klipspringer  implementer · step-3                              | pid       500002 alive=true rss=0.1MiB cpu=0.420s openFiles=11                 
         Blesbok  thinking · stalled · idle 20m0s                               | journal   seq=1204 age=0s                                                      
 ▾ dead        0s      thinking    blesbok-00000006                             | opencode  ses_corpus                                                           
   ▾ Hartebeest  ayode-institute/blesbok#6                                      | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
@@ -419,13 +419,18 @@ KLIPSPRINGER DETAILS
 role      reviewer
 step      implemented-1
 instance  000315s703402Z-251317-reviewer
-pid       251450 alive=true rss=304.4MiB cpu=11532ticks openFiles=24
+pid       251450 alive=true rss=304.4MiB cpu=115.320s openFiles=24
 journal   seq=16902 age=0s
 opencode  ses_dbbb00357ffe…
 history   2 instance(s), newest first
           implemented-1  reviewer  020500s000000Z-3027500  stopped shutdown wall=10m0s
           implemented-1  reviewer  000315s703402Z-251317  running
 ```
+
+The process line is the supervisor's own sample, in the units a reader can use:
+`rss` is resident memory, `cpu` is elapsed CPU time — the row's `cpuTicks` at
+USER_HZ, so 11532 ticks read as `115.320s` — and `openFiles` is a descriptor
+count. A field the row omits shows `-`, never zero.
 
 Each level states what that producer recorded and nothing more:
 

@@ -344,7 +344,7 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	write(t, filepath.Join(dir, "@liveness"),
 		`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":10,"progressSeq":7}`)
 	write(t, filepath.Join(dir, "@supervision"),
-		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024}`)
+		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024,"cpuTicks":39104}`)
 
 	sessions, err := leaf.Log("@session", 10)
 	if err != nil {
@@ -360,6 +360,16 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	}
 	if len(liveness) != 1 || !strings.Contains(liveness[0], "liveness") {
 		t.Fatalf("liveness log = %v", liveness)
+	}
+
+	// The process sample states CPU as time, not as the tick count the row
+	// carries: a tick is a clock unit the reader would have to know to use it.
+	supervision, err := leaf.Log("@supervision", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(supervision) != 1 || !strings.Contains(supervision[0], "cpu=391.040s") {
+		t.Fatalf("supervision log = %v", supervision)
 	}
 
 	// A collection the leaf does not have is an empty log, not an error.

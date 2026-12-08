@@ -326,9 +326,9 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "lost   logFailures=%d — registrations this instance could not write\n", liveness.LogFailures)
 	}
 	if supervision := document.Supervision; supervision != nil {
-		fmt.Fprintf(w, "process pid=%d alive=%t rss=%dB cpu=%dticks openFiles=%d\n",
+		fmt.Fprintf(w, "process pid=%d alive=%t rss=%dB cpu=%s openFiles=%d\n",
 			supervision.PID, supervision.Alive != nil && *supervision.Alive,
-			supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles)
+			supervision.RSSBytes, records.CPUTime(supervision.CPUTicks), supervision.OpenFiles)
 		fmt.Fprintf(w, "        journal seq=%d age=%s\n",
 			supervision.LastJournalSeq, (time.Duration(supervision.LastJournalAgeMs) * time.Millisecond).Truncate(time.Second))
 		if supervision.Issue != "" || supervision.Run != "" {

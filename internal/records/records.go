@@ -538,6 +538,24 @@ type Supervision struct {
 	OpenFiles        int    `json:"openFiles,omitempty"`
 }
 
+// clockTicksPerSecond is USER_HZ: the unit of /proc/<pid>/stat's utime and stime,
+// which is what @supervision.cpuTicks sums. Linux fixes it at 100 for the
+// userspace ABI, independently of the kernel's internal HZ.
+const clockTicksPerSecond = 100
+
+// CPUTime renders a tick count as elapsed CPU time in seconds.
+//
+// It reports milliseconds because that is the precision the reading carries: one
+// tick is ten milliseconds, so a coarser figure would throw away resolution and a
+// finer one would invent it. An absent reading is a dash, not zero — the row omits
+// the field when the supervisor could not read it.
+func CPUTime(ticks int64) string {
+	if ticks <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.3fs", float64(ticks)/clockTicksPerSecond)
+}
+
 // DecodeSupervision decodes one `@supervision` row.
 func DecodeSupervision(raw []byte) (Supervision, error) {
 	var row Supervision

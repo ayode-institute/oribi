@@ -637,8 +637,8 @@ func describeLogRow(collection string, raw []byte) (time.Time, string, error) {
 			return time.Time{}, "", err
 		}
 		alive := row.Alive != nil && *row.Alive
-		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%dB cpu=%d openFiles=%d journalAge=%dms",
-			alive, row.RSSBytes, row.CPUTicks, row.OpenFiles, row.LastJournalAgeMs), nil
+		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%dB cpu=%s openFiles=%d journalAge=%dms",
+			alive, row.RSSBytes, records.CPUTime(row.CPUTicks), row.OpenFiles, row.LastJournalAgeMs), nil
 	case "@tools":
 		row, err := records.DecodeTools(raw)
 		if err != nil {
