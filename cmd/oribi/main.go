@@ -437,9 +437,6 @@ func klipspringerDetail(instance render.Instance) []string {
 		return []string{"(no @supervision row)"}
 	}
 	detail := []string{}
-	if process.Run != "" {
-		detail = append(detail, "run     "+process.Run)
-	}
 	if process.Instance != "" {
 		detail = append(detail, "instance "+process.Instance)
 	}
@@ -628,6 +625,12 @@ func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
 		alive := supervision.Alive != nil && *supervision.Alive
 		lines = append(lines, fmt.Sprintf("process   pid=%d alive=%t rss=%dB cpu=%dticks openFiles=%d journalAgeMs=%d",
 			supervision.PID, alive, supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles, supervision.LastJournalAgeMs))
+		if supervision.Run != "" {
+			// The supervisor's run key names Klipspringer's raw evidence directory,
+			// not an address in this registry: leaves are issue-addressed and runs are
+			// not. It is printed here, where a long path can wrap, and not in the tree.
+			lines = append(lines, "evidence  "+supervision.Run)
+		}
 	}
 	newest, recorded, err := leaf.LastIntervention()
 	switch {

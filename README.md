@@ -273,35 +273,35 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 00:53:39 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 00:56:24 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.4% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 89.3% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 25.0% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 89.0% █████████████████████████████████████████████████|████░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
 Processes 441/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 3.1/2.5/2.4 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Load 1.9/2.2/2.3 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
 ▾ Hartebeest  ayode-institute/blesbok#2                                        | agent     implementer · step-2 · 063005s000000Z-500002                
   ▾ Klipspringer  implementer · step-2                                | verdict   working (verdict-working)                                            
-    run     corpus-host/20261205/000000s000000Z-500000-implementer    | model     openrouter/openai/gpt-6-luna effort=high                             
-    instance 063005s000000Z-500002                                             | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
-    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  | es=0 seq=412                                                                   
-    journal seq=1204 age=0s                                                    | message   turns=1 bytes=1000 parts{reasoning=1}                                
-    step-2  implementer  063005s000000Z-500002  running               | session   ready                                                                
-    step-2  implementer  063005s000000Z-400002  stopped shutdown wal… | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
-    Blesbok  tool_input · working · idle 5s                                    | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
-      model     openrouter/openai/gpt-6-luna effort=high                       | s=800                                                                          
-      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | tried     not recorded — the leaf has no @interventions collection             
-      message   turns=1 bytes=1000 parts{reasoning=1}                          | leaf      @liveness @provider @session @supervision @tools                     
-      session   ready                                                          |                                                                                
-      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       |                                                                                
+    instance 063005s000000Z-500002                                             | model     openrouter/openai/gpt-6-luna effort=high                             
+    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
+    journal seq=1204 age=0s                                                    | es=0 seq=412                                                                   
+    step-2  implementer  063005s000000Z-500002  running               | message   turns=1 bytes=1000 parts{reasoning=1}                                
+    step-2  implementer  063005s000000Z-400002  stopped shutdown wal… | session   ready                                                                
+    Blesbok  tool_input · working · idle 5s                                    | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+      model     openrouter/openai/gpt-6-luna effort=high                       | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
+      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | s=800                                                                          
+      message   turns=1 bytes=1000 parts{reasoning=1}                          | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
+      session   ready                                                          | tried     not recorded — the leaf has no @interventions collection             
+      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       | leaf      @liveness @provider @session @supervision @tools                     
       process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 jou… |                                                                                
+      evidence  corpus-host/20261205/000000s000000Z-500000-agent-implementati… |                                                                                
       tried     not recorded — the leaf has no @interventions collection       |                                                                                
 stalled     20m0s   thinking    blesbok-00000003                               |                                                                                
 ▾ Hartebeest  ayode-institute/blesbok#3                                        |                                                                                
   ▾ Klipspringer  implementer · step-3                                |                                                                                
-    run     corpus-host/20261205/000000s000000Z-500000-implementer    |                                                                                
+    instance 063005s000000Z-500003                                             |                                                                                
 ·=no sample | ↑/↓ move · Tab fold · ←/→ · f (tree) · q quit                                                                                                     
 ```
 
@@ -375,7 +375,6 @@ recorded it — every level folded with `Tab`:
 working     5s      tool_input  blesbok-00000002
 ▾ Hartebeest  ayode-institute/blesbok#2
   ▾ Klipspringer  implementer · step-2
-    run     corpus-host/20261205/000000s000000Z-500000-implementer
     instance 063005s000000Z-500002
     pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11
     journal seq=1204 age=0s
@@ -408,10 +407,16 @@ appears in no collection here, so it cannot be shown.
 
 That absence is stated here, once, rather than under every job: a line identical on
 every row is read once and then ignored, which is the failure it was meant to
-avoid. The `run` line under Klipspringer is
-that producer's own run key, `<host>/<date>/<time>-<pid>-<role>`, which names the
-Klipspringer run directory; printing it at the Hartebeest level would name one
-producer's directory as another's route.
+avoid.
+
+**Two kinds of identifier are in play, and only one of them is an address.** The
+registry is issue-addressed — `<root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8d>/`
+— so a leaf is found from an issue and never from a host or a date. Klipspringer's
+raw evidence tree is not addressed that way and never was: it lives at
+`<state-root>/raw/<host>/<date>/<time>-<pid>-<role>/`, in its own store, which the
+registry contract does not govern. `@supervision.run` is the pointer from the
+registry row to that directory, so it is printed in the details pane, where a long
+path can wrap, and not in the tree, where it reads like an address it is not.
 
 Only the selected instance's innermost record is read; folding it open on any
 other instance would mean reading every leaf, which is the cost this view exists
