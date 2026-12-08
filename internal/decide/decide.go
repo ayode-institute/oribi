@@ -18,11 +18,13 @@
 // A missing record is not a negative record. The package therefore distinguishes
 // three states the contract states more compactly:
 //
-//   - no `@liveness` row and no supervisor, or a supervisor reporting the process
-//     gone → **dead**;
-//   - no `@liveness` row but a supervisor reporting the process alive →
-//     **unmeasured**. The instance is not dead and nothing says it is working;
-//     calling it dead would be the reader inventing a conclusion;
+//   - no liveness record and no supervisor record → **unmeasured**. A missing
+//     record is not a negative record; calling silence a death would be the
+//     reader inventing a conclusion;
+//   - no liveness record but a supervisor reporting the process alive →
+//     **unmeasured**. Nothing recorded whether it is working;
+//   - a supervisor reporting the process gone → **dead**, whichever half is
+//     missing;
 //   - no `@interventions` collection at all → the reader cannot say whether the
 //     step was helped. That is different from an empty collection, which says
 //     nothing tried.
@@ -50,10 +52,11 @@ const (
 	// supervisor wins: a process it reports gone is gone, whatever the instance's
 	// last progress row said.
 	ReasonSupervisorNotAlive Reason = "supervisor-not-alive"
-	// ReasonNoLiveness is a leaf with no `@liveness` row and no supervisor row.
-	// There is no other source for the answer, so it is reported dead rather than
-	// guessed at.
-	ReasonNoLiveness Reason = "no-liveness-row"
+	// ReasonNoLiveness is a leaf with no liveness record at all: no local
+	// `state/liveness.json` and no legacy `@liveness` row, and no supervision
+	// record either. Nothing measured the instance, and a missing record is not a
+	// death.
+	ReasonNoLiveness Reason = "no-liveness-record"
 	// ReasonUnmeasured is a leaf with no `@liveness` row whose supervisor reports
 	// the process alive. Nothing recorded progress, and nothing recorded a death.
 	ReasonUnmeasured Reason = "liveness-absent-supervisor-alive"
@@ -131,10 +134,11 @@ type Decision struct {
 
 // Decide applies the contract to one leaf's rows.
 //
-// liveness is nil when the leaf has no `@liveness` row. supervision is nil when
-// the leaf has no `@supervision` row. interventions carries what the leaf's
-// intervention collection says, including whether it exists. The parameters are
-// the reader's evidence, not inputs to a calculation.
+// liveness is nil when the leaf has no liveness record (local or legacy).
+// supervision is nil when the leaf has no supervision record (local or legacy).
+// interventions carries what the leaf's intervention collection says, including
+// whether it exists. The parameters are the reader's evidence, not inputs to a
+// calculation.
 func Decide(liveness *records.Liveness, supervision *records.Supervision, interventions InterventionState) (Decision, error) {
 	decision := Decision{
 		Intervention:        interventions.Newest,
@@ -151,16 +155,21 @@ func Decide(liveness *records.Liveness, supervision *records.Supervision, interv
 			decision.Reason = ReasonUnmeasured
 			decision.Supervision = supervision
 			decision.Refusal = fmt.Sprintf(
-				"unmeasured: no @liveness row, and @supervision reports alive:true at %s — the instance is not dead, but nothing recorded whether it is making progress",
+				"unmeasured: no liveness record, and @supervision reports alive:true at %s — the instance is not dead, but nothing recorded whether it is making progress",
 				Clock(supervision.TS))
 		case supervision != nil && supervision.Alive != nil:
 			decision.Reason = ReasonSupervisorNotAlive
 			decision.Supervision = supervision
 			decision.Refusal = fmt.Sprintf(
-				"dead: no @liveness row, and @supervision reports alive:false at %s", Clock(supervision.TS))
+				"dead: no liveness record, and @supervision reports alive:false at %s", Clock(supervision.TS))
 		default:
+			// A missing local snapshot and a missing legacy row together are an
+			// absence of measurement, not a death. The reader says so and exits
+			// unmeasured; only a supervisor reporting the process gone may turn
+			// silence into a death.
+			decision.Verdict = records.VerdictUnmeasured
 			decision.Reason = ReasonNoLiveness
-			decision.Refusal = "dead: no @liveness row — the leaf records nothing about this instance"
+			decision.Refusal = "unmeasured: no liveness record (state/liveness.json or @liveness) and no supervision record (state/supervision.json or @supervision) — the instance is not dead, but nothing measured it"
 		}
 		return decision, nil
 	}

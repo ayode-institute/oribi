@@ -108,6 +108,21 @@ type Show struct {
 	// InterventionsRecorded distinguishes an empty collection from an absent one.
 	InterventionsRecorded bool     `json:"interventionsRecorded"`
 	Collections           []string `json:"collections,omitempty"`
+
+	// State is the `@state` route history, newest first, bounded to the report's
+	// limit. StateTotal is the whole collection's count, so a bounded report can
+	// say what it left out.
+	State      []records.RouteState `json:"state,omitempty"`
+	StateTotal int                  `json:"stateTotal,omitempty"`
+	// Route is the newest `@state` row: the current route state and result.
+	Route *records.RouteState `json:"route,omitempty"`
+	// StateDir is the local state directory the reader resolved, whether or not
+	// the local snapshots exist.
+	StateDir string `json:"stateDir,omitempty"`
+	// LivenessSource and SupervisionSource say whether each current record came
+	// from the local file or from the legacy collection.
+	LivenessSource    string `json:"livenessSource,omitempty"`
+	SupervisionSource string `json:"supervisionSource,omitempty"`
 }
 
 // Interventions is the document `oribi interventions` prints.
@@ -218,6 +233,46 @@ func WriteShow(w io.Writer, document Show) {
 			fmt.Fprintf(w, "        %s\n", decision.Refusal)
 		}
 	}
+	if document.StateDir != "" {
+		fmt.Fprintf(w, "local  stateDir=%s liveness=%s supervision=%s\n",
+			document.StateDir, orDash(document.LivenessSource), orDash(document.SupervisionSource))
+	}
+	if route := document.Route; route != nil {
+		text := fmt.Sprintf("route  %s → %s (%s) seq=%d", orDash(route.From), orDash(route.To), orDash(string(route.Outcome)), route.Seq)
+		if route.Decision != "" {
+			text += " decision=" + route.Decision
+		}
+		if route.Reason != "" {
+			text += " reason=" + route.Reason
+		}
+		if route.Terminal {
+			text += " terminal"
+		}
+		fmt.Fprintln(w, text)
+	}
+	if len(document.State) > 0 {
+		fmt.Fprintf(w, "state  %d route transition(s), newest first\n", document.StateTotal)
+		for _, row := range document.State {
+			line := fmt.Sprintf("       seq=%d %s %s → %s outcome=%s",
+				row.Seq, decide.Clock(row.Timestamp()), orDash(row.From), orDash(row.To), orDash(string(row.Outcome)))
+			if row.Decision != "" {
+				line += " decision=" + row.Decision
+			}
+			if row.Reason != "" {
+				line += " reason=" + row.Reason
+			}
+			if row.DurationMs > 0 {
+				line += fmt.Sprintf(" durationMs=%d", row.DurationMs)
+			}
+			if row.Terminal {
+				line += " terminal"
+			}
+			fmt.Fprintln(w, line)
+		}
+		if document.StateTotal > len(document.State) {
+			fmt.Fprintf(w, "       … %d older\n", document.StateTotal-len(document.State))
+		}
+	}
 	if document.Session != nil {
 		session := document.Session
 		fmt.Fprintf(w, "session %s", session.Kind)
@@ -234,6 +289,10 @@ func WriteShow(w io.Writer, document Show) {
 			fmt.Fprintf(w, " pid=%d", session.PID)
 		}
 		fmt.Fprintln(w)
+		if session.Storage != nil {
+			fmt.Fprintf(w, "       storage root=%s stateDir=%s\n",
+				orDash(session.Storage.Root), orDash(session.Storage.StateDir))
+		}
 		if session.Kind == records.SessionStop {
 			// How the instance ended, which the stop row records and a reader that
 			// reads only kind would discard.

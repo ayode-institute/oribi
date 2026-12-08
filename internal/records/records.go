@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -357,6 +358,69 @@ const (
 	SessionStop  SessionKind = "stop"
 )
 
+// Storage is the set of absolute paths a run publishes on its `@session` ready
+// row. The references are what a reader prefers over deriving a path from
+// `--storage-root`, because the writer recorded where it actually wrote.
+//
+// The fields are all strings and all optional at decode: an old ready row has no
+// storage object at all, and a reader falls back to `--storage-root` or to the
+// legacy collections rather than refusing the row.
+type Storage struct {
+	Root        string `json:"root,omitempty"`
+	IssueDir    string `json:"issueDir,omitempty"`
+	RunDir      string `json:"runDir,omitempty"`
+	LogDir      string `json:"logDir,omitempty"`
+	PlansDir    string `json:"plansDir,omitempty"`
+	EvidenceDir string `json:"evidenceDir,omitempty"`
+	StateDir    string `json:"stateDir,omitempty"`
+}
+
+// fields names the storage paths in the order verification reports them.
+func (s Storage) fields() []struct {
+	name  string
+	value string
+} {
+	return []struct {
+		name  string
+		value string
+	}{
+		{"root", s.Root},
+		{"issueDir", s.IssueDir},
+		{"runDir", s.RunDir},
+		{"logDir", s.LogDir},
+		{"plansDir", s.PlansDir},
+		{"evidenceDir", s.EvidenceDir},
+		{"stateDir", s.StateDir},
+	}
+}
+
+// Missing returns the first storage path the writer did not record, or "" when
+// the object carries them all.
+func (s Storage) Missing() string {
+	for _, field := range s.fields() {
+		if strings.TrimSpace(field.value) == "" {
+			return field.name
+		}
+	}
+	return ""
+}
+
+// Relative returns the first storage path that is not absolute, or "" when every
+// recorded path is absolute. A relative path would be interpreted against the
+// reader's working directory, which is exactly the silent divergence the
+// storage root exists to remove.
+func (s Storage) Relative() string {
+	for _, field := range s.fields() {
+		if strings.TrimSpace(field.value) == "" {
+			continue
+		}
+		if !filepath.IsAbs(field.value) {
+			return field.name
+		}
+	}
+	return ""
+}
+
 // Session is one `@session` row: the `ready` shape, the `stop` shape, or the
 // fields they share.
 //
@@ -377,6 +441,7 @@ type Session struct {
 	InstructionDigest string   `json:"instructionDigest,omitempty"`
 	EnvNames          []string `json:"envNames,omitempty"`
 	SassabyRoot       string   `json:"sassabyRoot,omitempty"`
+	Storage           *Storage `json:"storage,omitempty"`
 
 	// stop-row detail
 	Reason      string `json:"reason,omitempty"`

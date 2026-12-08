@@ -221,19 +221,25 @@ func TestSupervisorWins(t *testing.T) {
 	}
 }
 
-func TestNoRecordsAtAllIsDead(t *testing.T) {
+// TestNoRecordsAtAllIsUnmeasured pins the rule that changed with storage v2: a
+// leaf with neither a local snapshot nor a legacy row has not measured the
+// instance, and silence is not a death.
+func TestNoRecordsAtAllIsUnmeasured(t *testing.T) {
 	decision, err := Decide(nil, nil, unrecorded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decision.Verdict != records.VerdictDead {
-		t.Fatalf("verdict = %s, want dead", decision.Verdict)
+	if decision.Verdict != records.VerdictUnmeasured {
+		t.Fatalf("verdict = %s, want unmeasured", decision.Verdict)
 	}
 	if decision.Reason != ReasonNoLiveness {
 		t.Fatalf("reason = %s", decision.Reason)
 	}
-	if !strings.Contains(decision.Refusal, "no @liveness row") {
-		t.Fatalf("refusal must name the missing record: %q", decision.Refusal)
+	if !strings.Contains(decision.Refusal, "not dead") {
+		t.Fatalf("refusal must say the instance is not dead: %q", decision.Refusal)
+	}
+	if !strings.Contains(decision.Refusal, "@liveness") || !strings.Contains(decision.Refusal, "state/liveness.json") {
+		t.Fatalf("refusal must name the records it looked for: %q", decision.Refusal)
 	}
 }
 

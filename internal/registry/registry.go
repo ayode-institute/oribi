@@ -8,7 +8,9 @@
 //
 // The root is supplied at launch and is never discovered, defaulted or
 // inferred. A reader that picks its own root answers questions about a tree
-// nobody asked about, which is worse than refusing.
+// nobody asked about, which is worse than refusing. The storage root, which
+// holds the per-issue local state, is derived only from the one layout the fleet
+// uses (`<storage-root>/registry`) or named explicitly with --storage-root.
 //
 // The package refuses a legacy publication tree by name. The contract forbids
 // building on it — it is keyed by host, date and instance, so an issue cannot be
@@ -62,8 +64,9 @@ var legacyMarkers = map[string]bool{
 
 // Root is an opened registry root.
 type Root struct {
-	path   string
-	finish *finishCache
+	path        string
+	storageRoot string
+	finish      *finishCache
 }
 
 // Open validates path and returns the root.
@@ -89,8 +92,53 @@ func Open(path string) (*Root, error) {
 	if err := checkRoot(cleaned); err != nil {
 		return nil, err
 	}
-	return &Root{path: cleaned, finish: &finishCache{}}, nil
+	return &Root{path: cleaned, storageRoot: defaultStorageRoot(cleaned), finish: &finishCache{}}, nil
 }
+
+// defaultStorageRoot returns the storage root that contains a registry root when
+// the layout makes it derivable, and "" otherwise.
+//
+// The fleet mounts the registry at `<storage-root>/registry`, so the parent of a
+// root directory named `registry` is the storage root. There is no search beyond
+// that one shape: a reader that guessed at a deeper tree would answer about a
+// directory nobody named.
+func defaultStorageRoot(registryPath string) string {
+	if filepath.Base(registryPath) != "registry" {
+		return ""
+	}
+	parent := filepath.Dir(registryPath)
+	if info, err := os.Stat(parent); err == nil && info.IsDir() {
+		return parent
+	}
+	return ""
+}
+
+// SetStorageRoot names the storage root explicitly, replacing any default.
+//
+// The value must be absolute and name an existing directory. An empty value is
+// accepted and leaves the derived default in place.
+func (r *Root) SetStorageRoot(path string) error {
+	if path == "" {
+		return nil
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("%w: --storage-root %q is relative; the storage root must be absolute", ErrRoot, path)
+	}
+	cleaned := filepath.Clean(path)
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return fmt.Errorf("%w: --storage-root %s: %w", ErrRoot, cleaned, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w: --storage-root %s is not a directory", ErrRoot, cleaned)
+	}
+	r.storageRoot = cleaned
+	return nil
+}
+
+// StorageRoot returns the storage root the root will read local state through,
+// or "" when none is derivable or configured.
+func (r *Root) StorageRoot() string { return r.storageRoot }
 
 // checkRoot decides whether path is a registry root.
 //
@@ -232,6 +280,9 @@ type Leaf struct {
 	// finish caches the collection's last finish row. It belongs to the root, so it
 	// outlives the leaf values a refresh recreates.
 	finish *finishCache
+	// storageRoot is the storage root this leaf reads local state through. It is
+	// empty when none was configured or derivable.
+	storageRoot string
 	// Path is the absolute path of the leaf.
 	Path string
 	// Rel is the leaf path relative to the root, which is what index and pointer
@@ -240,6 +291,9 @@ type Leaf struct {
 	// Via is the pointer that redirected this lookup, when one did.
 	Via *records.Pointer
 }
+
+// StorageRoot returns the storage root this leaf reads local state through.
+func (l *Leaf) StorageRoot() string { return l.storageRoot }
 
 // Liveness returns the leaf's `@liveness` row, or nil when it has none.
 func (l *Leaf) Liveness() (*records.Liveness, error) {
@@ -609,6 +663,9 @@ func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 	if collection == "" {
 		return nil, nil
 	}
+	if strings.HasPrefix(collection, "local/") {
+		return l.logLocal(collection, limit)
+	}
 	rows, err := sassaby.All(filepath.Join(l.Path, collection))
 	if err != nil {
 		if errors.Is(err, sassaby.ErrNoRecord) {
@@ -791,6 +848,26 @@ func describeLogRow(collection string, raw []byte) (logRow, error) {
 			words = append(words, row.Instance)
 		}
 		return logRow{at: parseInstant(row.Timestamp()), subject: "session", words: words}, nil
+	case "@state":
+		row, err := records.DecodeRouteState(raw)
+		if err != nil {
+			return logRow{}, err
+		}
+		words := []string{valueOrDash(row.From) + "→" + valueOrDash(row.To)}
+		if row.Outcome != "" {
+			words = append(words, string(row.Outcome))
+		}
+		fields := []logField{{name: "seq", value: strconv.FormatUint(row.Seq, 10)}}
+		if row.Decision != "" {
+			fields = append(fields, logField{name: "decision", value: row.Decision})
+		}
+		if reason := strings.Join(strings.Fields(row.Reason), " "); reason != "" {
+			fields = append(fields, logField{name: "reason", value: reason})
+		}
+		if row.Terminal {
+			fields = append(fields, logField{name: "terminal", value: "true"})
+		}
+		return logRow{at: parseInstant(row.Timestamp()), subject: "state", words: words, fields: fields}, nil
 	case "@liveness":
 		row, err := records.DecodeLiveness(raw)
 		if err != nil {
@@ -940,7 +1017,7 @@ func (r *Root) leafAt(rel string, followPointer bool) (*Leaf, bool, error) {
 		return nil, false, err
 	}
 
-	leaf := &Leaf{Path: abs, Rel: rel, finish: r.finish}
+	leaf := &Leaf{Path: abs, Rel: rel, finish: r.finish, storageRoot: r.storageRoot}
 	live := exists(filepath.Join(abs, "@liveness"))
 	pointerPresent := exists(filepath.Join(abs, "@pointer"))
 	if live {
@@ -1049,7 +1126,7 @@ func (r *Root) LiveLinks() ([]Live, error) {
 		if !filepath.IsAbs(resolved) {
 			resolved = filepath.Join(filepath.Dir(linkPath), resolved)
 		}
-		leaf := &Leaf{Path: filepath.Clean(resolved)}
+		leaf := &Leaf{Path: filepath.Clean(resolved), finish: r.finish, storageRoot: r.storageRoot}
 		if rel, err := filepath.Rel(r.path, leaf.Path); err == nil {
 			leaf.Rel = rel
 		}
@@ -1136,7 +1213,7 @@ func (r *Root) shardLeaves(prefix string, parts []string, level int) []*Leaf {
 			continue
 		}
 		rel := filepath.Join(append([]string{prefix}, next...)...)
-		leaves = append(leaves, &Leaf{Path: filepath.Join(current, entry.Name()), Rel: rel})
+		leaves = append(leaves, &Leaf{Path: filepath.Join(current, entry.Name()), Rel: rel, finish: r.finish, storageRoot: r.storageRoot})
 	}
 	return leaves
 }

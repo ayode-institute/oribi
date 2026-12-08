@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -35,6 +36,9 @@ const Host = "corpus-host"
 // <host>/<date>/<HHMMSSsffffffZ>-<pid>-<role>. It names the klipspringer run
 // directory, which is what @supervision.run carries.
 const Run = "corpus-host/20261205/000000s000000Z-500000-implementer"
+
+// RunID is the Hartebeest run id the corpus's `@state` rows carry.
+const RunID = "20261207T051450Z-4eeba38bc902119e"
 
 // Duration is the round-trip time the corpus's stalled turn has been idle,
 // chosen to be exactly the contract's default window.
@@ -61,6 +65,7 @@ var Issues = struct {
 	SupervisorOnly   int64
 	LegacyShape      int64
 	StoppedLeaf      int64
+	RouteHistory     int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -81,6 +86,7 @@ var Issues = struct {
 	SupervisorOnly:   17,
 	LegacyShape:      18,
 	StoppedLeaf:      19,
+	RouteHistory:     20,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -180,11 +186,11 @@ func Cases() []Case {
 			Reason:      "supervisor-not-alive",
 		},
 		{
-			Name:        "no-liveness-row",
-			Description: "a leaf with no @liveness row is reported dead rather than guessed at",
+			Name:        "no-liveness-record",
+			Description: "a leaf with neither a local snapshot nor a legacy row is unmeasured, never dead",
 			Issue:       Issues.NoLiveness,
-			Expect:      ExpectDead,
-			Reason:      "no-liveness-row",
+			Expect:      ExpectUnmeasured,
+			Reason:      "no-liveness-record",
 		},
 		{
 			Name:        "stale-live-claim",
@@ -216,15 +222,32 @@ func Cases() []Case {
 			Expect:      ExpectWorking,
 			Reason:      "verdict-working",
 		},
+		{
+			Name:        "route-history",
+			Description: "an append-only @state history ends in a terminal row that names the result",
+			Issue:       Issues.RouteHistory,
+			Expect:      ExpectWorking,
+			Reason:      "verdict-working",
+		},
 	}
 }
 
-// Write builds the whole corpus under dir, creating it if absent.
+// RegistryRoot returns the registry root inside a corpus storage tree, which is
+// the path `oribi --root` takes: <dir>/registry.
+func RegistryRoot(dir string) string { return filepath.Join(dir, "registry") }
+
+// Write builds the whole corpus under dir, creating it if absent. The tree is
+// the storage v2 hierarchy: the registry at <dir>/registry, and per-issue local
+// state at <dir>/<project>/<issue>/state.
 func Write(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	t := &tree{files: map[string][]string{}}
+	registryDir := RegistryRoot(dir)
+	if err := os.MkdirAll(registryDir, 0o755); err != nil {
+		return err
+	}
+	t := &tree{files: map[string][]string{}, plainFiles: map[string]string{}, storage: dir}
 
 	// The umbrella first: nothing launches without an issue, and a covered issue
 	// answers from the umbrella's leaf.
@@ -467,7 +490,13 @@ func Write(dir string) error {
 		"sassabyRoot":       "/srv/sassaby",
 	})
 	t.raw(filepath.Join(legacyLeaf, "@liveness"), map[string]any{
-		"v": 1, "at": stamp(0), "srcSeq": 1204, "state": "idle", "verdict": "stalled",
+		"v": 1, "at": stamp(0), "srcSeq": 1203, "state": "idle", "verdict": "stalled",
+		"sinceStart": map[string]any{"reasoningChars": 10000, "contentChars": 0,
+			"toolArgChars": 5000, "progressSeq": 411, "frames": 2300},
+		"completedTurns": 5, "idleMs": StalledIdleMs - 10000, "logFailures": 0, "liveLink": true,
+	})
+	t.raw(filepath.Join(legacyLeaf, "@liveness"), map[string]any{
+		"v": 1, "at": stamp(10), "srcSeq": 1204, "state": "idle", "verdict": "stalled",
 		"sinceStart": map[string]any{"reasoningChars": 10963, "contentChars": 0,
 			"toolArgChars": 5579, "progressSeq": 412, "frames": 2311},
 		"completedTurns": 6, "idleMs": StalledIdleMs, "logFailures": 0, "liveLink": true,
@@ -511,12 +540,35 @@ func Write(dir string) error {
 		"lastJournalAgeMs": 0, "openFiles": 7,
 	})
 
+	// The storage v2 route history: three transitions that chain from-to, the last
+	// one terminal, with the decision and the evidence that produced it.
+	t.leaf(Issues.RouteHistory, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 700, idleMs: 800,
+			sinceStart: map[string]int64{"reasoningChars": 4000, "contentChars": 100, "endedToolCalls": 3, "turns": 1},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready"},
+		states: []routeRow{
+			{seq: 1, from: "planned", to: "implemented-1", outcome: "completed", durationMs: 120000},
+			{seq: 2, from: "implemented-1", to: "feature-reviewed", outcome: "completed",
+				decision: "request_changes", reason: "feature-review.verdict=request_changes",
+				durationMs: 90000, evidence: []string{"evidence/" + RunID + "/feature-review.verdict"}},
+			{seq: 3, from: "feature-reviewed", to: "done", outcome: "completed", terminal: true},
+		},
+		interventions: []interventionRow{{
+			kind: "nudge", source: "harness", delivery: "steer", outcome: "delivered",
+			text: "Checkpoint before the next turn.", textDigest: "cf2691dc3f0a41b6",
+		}},
+	})
+
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
 		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
+		Issues.RouteHistory,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -544,7 +596,7 @@ func Write(dir string) error {
 	t.live(Issues.SupervisorOnly, true)
 	t.live(Issues.LegacyShape, true)
 
-	return t.flush(dir)
+	return t.flush(registryDir, dir)
 }
 
 // allLeafRels lists every leaf the corpus writes, for the run index.
@@ -556,7 +608,7 @@ func allLeafRels() []string {
 		leafRel(Issues.PointerChainMid), leafRel(Issues.StaleLiveClaim), leafRel(Issues.Healthy),
 		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
 		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
-		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf),
+		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf), leafRel(Issues.RouteHistory),
 	}
 }
 
@@ -588,6 +640,18 @@ type summaryRow struct {
 	tokens                                                    map[string]int64
 }
 
+// routeRow is one `@state` transition in the corpus.
+type routeRow struct {
+	seq        uint64
+	from, to   string
+	outcome    string
+	decision   string
+	reason     string
+	durationMs int64
+	evidence   []string
+	terminal   bool
+}
+
 type leaf struct {
 	liveness    *livenessRow
 	session     *sessionRow
@@ -597,6 +661,13 @@ type leaf struct {
 	provider    []any
 	// interventions are the attempts to correct this step, in issue order.
 	interventions []interventionRow
+	// states are the route transitions, oldest first. A new-contract leaf with no
+	// explicit history gets one transition, so the current route state is always
+	// recorded.
+	states []routeRow
+	// legacy keeps this leaf on the pre-v2 contract, local state and @state
+	// absent and @liveness/@supervision written as before.
+	legacy bool
 	// history is the number of preceding `@liveness` rows to write, ten seconds
 	// apart, so the cadence rule is exercised rather than assumed.
 	history int
@@ -615,9 +686,12 @@ type interventionRow struct {
 }
 
 // tree accumulates rows per file and writes them with the store's metadata
-// trailer.
+// trailer. Plain files are the storage tree's JSON snapshots, written without a
+// trailer because they are not collections.
 type tree struct {
-	files map[string][]string
+	files      map[string][]string
+	plainFiles map[string]string
+	storage    string
 }
 
 func issueString(number int64) string {
@@ -652,6 +726,16 @@ func (t *tree) add(rel string, row any) {
 // producer's own shape rather than the contract's.
 func (t *tree) raw(rel string, row any) { t.add(rel, row) }
 
+// plain records a storage-tree JSON snapshot, written without a metadata
+// trailer because it is a replaced file, not an append-only collection.
+func (t *tree) plain(rel string, row any) {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		panic(err)
+	}
+	t.plainFiles[rel] = string(encoded) + "\n"
+}
+
 // empty creates a collection that exists and holds no row. That is a different
 // statement from a collection that does not exist, and the reader must be able
 // to tell them apart.
@@ -665,6 +749,27 @@ func (t *tree) pointer(covered, umbrella int64) {
 	t.add(filepath.Join(leafRel(covered), "@pointer"), map[string]any{
 		"v": 1, "issue": issueString(covered), "umbrella": issueString(umbrella), "leaf": leafRel(umbrella),
 	})
+}
+
+// storageRefs is the `@session.storage` object a new-contract ready row carries.
+func (t *tree) storageRefs(number int64) map[string]any {
+	issueDir := filepath.Join(t.storage, Project, strconv.FormatInt(number, 10))
+	runDir := filepath.Join(issueDir, "logs", RunID)
+	return map[string]any{
+		"root":        t.storage,
+		"issueDir":    issueDir,
+		"runDir":      runDir,
+		"logDir":      runDir,
+		"plansDir":    filepath.Join(issueDir, "plans", RunID),
+		"evidenceDir": filepath.Join(issueDir, "evidence", RunID),
+		"stateDir":    filepath.Join(issueDir, "state"),
+	}
+}
+
+// stateDirRel is the issue's local state directory, relative to the storage
+// root.
+func stateDirRel(number int64) string {
+	return filepath.Join(Project, strconv.FormatInt(number, 10), "state")
 }
 
 func (t *tree) leaf(number int64, rows leaf) {
@@ -684,34 +789,69 @@ func (t *tree) leaf(number int64, rows leaf) {
 	}
 	step := fmt.Sprintf("step-%d", number)
 
+	// A leaf is on the v2 contract when it has a run to describe and carries no
+	// telemetry collection: liveness and supervision are local snapshots, route
+	// history is @state, and provider/tools/summary belong under the storage tree.
+	// A leaf with any of those collections stays legacy so the suite keeps
+	// exercising the fallback the reader must still serve.
+	newContract := !rows.legacy && t.storage != "" && (rows.liveness != nil || rows.session != nil) &&
+		rows.tools == nil && rows.summary == nil && len(rows.provider) == 0
+
+	livenessObject := func(sequence uint64, second int, idle int64) map[string]any {
+		return merge(common(step), map[string]any{
+			"ts": stamp(second), "pid": 500000 + number, "sessionId": "ses_corpus",
+			"state": rows.liveness.state, "progressSeq": sequence,
+			"lastProgressAt": stamp(second), "idleMs": idle,
+			"sinceStart":  rows.liveness.sinceStart,
+			"message":     map[string]any{"turns": 1, "bytes": 1000, "partsByType": map[string]int64{"reasoning": 1}},
+			"model":       map[string]string{"provider": "openrouter", "model": "openai/gpt-6-luna", "effort": "high"},
+			"logFailures": 0, "verdict": rows.liveness.verdict,
+		})
+	}
+	supervisionObject := func(alive bool) map[string]any {
+		return map[string]any{
+			"v": 1, "ts": stamp(0), "issue": issueString(number), "run": Run,
+			"host": Host, "agent": "implementer", "step": step,
+			"instance": fmt.Sprintf("063005s000000Z-%d", 500000+number),
+			"pid":      500000 + number, "alive": alive,
+			"rssBytes": 91136, "cpuTicks": 42, "lastJournalSeq": 1204,
+			"lastJournalAgeMs": 800, "openFiles": 11,
+		}
+	}
+
 	if rows.liveness != nil {
-		emit := func(sequence uint64, second int, idle int64) {
-			t.add(filepath.Join(rel, "@liveness"), merge(common(step), map[string]any{
-				"ts": stamp(second), "pid": 500000 + number, "sessionId": "ses_corpus",
-				"state": rows.liveness.state, "progressSeq": sequence,
-				"lastProgressAt": stamp(second), "idleMs": idle,
-				"sinceStart":  rows.liveness.sinceStart,
-				"message":     map[string]any{"turns": 1, "bytes": 1000, "partsByType": map[string]int64{"reasoning": 1}},
-				"model":       map[string]string{"provider": "openrouter", "model": "openai/gpt-6-luna", "effort": "high"},
-				"logFailures": 0, "verdict": rows.liveness.verdict,
-			}))
+		if newContract {
+			// One local snapshot, replaced atomically by the writer. It carries the
+			// same shape as the @liveness row it replaces.
+			t.plain(filepath.Join(stateDirRel(number), "liveness.json"),
+				livenessObject(rows.liveness.progressSeq, rows.history*10, rows.liveness.idleMs))
+		} else {
+			emit := func(sequence uint64, second int, idle int64) {
+				t.add(filepath.Join(rel, "@liveness"), livenessObject(sequence, second, idle))
+			}
+			// Preceding rows ten seconds apart, so the cadence rule is measured
+			// against real rows rather than declared satisfied.
+			for i := 0; i < rows.history; i++ {
+				emit(rows.liveness.progressSeq-uint64(rows.history-i), i*10, 0)
+			}
+			emit(rows.liveness.progressSeq, rows.history*10, rows.liveness.idleMs)
 		}
-		// Preceding rows ten seconds apart, so the cadence rule is measured
-		// against real rows rather than declared satisfied.
-		for i := 0; i < rows.history; i++ {
-			emit(rows.liveness.progressSeq-uint64(rows.history-i), i*10, 0)
-		}
-		emit(rows.liveness.progressSeq, rows.history*10, rows.liveness.idleMs)
 	}
 	if rows.session != nil {
+		storage := map[string]any(nil)
+		if newContract {
+			storage = t.storageRefs(number)
+		}
 		// A leaf is per issue, so a second instance on the same step appends its own
 		// ready row: the collection is the job's history, not only its present. One
 		// earlier instance that ended, then the current one.
 		if rows.liveness != nil {
 			earlier := fmt.Sprintf("063005s000000Z-%d", 400000+number)
-			t.add(filepath.Join(rel, "@session"), merge(common(step), map[string]any{
-				"kind": "ready", "instance": earlier, "pid": 400000 + number,
-			}))
+			ready := map[string]any{"kind": "ready", "instance": earlier, "pid": 400000 + number}
+			if storage != nil {
+				ready["storage"] = storage
+			}
+			t.add(filepath.Join(rel, "@session"), merge(common(step), ready))
 			t.add(filepath.Join(rel, "@session"), merge(common(step), map[string]any{
 				"kind": "stop", "instance": earlier, "reason": "shutdown",
 				"exitCode": 0, "wallMs": 600000, "logFailures": 0,
@@ -720,6 +860,9 @@ func (t *tree) leaf(number int64, rows leaf) {
 		session := map[string]any{"kind": rows.session.kind}
 		if len(rows.session.covers) > 0 {
 			session["covers"] = rows.session.covers
+		}
+		if storage != nil {
+			session["storage"] = storage
 		}
 		t.add(filepath.Join(rel, "@session"), merge(common(step), session))
 	}
@@ -737,14 +880,11 @@ func (t *tree) leaf(number int64, rows leaf) {
 		if rows.supervision != nil {
 			alive = rows.supervision.alive
 		}
-		t.raw(filepath.Join(rel, "@supervision"), map[string]any{
-			"v": 1, "ts": stamp(0), "issue": issueString(number), "run": Run,
-			"host": Host, "agent": "implementer", "step": step,
-			"instance": fmt.Sprintf("063005s000000Z-%d", 500000+number),
-			"pid":      500000 + number, "alive": alive,
-			"rssBytes": 91136, "cpuTicks": 42, "lastJournalSeq": 1204,
-			"lastJournalAgeMs": 800, "openFiles": 11,
-		})
+		if newContract {
+			t.plain(filepath.Join(stateDirRel(number), "supervision.json"), supervisionObject(alive))
+		} else {
+			t.raw(filepath.Join(rel, "@supervision"), supervisionObject(alive))
+		}
 	}
 	if rows.summary != nil {
 		t.add(filepath.Join(rel, "@summary"), merge(common(step), map[string]any{
@@ -755,6 +895,33 @@ func (t *tree) leaf(number int64, rows leaf) {
 	}
 	for _, row := range rows.provider {
 		t.add(filepath.Join(rel, "@provider"), merge(common(step), row.(map[string]any)))
+	}
+	if newContract {
+		states := rows.states
+		if len(states) == 0 {
+			states = []routeRow{{seq: 1, from: "planned", to: step, outcome: "completed"}}
+		}
+		for _, route := range states {
+			state := merge(common(step), map[string]any{
+				"run": RunID, "seq": route.seq,
+				"agentRun": fmt.Sprintf("%s/20261208/063005s000000Z-%d-implementer", Host, 500000+number),
+				"from":     route.from, "to": route.to, "outcome": route.outcome,
+				"terminal": route.terminal,
+			})
+			if route.decision != "" {
+				state["decision"] = route.decision
+			}
+			if route.reason != "" {
+				state["reason"] = route.reason
+			}
+			if route.durationMs != 0 {
+				state["durationMs"] = route.durationMs
+			}
+			if len(route.evidence) > 0 {
+				state["evidence"] = route.evidence
+			}
+			t.add(filepath.Join(rel, "@state"), state)
+		}
 	}
 	for _, attempt := range rows.interventions {
 		intervention := map[string]any{
@@ -793,8 +960,9 @@ func (t *tree) live(number int64, ready bool) {
 }
 
 // flush writes every accumulated file. `_live` entries are written as symlinks;
-// everything else is a collection with a metadata trailer.
-func (t *tree) flush(dir string) error {
+// registry collections get a metadata trailer; storage snapshots are written
+// plain under the storage root.
+func (t *tree) flush(registryDir, storageDir string) error {
 	rels := make([]string, 0, len(t.files))
 	for rel := range t.files {
 		rels = append(rels, rel)
@@ -803,7 +971,7 @@ func (t *tree) flush(dir string) error {
 
 	for _, rel := range rels {
 		lines := t.files[rel]
-		path := filepath.Join(dir, rel)
+		path := filepath.Join(registryDir, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
@@ -823,6 +991,21 @@ func (t *tree) flush(dir string) error {
 		sum := sha256.Sum256(data)
 		trailer := fmt.Sprintf("{\"_metadata\":{\"fileVersion\":\"%s\"}}\n", hex.EncodeToString(sum[:]))
 		if err := os.WriteFile(path, append(data, trailer...), 0o644); err != nil {
+			return err
+		}
+	}
+
+	plainRels := make([]string, 0, len(t.plainFiles))
+	for rel := range t.plainFiles {
+		plainRels = append(plainRels, rel)
+	}
+	sort.Strings(plainRels)
+	for _, rel := range plainRels {
+		path := filepath.Join(storageDir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(t.plainFiles[rel]), 0o644); err != nil {
 			return err
 		}
 	}

@@ -107,19 +107,26 @@ A leading flag names a live option, so "oribi --mode=tui --root DIR" and
 "oribi live --mode=tui --root DIR" are the same command.
 
 Usage:
-  oribi live    --root DIR [--mode console|tui] [--json]
+  oribi live    --root DIR [--storage-root DIR] [--mode console|tui] [--json]
                                                        what is running now
                                                        tui: [--interval 15s] [--no-color]
-  oribi show    --root DIR --issue OWNER/REPO#N [--json]
+  oribi show    --root DIR [--storage-root DIR] --issue OWNER/REPO#N [--json]
                                                        one issue's leaf
-  oribi check   --root DIR --issue OWNER/REPO#N        the liveness decision
+  oribi check   --root DIR [--storage-root DIR] --issue OWNER/REPO#N
+                                                       the liveness decision
   oribi agents  --root DIR [--agent NAME] [--json]     the instance index
   oribi runs    --root DIR [--run ID] [--json]         the run index
   oribi interventions --root DIR --issue OWNER/REPO#N [--limit N] [--json]
                                                        what was done to help
-  oribi verify  --root DIR [--json]                    the writer invariants
+  oribi verify  --root DIR [--storage-root DIR] [--legacy] [--json]
+                                                       the writer invariants
   oribi corpus  build --out DIR                        the conformance tree
   oribi version
+
+Storage root:
+  --storage-root names the tree holding <project>/<issue>/state/liveness.json
+  and supervision.json. It defaults to the parent of a registry root named
+  "registry", as in <storage-root>/registry.
 
 Exit codes:
   0  success, or verdict working        (verify: every invariant held)
@@ -127,7 +134,7 @@ Exit codes:
   2  usage error                        (verify: indeterminate; never a pass)
   3  verdict stalled
   4  verdict dead
-  5  verdict unmeasured: no @liveness row, and the supervisor says the process is alive
+  5  verdict unmeasured: neither a local snapshot nor a legacy row measured the instance
 `)
 }
 
@@ -138,13 +145,26 @@ func rootFlag(flags *flag.FlagSet) *string {
 	return flags.String("root", "", "registry root (required; absolute)")
 }
 
+// storageRootFlag registers the storage root. It is optional: when absent the
+// registry root's parent is used if the registry is `<storage-root>/registry`.
+func storageRootFlag(flags *flag.FlagSet) *string {
+	return flags.String("storage-root", "", "storage root holding <project>/<issue>/state (absolute; default: the parent of a registry root named registry)")
+}
+
 // openRoot opens the parsed root, refusing an empty value with the reason that
 // matters: the root is a launch parameter, not a default.
-func openRoot(path string) (*registry.Root, error) {
+func openRoot(path, storageRoot string) (*registry.Root, error) {
 	if path == "" {
 		return nil, fmt.Errorf("%w: --root is required; the registry root is a launch parameter", registry.ErrRoot)
 	}
-	return registry.Open(path)
+	root, err := registry.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := root.SetStorageRoot(storageRoot); err != nil {
+		return nil, err
+	}
+	return root, nil
 }
 
 func noArgs(flags *flag.FlagSet) error {
@@ -154,32 +174,36 @@ func noArgs(flags *flag.FlagSet) error {
 	return nil
 }
 
-// conclude reads one leaf's rows and applies the contract.
+// conclude reads one leaf's current records and applies the contract.
 func conclude(leaf *registry.Leaf) (decide.Decision, error) {
-	liveness, err := leaf.Liveness()
+	decision, _, err := concludeLeaf(leaf)
+	return decision, err
+}
+
+// concludeLeaf is conclude plus the current-record provenance, which `show`
+// reports so a reader can tell a local snapshot from a legacy row.
+func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error) {
+	current, err := leaf.Current()
 	if err != nil {
-		return decide.Decision{}, err
-	}
-	supervision, err := leaf.Supervision()
-	if err != nil {
-		return decide.Decision{}, err
+		return decide.Decision{}, current, err
 	}
 	// Cheapest answer first. The intervention record is read only when it can
 	// change the report: a working verdict never depends on it, so the fleet view
 	// costs one read per live leaf rather than two. A stalled, dead or unmeasured
 	// verdict cannot be stated honestly without it.
-	decision, err := decide.Decide(liveness, supervision, decide.InterventionState{})
+	decision, err := decide.Decide(current.Liveness, current.Supervision, decide.InterventionState{})
 	if err != nil {
-		return decision, err
+		return decision, current, err
 	}
 	if decision.Verdict == records.VerdictWorking {
-		return decision, nil
+		return decision, current, nil
 	}
 	newest, recorded, err := leaf.LastIntervention()
 	if err != nil {
-		return decide.Decision{}, err
+		return decide.Decision{}, current, err
 	}
-	return decide.Decide(liveness, supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
+	decision, err = decide.Decide(current.Liveness, current.Supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
+	return decision, current, err
 }
 
 func instanceOf(key string, decision decide.Decision) render.Instance {
@@ -238,7 +262,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			// A dangling link is a link: it is reported, and its instance is
 			// treated as ended rather than omitted.
 			document.Instances = append(document.Instances, render.Instance{
-				Key: link.Key, Verdict: string(records.VerdictDead), Reason: string(decide.ReasonNoLiveness), Error: link.Err.Error(),
+				Key: link.Key, Verdict: string(records.VerdictDead), Reason: "dangling-live-link", Error: link.Err.Error(),
 			})
 			continue
 		}
@@ -258,6 +282,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 func liveCommand(args []string) error {
 	flags := flag.NewFlagSet("live", flag.ExitOnError)
 	rootPath := rootFlag(flags)
+	storageRoot := storageRootFlag(flags)
 	jsonFlag := flags.Bool("json", false, "print a JSON document")
 	mode := flags.String("mode", "console", "output mode: console or tui")
 	interval := flags.Duration("interval", 15*time.Second, "tui: registry refresh interval")
@@ -274,7 +299,7 @@ func liveCommand(args []string) error {
 	default:
 		return fmt.Errorf("unknown --mode %q: use console or tui", *mode)
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, *storageRoot)
 	if err != nil {
 		return err
 	}
@@ -518,6 +543,10 @@ func (s liveState) recordsOf(key string) tui.Record {
 	klipspringer := klipspringerRecord(leaf, instance)
 	blesbok := blesbokRecord(leaf, instance)
 	collections, _ := leaf.Collections()
+	// The local snapshots live outside the registry but are part of the leaf's
+	// current record, so the log strip exposes them beside the collections when
+	// the storage root resolves.
+	collections = append(collections, leaf.LocalLogNames()...)
 	whole := make([]string, 0, len(hartebeest)+len(klipspringer)+len(blesbok))
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
@@ -529,7 +558,8 @@ func (s liveState) recordsOf(key string) tui.Record {
 // historyLimit bounds how many past instances the history lists.
 const historyLimit = 10
 
-// hartebeestRecord is the job as the leaf addresses it.
+// hartebeestRecord is the job as the leaf addresses it, plus the current route
+// state when Hartebeest published one.
 func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	issue := instance.Issue
 	if issue == "" {
@@ -538,6 +568,20 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	lines := []string{"issue     " + valueOr(issue)}
 	if leaf != nil {
 		lines = append(lines, "leaf      "+leaf.Rel)
+	}
+	if leaf != nil {
+		if route, err := leaf.LastRouteState(); err != nil {
+			lines = append(lines, "route     unreadable: "+err.Error())
+		} else if route != nil {
+			lines = append(lines, fmt.Sprintf("route     %s → %s · %s · seq=%d",
+				valueOr(route.From), valueOr(route.To), valueOr(string(route.Outcome)), route.Seq))
+			if route.Decision != "" || route.Reason != "" {
+				lines = append(lines, "result    "+valueOr(route.Decision)+" "+valueOr(route.Reason))
+			}
+			if route.Terminal {
+				lines = append(lines, "terminal  true")
+			}
+		}
 	}
 	return lines
 }
@@ -713,6 +757,7 @@ func valueOr(text string) string {
 func showCommand(args []string) error {
 	flags := flag.NewFlagSet("show", flag.ExitOnError)
 	rootPath := rootFlag(flags)
+	storageRoot := storageRootFlag(flags)
 	issueText := flags.String("issue", "", "canonical owner/repo#number (required)")
 	jsonFlag := flags.Bool("json", false, "print a JSON document")
 	if err := flags.Parse(args); err != nil {
@@ -728,7 +773,7 @@ func showCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, *storageRoot)
 	if err != nil {
 		return err
 	}
@@ -741,12 +786,22 @@ func showCommand(args []string) error {
 	if found {
 		document.Leaf = leaf.Rel
 		document.Via = leaf.Via
-		decision, err := conclude(leaf)
+		decision, current, err := concludeLeaf(leaf)
 		if err != nil {
 			return err
 		}
 		instance := instanceOf(leaf.Rel, decision)
 		document.Decision = &instance
+		document.StateDir = current.StateDir
+		document.LivenessSource = string(current.LivenessSource)
+		document.SupervisionSource = string(current.SupervisionSource)
+		document.State, document.StateTotal, err = leaf.RouteStates(showStateLimit)
+		if err != nil {
+			return err
+		}
+		if len(document.State) > 0 {
+			document.Route = &document.State[0]
+		}
 		if document.Session, err = leaf.Session(); err != nil {
 			return err
 		}
@@ -756,9 +811,7 @@ func showCommand(args []string) error {
 		if document.Summary, err = leaf.Summary(); err != nil {
 			return err
 		}
-		if document.Supervision, err = leaf.Supervision(); err != nil {
-			return err
-		}
+		document.Supervision = current.Supervision
 		document.Interventions, document.InterventionsRecorded, err = leaf.Interventions()
 		if err != nil {
 			return err
@@ -785,9 +838,14 @@ func showCommand(args []string) error {
 	return nil
 }
 
+// showStateLimit bounds how many route transitions `show` prints. The whole
+// history is counted, so a bounded report can say what it left out.
+const showStateLimit = 50
+
 func checkCommand(args []string) error {
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	rootPath := rootFlag(flags)
+	storageRoot := storageRootFlag(flags)
 	issueText := flags.String("issue", "", "canonical owner/repo#number (required)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -802,7 +860,7 @@ func checkCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, *storageRoot)
 	if err != nil {
 		return err
 	}
@@ -846,7 +904,7 @@ func agentsCommand(args []string) error {
 	if err := noArgs(flags); err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, "")
 	if err != nil {
 		return err
 	}
@@ -883,7 +941,7 @@ func runsCommand(args []string) error {
 	if err := noArgs(flags); err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, "")
 	if err != nil {
 		return err
 	}
@@ -926,7 +984,7 @@ func interventionsCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, "")
 	if err != nil {
 		return err
 	}
@@ -958,6 +1016,8 @@ func interventionsCommand(args []string) error {
 func verifyCommand(args []string) error {
 	flags := flag.NewFlagSet("verify", flag.ExitOnError)
 	rootPath := rootFlag(flags)
+	storageRoot := storageRootFlag(flags)
+	legacy := flags.Bool("legacy", false, "read every leaf under the legacy contract (@liveness/@supervision)")
 	jsonFlag := flags.Bool("json", false, "print a JSON document")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -965,11 +1025,11 @@ func verifyCommand(args []string) error {
 	if err := noArgs(flags); err != nil {
 		return err
 	}
-	root, err := openRoot(*rootPath)
+	root, err := openRoot(*rootPath, *storageRoot)
 	if err != nil {
 		return err
 	}
-	report, err := verify.Run(root)
+	report, err := verify.RunWith(root, verify.Options{Legacy: *legacy})
 	if err != nil {
 		return err
 	}
@@ -1013,7 +1073,8 @@ func corpusCommand(args []string) error {
 	if err := corpus.Write(absolute); err != nil {
 		return err
 	}
-	fmt.Printf("wrote the conformance tree to %s\n", absolute)
+	fmt.Printf("wrote the conformance storage tree to %s\n", absolute)
+	fmt.Printf("  registry root %s (the local state lives beside it)\n", corpus.RegistryRoot(absolute))
 	for _, scenario := range corpus.Cases() {
 		expect := string(scenario.Expect)
 		if expect == "" {

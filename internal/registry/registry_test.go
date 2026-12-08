@@ -218,6 +218,9 @@ func TestDanglingLiveLinkIsReportedNotOmitted(t *testing.T) {
 
 func write(t *testing.T, path, line string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	body := line + "\n" + `{"_metadata":{"fileVersion":"` + zeros() + `"}}` + "\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -351,6 +354,10 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 		`{"v":1,"ts":"2026-12-08T00:00:05Z","action":"start-failed","source":"mcp","outcome":"failed","reason":"exited before readiness\nowned"}`)
 	write(t, filepath.Join(dir, "@pointer"),
 		`{"v":1,"issue":"proj#1","umbrella":"proj#7","leaf":"proj/00/00/00/07/proj-00000007"}`)
+	write(t, filepath.Join(dir, "@state"),
+		`{"v":1,"ts":"2026-12-08T00:00:06Z","issue":"proj#1","run":"r","host":"h","step":"s",`+
+			`"agent":"a","instance":"i","seq":7,"from":"feature-reviewed","to":"fixing",`+
+			`"outcome":"completed","decision":"request_changes","reason":"feature-review.verdict=request_changes","terminal":false}`)
 
 	sessions, err := leaf.Log("@session", 10)
 	if err != nil {
@@ -413,6 +420,19 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	}
 	if len(pointer) != 1 || !strings.Contains(pointer[0], "pointer umbrella=proj#7 leaf=proj/00/00/00/07/proj-00000007") {
 		t.Fatalf("pointer log = %v", pointer)
+	}
+
+	// A route transition states the move, not the liveness vocabulary: from → to,
+	// with the sequence and the decision the visit produced.
+	state, err := leaf.Log("@state", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state) != 1 || !strings.Contains(state[0], "state feature-reviewed→fixing completed seq=7") {
+		t.Fatalf("state log = %v", state)
+	}
+	if !strings.Contains(state[0], "decision=request_changes") {
+		t.Fatalf("state log = %v, want the decision", state)
 	}
 
 	// A collection the leaf does not have is an empty log, not an error.

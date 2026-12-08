@@ -5,7 +5,7 @@
 // https://ayode.institute
 
 // Package verify checks a registry tree against the invariants the writers must
-// keep.
+// keep, including the storage v2 route, storage-reference and collection rules.
 //
 // Every finding is pass, fail or indeterminate, and indeterminate is never
 // reported as a pass. Several invariants — that no secret was written, that a
@@ -21,9 +21,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/sassaby"
@@ -55,7 +57,29 @@ const (
 	InvNoParallelStorage    Invariant = "no-parallel-storage"
 	InvInterventions        Invariant = "interventions-recorded"
 	InvNoSecrets            Invariant = "no-secrets"
+
+	// InvStateSequence is the `@state` sequence and from-to continuity rule.
+	InvStateSequence Invariant = "state-sequence"
+	// InvStateTerminal is the `@state` terminal-row rule.
+	InvStateTerminal Invariant = "state-terminal"
+	// InvStorageRefs is the rule that a new leaf's ready rows publish usable
+	// storage references.
+	InvStorageRefs Invariant = "storage-references"
+	// InvNoTelemetry is the rule that a new leaf carries no telemetry
+	// collections: the raw telemetry belongs under the storage tree.
+	InvNoTelemetry Invariant = "no-telemetry-collections"
+	// InvNoProjection is the rule that neither projection-v1 nor registry-v2
+	// appears anywhere a reader can see.
+	InvNoProjection Invariant = "no-projection-directories"
 )
+
+// Options selects the contract a verification pass applies.
+type Options struct {
+	// Legacy forces every leaf through the legacy invariants, even when it
+	// carries @state. It is for verifying a tree written before the storage v2
+	// contract landed.
+	Legacy bool
+}
 
 // Finding is one invariant's result for one leaf, or for the root when Leaf is
 // empty.
@@ -122,11 +146,17 @@ var declaredSecret = map[string]bool{
 	"secret": true, "password": true, "bearer": true, "private_key": true,
 }
 
-// Run walks the tree and reports.
+// Run walks the tree and reports under the storage v2 contract, accepting
+// legacy leaves that still carry @liveness/@supervision.
 func Run(root *registry.Root) (Report, error) {
+	return RunWith(root, Options{})
+}
+
+// RunWith walks the tree and reports under the selected contract.
+func RunWith(root *registry.Root, options Options) (Report, error) {
 	report := Report{Root: root.Path()}
 
-	for _, invariant := range []Invariant{InvOneFilePerCollection, InvNoParallelStorage} {
+	for _, invariant := range []Invariant{InvOneFilePerCollection, InvNoParallelStorage, InvNoProjection} {
 		finding, err := checkRoot(root, invariant)
 		if err != nil {
 			return report, err
@@ -160,15 +190,24 @@ func Run(root *registry.Root) (Report, error) {
 		return report, err
 	}
 	report.Leaves = len(leaves)
-	cadenceExercised := false
+	cadenceExercised, stateExercised := false, false
+	legacyLeaves := 0
 	for _, leaf := range leaves {
-		findings, err := checkLeaf(leaf)
+		findings, kind, err := checkLeaf(leaf, options)
 		if err != nil {
 			return report, err
 		}
+		if kind == leafLegacy {
+			legacyLeaves++
+		}
 		for _, finding := range findings {
-			if finding.Invariant == InvCadence {
+			switch finding.Invariant {
+			case InvCadence:
 				cadenceExercised = true
+			case InvStateSequence:
+				if finding.Status == Pass || finding.Status == Fail {
+					stateExercised = true
+				}
 			}
 		}
 		report.Findings = append(report.Findings, findings...)
@@ -179,6 +218,18 @@ func Run(root *registry.Root) (Report, error) {
 		report.Findings = append(report.Findings, Finding{
 			Invariant: InvCadence, Status: Indeterminate,
 			Detail: "cadence was not exercised: no leaf carried two @liveness rows, so the interval was never measured",
+		})
+	}
+	if !options.Legacy && !stateExercised {
+		report.Findings = append(report.Findings, Finding{
+			Invariant: InvStateSequence, Status: Indeterminate,
+			Detail: "no new-contract leaf carried @state rows, so the route sequence was never measured",
+		})
+	}
+	if !options.Legacy && legacyLeaves > 0 {
+		report.Findings = append(report.Findings, Finding{
+			Invariant: InvStateSequence, Status: Indeterminate, Advisory: true,
+			Detail: fmt.Sprintf("%d legacy leaf(leaves) carry no @state and are read under the legacy contract; their @liveness/@supervision collections are not a failure", legacyLeaves),
 		})
 	}
 	return report, nil
@@ -213,8 +264,22 @@ func checkRoot(root *registry.Root, invariant Invariant) (Finding, error) {
 				Detail: `root holds a parallel "agents" tree; a per-role view is built from _index/@agents, never from a second copy of every row`}, nil
 		}
 		return Finding{Invariant: invariant, Status: Pass, Detail: "no parallel per-role storage at the root"}, nil
+	case InvNoProjection:
+		for _, entry := range entries {
+			if entry.IsDir() && legacyMarkers[entry.Name()] {
+				return Finding{Invariant: invariant, Status: Fail,
+					Detail: fmt.Sprintf("root holds the retired publication directory %q; storage v2 forbids projection-v1 and registry-v2 anywhere under the registry", entry.Name())}, nil
+			}
+		}
+		return Finding{Invariant: invariant, Status: Pass, Detail: "no projection-v1 or registry-v2 directory at the root"}, nil
 	}
 	return Finding{}, fmt.Errorf("unknown root invariant %s", invariant)
+}
+
+// legacyMarkers are the retired directory names the storage v2 contract removes.
+var legacyMarkers = map[string]bool{
+	"projection-v1": true,
+	"registry-v2":   true,
 }
 
 func checkLiveTotality(root *registry.Root, live []registry.Live) Finding {
@@ -247,23 +312,41 @@ func checkLiveTotality(root *registry.Root, live []registry.Live) Finding {
 		Detail: fmt.Sprintf("%d link(s); none outlives its @session stop", len(live))}
 }
 
-func checkLeaf(leaf *registry.Leaf) ([]Finding, error) {
+// leafKind is the contract a leaf is judged against.
+type leafKind int
+
+const (
+	leafLegacy leafKind = iota
+	leafCurrent
+)
+
+// checkLeaf checks one leaf and reports which contract it was judged against.
+func checkLeaf(leaf *registry.Leaf, options Options) ([]Finding, leafKind, error) {
 	collections, err := leaf.Collections()
 	if err != nil {
-		return nil, err
+		return nil, leafLegacy, err
+	}
+	present := make(map[string]bool, len(collections))
+	for _, name := range collections {
+		present[name] = true
 	}
 
 	var findings []Finding
-	// Every entry in a leaf is a collection file, and nothing else.
-	var chunkDirs []string
+	// Every entry a leaf publishes is a collection file, and nothing else. A
+	// directory where a collection belongs is the retired chunked shape.
+	var chunkDirs, projectionDirs []string
 	entries, err := os.ReadDir(leaf.Path)
 	if err != nil {
-		return nil, err
+		return nil, leafLegacy, err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
-			chunkDirs = append(chunkDirs, entry.Name())
+		if !entry.IsDir() {
+			continue
 		}
+		if legacyMarkers[entry.Name()] {
+			projectionDirs = append(projectionDirs, entry.Name())
+		}
+		chunkDirs = append(chunkDirs, entry.Name())
 	}
 	if len(chunkDirs) > 0 {
 		findings = append(findings, Finding{
@@ -274,6 +357,12 @@ func checkLeaf(leaf *registry.Leaf) ([]Finding, error) {
 		findings = append(findings, Finding{Invariant: InvOneFilePerCollection, Status: Pass, Leaf: leaf.Rel,
 			Detail: fmt.Sprintf("%d collection file(s), no chunk directories", len(collections))})
 	}
+	if len(projectionDirs) > 0 {
+		findings = append(findings, Finding{
+			Invariant: InvNoProjection, Status: Fail, Leaf: leaf.Rel,
+			Detail: fmt.Sprintf("retired publication directories in the leaf: %s", strings.Join(projectionDirs, ", ")),
+		})
+	}
 
 	// Read every collection once and check the row-level invariants.
 	rows := map[string][]json.RawMessage{}
@@ -283,11 +372,26 @@ func checkLeaf(leaf *registry.Leaf) ([]Finding, error) {
 			if errors.Is(err, sassaby.ErrNoRecord) {
 				continue
 			}
-			return nil, err
+			return nil, leafLegacy, err
 		}
 		for _, row := range data {
 			rows[name] = append(rows[name], json.RawMessage(row.Bytes))
 		}
+	}
+
+	kind := classifyLeaf(rows, present, options)
+	if kind == leafCurrent {
+		findings = append(findings, checkNoTelemetry(leaf, present)...)
+		findings = append(findings, checkStorageRefs(leaf, rows)...)
+		findings = append(findings, checkStateSequence(leaf, rows)...)
+		if present["@result"] {
+			findings = append(findings, Finding{
+				Invariant: InvStateTerminal, Status: Fail, Leaf: leaf.Rel,
+				Detail: "the leaf carries a separate @result collection; the last @state row is the result, and there is no @result",
+			})
+		}
+	} else {
+		findings = append(findings, checkLegacyOnly(leaf, present)...)
 	}
 
 	findings = append(findings, checkTotality(leaf, rows)...)
@@ -295,7 +399,192 @@ func checkLeaf(leaf *registry.Leaf) ([]Finding, error) {
 	findings = append(findings, checkMonotonicity(leaf, rows)...)
 	findings = append(findings, checkProvider(leaf, rows)...)
 	findings = append(findings, checkInterventions(leaf, rows)...)
-	return findings, nil
+	return findings, kind, nil
+}
+
+// classifyLeaf decides which contract a leaf was written under.
+//
+// A new leaf publishes `@state`, and its ready rows publish storage references.
+// A legacy leaf has neither and keeps @liveness/@supervision; it is accepted as
+// it is rather than failed for carrying the collections the new contract removed.
+func classifyLeaf(rows map[string][]json.RawMessage, present map[string]bool, options Options) leafKind {
+	if options.Legacy {
+		return leafLegacy
+	}
+	if present["@state"] || len(rows["@state"]) > 0 {
+		return leafCurrent
+	}
+	for _, raw := range rows["@session"] {
+		var row records.Session
+		if err := json.Unmarshal(raw, &row); err != nil {
+			continue
+		}
+		if row.Storage != nil {
+			return leafCurrent
+		}
+	}
+	return leafLegacy
+}
+
+// telemetryCollections are the collections the storage v2 contract removes from
+// a new leaf. Their contents belong under the storage tree, not in Sassaby.
+var telemetryCollections = []string{"@liveness", "@supervision", "@provider", "@tools", "@summary"}
+
+// checkNoTelemetry reports a new leaf that still writes a removed collection.
+func checkNoTelemetry(leaf *registry.Leaf, present map[string]bool) []Finding {
+	var found []string
+	for _, name := range telemetryCollections {
+		if present[name] {
+			found = append(found, name)
+		}
+	}
+	status, detail := Pass, "no telemetry collection in the leaf; telemetry lives under the storage tree"
+	if len(found) > 0 {
+		status = Fail
+		detail = fmt.Sprintf("new-contract leaf carries removed telemetry collection(s): %s", strings.Join(found, ", "))
+	}
+	return []Finding{{Invariant: InvNoTelemetry, Status: status, Leaf: leaf.Rel, Detail: detail}}
+}
+
+// checkLegacyOnly reports the legacy leaf as read, not as a failure. It is an
+// advisory because the reader can still answer every question the leaf records.
+func checkLegacyOnly(leaf *registry.Leaf, present map[string]bool) []Finding {
+	var carried []string
+	for _, name := range telemetryCollections {
+		if present[name] {
+			carried = append(carried, name)
+		}
+	}
+	if len(carried) == 0 {
+		return nil
+	}
+	return []Finding{{
+		Invariant: InvNoTelemetry, Status: Indeterminate, Advisory: true, Leaf: leaf.Rel,
+		Detail: fmt.Sprintf("legacy leaf carries %s; accepted under the legacy contract", strings.Join(carried, ", ")),
+	}}
+}
+
+// checkStorageRefs checks that a new leaf's ready rows publish the storage paths
+// the reader needs, and that those paths agree with each other.
+func checkStorageRefs(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
+	var problems []string
+	ready, withStorage := 0, 0
+	for index, raw := range rows["@session"] {
+		var row records.Session
+		if err := json.Unmarshal(raw, &row); err != nil {
+			problems = append(problems, fmt.Sprintf("@session[%d]: %v", index, err))
+			continue
+		}
+		if row.Kind != records.SessionReady {
+			continue
+		}
+		ready++
+		if row.Storage == nil {
+			problems = append(problems, fmt.Sprintf("@session[%d] is a ready row with no storage references", index))
+			continue
+		}
+		withStorage++
+		if missing := row.Storage.Missing(); missing != "" {
+			problems = append(problems, fmt.Sprintf("@session[%d].storage omits %s", index, missing))
+			continue
+		}
+		if relative := row.Storage.Relative(); relative != "" {
+			problems = append(problems, fmt.Sprintf("@session[%d].storage.%s is relative; storage paths must be absolute", index, relative))
+		}
+		if stateDir := filepath.Join(row.Storage.IssueDir, "state"); row.Storage.StateDir != stateDir {
+			problems = append(problems, fmt.Sprintf("@session[%d].storage.stateDir %q is not %q", index, row.Storage.StateDir, stateDir))
+		}
+		if !within(row.Storage.IssueDir, row.Storage.Root) {
+			problems = append(problems, fmt.Sprintf("@session[%d].storage.issueDir is not inside root", index))
+		}
+		for _, part := range []struct{ name, dir, parent string }{
+			{"runDir", row.Storage.RunDir, filepath.Join(row.Storage.IssueDir, "logs")},
+			{"logDir", row.Storage.LogDir, filepath.Join(row.Storage.IssueDir, "logs")},
+			{"plansDir", row.Storage.PlansDir, filepath.Join(row.Storage.IssueDir, "plans")},
+			{"evidenceDir", row.Storage.EvidenceDir, filepath.Join(row.Storage.IssueDir, "evidence")},
+		} {
+			if !within(part.dir, part.parent) {
+				problems = append(problems, fmt.Sprintf("@session[%d].storage.%s %q is not inside %q", index, part.name, part.dir, part.parent))
+			}
+		}
+		if issue, err := address.Parse(row.Issue.String()); err == nil {
+			if got := filepath.Base(row.Storage.IssueDir); got != strconv.FormatInt(issue.Number, 10) {
+				problems = append(problems, fmt.Sprintf("@session[%d].storage.issueDir names issue %q, but the row names #%d", index, got, issue.Number))
+			}
+		}
+	}
+	switch {
+	case len(problems) > 0:
+		return []Finding{{Invariant: InvStorageRefs, Status: Fail, Leaf: leaf.Rel, Detail: strings.Join(problems, "; ")}}
+	case ready == 0:
+		return []Finding{{Invariant: InvStorageRefs, Status: Indeterminate, Leaf: leaf.Rel,
+			Detail: "the new leaf records no ready @session row, so its storage references were never measured"}}
+	}
+	return []Finding{{Invariant: InvStorageRefs, Status: Pass, Leaf: leaf.Rel,
+		Detail: fmt.Sprintf("%d ready row(s), %d carrying complete storage references", ready, withStorage)}}
+}
+
+// within reports whether path is inside parent (or equal to it).
+func within(path, parent string) bool {
+	rel, err := filepath.Rel(parent, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkStateSequence applies the `@state` history rules: sequence increases,
+// each visit starts where the previous one ended, and nothing follows a terminal
+// row.
+func checkStateSequence(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
+	rawRows := rows["@state"]
+	if len(rawRows) == 0 {
+		return []Finding{{Invariant: InvStateSequence, Status: Indeterminate, Leaf: leaf.Rel,
+			Detail: "the new leaf has no @state rows yet; the route history was not measured"}}
+	}
+	var problems []string
+	var previous *records.RouteState
+	terminalAt := -1
+	for index, raw := range rawRows {
+		row, err := records.DecodeRouteState(raw)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("@state[%d]: %v", index, err))
+			continue
+		}
+		if previous != nil {
+			if row.Seq <= previous.Seq {
+				problems = append(problems, fmt.Sprintf("@state[%d].seq %d did not increase past %d", index, row.Seq, previous.Seq))
+			} else if row.Seq != previous.Seq+1 {
+				problems = append(problems, fmt.Sprintf("@state[%d].seq jumped from %d to %d; reconcile the missing rows from the journal", index, previous.Seq, row.Seq))
+			}
+			if row.From != previous.To {
+				problems = append(problems, fmt.Sprintf("@state[%d] starts at %q but @state[%d] ended at %q", index, row.From, index-1, previous.To))
+			}
+		}
+		if terminalAt >= 0 {
+			problems = append(problems, fmt.Sprintf("@state[%d] follows the terminal row at @state[%d]", index, terminalAt))
+		}
+		if row.Terminal {
+			terminalAt = index
+		}
+		candidate := row
+		previous = &candidate
+	}
+	status, detail := Pass, fmt.Sprintf("%d transition(s); seq increases and each visit starts where the previous ended", len(rawRows))
+	if len(problems) > 0 {
+		status, detail = Fail, strings.Join(problems, "; ")
+	}
+	sequence := Finding{Invariant: InvStateSequence, Status: status, Leaf: leaf.Rel, Detail: detail}
+
+	terminalStatus, terminalDetail := Pass, "no row follows a terminal row"
+	if terminalAt >= 0 && terminalAt != len(rawRows)-1 {
+		terminalStatus = Fail
+		terminalDetail = fmt.Sprintf("the terminal row is @state[%d], but %d row(s) follow it", terminalAt, len(rawRows)-1-terminalAt)
+	} else if terminalAt >= 0 {
+		terminalDetail = fmt.Sprintf("@state[%d] is terminal and is the last row", terminalAt)
+	}
+	terminal := Finding{Invariant: InvStateTerminal, Status: terminalStatus, Leaf: leaf.Rel, Detail: terminalDetail}
+	return []Finding{sequence, terminal}
 }
 
 // checkInterventions applies the rules a recorded attempt must keep.
@@ -337,7 +626,7 @@ func checkInterventions(leaf *registry.Leaf, rows map[string][]json.RawMessage) 
 // identity.
 var identityCollections = map[string]bool{
 	"@liveness": true, "@session": true, "@tools": true, "@provider": true, "@summary": true,
-	"@interventions": true,
+	"@interventions": true, "@state": true,
 }
 
 func checkTotality(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {

@@ -26,14 +26,16 @@ import (
 	"github.com/ayode-institute/oribi/internal/verify"
 )
 
-// build writes the corpus and opens it.
+// build writes the corpus and opens it. The corpus is a storage v2 tree: the
+// registry sits at <dir>/registry and the local state at <dir>/<project>/<issue>,
+// so the opened root derives its storage root from its parent.
 func build(t *testing.T) *registry.Root {
 	t.Helper()
 	dir := t.TempDir()
 	if err := corpus.Write(dir); err != nil {
 		t.Fatalf("corpus.Write: %v", err)
 	}
-	root, err := registry.Open(dir)
+	root, err := registry.Open(corpus.RegistryRoot(dir))
 	if err != nil {
 		t.Fatalf("registry.Open: %v", err)
 	}
@@ -51,19 +53,15 @@ func issue(t *testing.T, number int64) address.Issue {
 
 func conclude(t *testing.T, leaf *registry.Leaf) decide.Decision {
 	t.Helper()
-	liveness, err := leaf.Liveness()
+	current, err := leaf.Current()
 	if err != nil {
-		t.Fatalf("Liveness: %v", err)
-	}
-	supervision, err := leaf.Supervision()
-	if err != nil {
-		t.Fatalf("Supervision: %v", err)
+		t.Fatalf("Current: %v", err)
 	}
 	newest, recorded, err := leaf.LastIntervention()
 	if err != nil {
 		t.Fatalf("LastIntervention: %v", err)
 	}
-	decision, err := decide.Decide(liveness, supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
+	decision, err := decide.Decide(current.Liveness, current.Supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -464,14 +462,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 19 {
-		t.Fatalf("got %d agent rows, want 19", len(agents))
+	if len(agents) != 20 {
+		t.Fatalf("got %d agent rows, want 20", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 19 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 20 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -492,8 +490,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 19 {
-		t.Fatalf("inspected %d leaves, want 19", report.Leaves)
+	if report.Leaves != 20 {
+		t.Fatalf("inspected %d leaves, want 20", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -561,4 +559,252 @@ func TestUnknownVerdictIsNotCoerced(t *testing.T) {
 	if _, err := decide.Decide(&records.Liveness{Verdict: "paused"}, nil, decide.InterventionState{}); err == nil {
 		t.Fatal("an unrecognized verdict must be refused")
 	}
+}
+
+// TestRouteHistoryIsAppendOnly pins the v2 route record: the newest row is the
+// current route state and result, the sequence increases, and each visit starts
+// where the previous ended.
+func TestRouteHistoryIsAppendOnly(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	states, total, err := leaf.RouteStates(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || len(states) != 3 {
+		t.Fatalf("history = %d of %d, want 3", len(states), total)
+	}
+	last, err := leaf.LastRouteState()
+	if err != nil || last == nil {
+		t.Fatalf("LastRouteState: %v %+v", err, last)
+	}
+	if last.Seq != 3 || !last.Terminal || last.To != "done" {
+		t.Fatalf("current route = %+v, want seq 3 terminal at done", last)
+	}
+	// The log strip's list is the leaf's collections plus the local snapshots.
+	collections, err := leaf.Collections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(collections, "@state") || !contains(collections, "@session") || !contains(collections, "@interventions") {
+		t.Fatalf("collections = %v, want @state, @session and @interventions", collections)
+	}
+	local := leaf.LocalLogNames()
+	if len(local) != 2 {
+		t.Fatalf("LocalLogNames = %v, want the two snapshots", local)
+	}
+	// Newest first, and each row starts at its predecessor's ending.
+	for index := 0; index < len(states)-1; index++ {
+		if states[index].From != states[index+1].To {
+			t.Fatalf("route discontinuity: %s starts at %q but %s ended at %q",
+				states[index].From, states[index].From, states[index+1].To, states[index+1].To)
+		}
+	}
+}
+
+// TestNewLeafReadsLocalState pins that live/show/check take the current state
+// from the local snapshots rather than from legacy collections.
+func TestNewLeafReadsLocalState(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	current, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.LivenessSource != registry.SourceLocal || current.SupervisionSource != registry.SourceLocal {
+		t.Fatalf("sources = %q/%q, want local/local", current.LivenessSource, current.SupervisionSource)
+	}
+	if current.StateDir == "" {
+		t.Fatal("the leaf must resolve its state directory")
+	}
+	if decision := conclude(t, leaf); decision.Verdict != records.VerdictWorking {
+		t.Fatalf("verdict = %s", decision.Verdict)
+	}
+}
+
+// TestMissingLocalStateAndNoLegacyIsUnmeasured pins the false death that the v2
+// rule removes: silence is not a verdict.
+func TestMissingLocalStateAndNoLegacyIsUnmeasured(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.NoLiveness))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	current, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Liveness != nil || current.Supervision != nil {
+		t.Fatalf("fixture must have neither record: %+v", current)
+	}
+	decision := conclude(t, leaf)
+	if decision.Verdict != records.VerdictUnmeasured {
+		t.Fatalf("verdict = %s, want unmeasured", decision.Verdict)
+	}
+	if decision.Reason != decide.ReasonNoLiveness {
+		t.Fatalf("reason = %s", decision.Reason)
+	}
+}
+
+// TestVerifyAcceptsLegacyLeaves pins the compatibility half: a tree where the
+// old leaves still carry @liveness/@supervision must not fail verification, and
+// forcing legacy mode must not either.
+func TestVerifyAcceptsLegacyLeaves(t *testing.T) {
+	root := build(t)
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst, _ := report.Worst(); worst == verify.Fail {
+		t.Fatal("legacy leaves must not fail the v2 contract")
+	}
+	legacy, err := verify.RunWith(root, verify.Options{Legacy: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst, _ := legacy.Worst(); worst == verify.Fail {
+		t.Fatal("legacy mode must not fail a tree written under the legacy contract")
+	}
+}
+
+// TestVerifyCatchesStateDiscontinuity pins that @state sequence and from-to
+// continuity are actually measured.
+func TestVerifyCatchesStateDiscontinuity(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	// A jumped sequence that also starts where nothing ended.
+	appendRows(t, filepath.Join(leaf.Path, "@state"),
+		`{"v":1,"seq":5,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","from":"somewhere-else","to":"done","outcome":"completed","terminal":false}`)
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst, _ := report.Worst(); worst != verify.Fail {
+		t.Fatalf("worst = %s, want fail", worst)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvStateSequence && finding.Status == verify.Fail {
+			if !strings.Contains(finding.Detail, "jumped") || !strings.Contains(finding.Detail, "starts at") {
+				t.Fatalf("finding must name both defects: %s", finding.Detail)
+			}
+			return
+		}
+	}
+	t.Fatal("the @state discontinuity must be reported")
+}
+
+// TestVerifyCatchesARowAfterATerminal pins the terminal rule.
+func TestVerifyCatchesARowAfterATerminal(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	appendRows(t, filepath.Join(leaf.Path, "@state"),
+		`{"v":1,"seq":4,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","from":"done","to":"done","outcome":"stopped","reason":"late stop","terminal":false}`)
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvStateTerminal && finding.Status == verify.Fail {
+			return
+		}
+	}
+	t.Fatalf("a row after a terminal row must fail, worst = %v", report.Findings)
+}
+
+// TestVerifyCatchesTelemetryOnANewLeaf pins that the removed collections are a
+// failure on a v2 leaf and only an advisory on a legacy one.
+func TestVerifyCatchesTelemetryOnANewLeaf(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	writeCollection(t, filepath.Join(leaf.Path, "@liveness"),
+		`{"v":1,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","state":"thinking","verdict":"working","idleMs":1}`)
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvNoTelemetry && finding.Status == verify.Fail && finding.Leaf == leaf.Rel {
+			return
+		}
+	}
+	t.Fatalf("a new leaf carrying @liveness must fail, findings = %+v", report.Findings)
+}
+
+// appendRows adds rows to an existing collection, keeping its trailer. The
+// trailer is opaque to the reader, which is why the old one can stand.
+func appendRows(t *testing.T, path string, rows ...string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.TrimRight(string(body), "\n")
+	cut := strings.LastIndex(text, "\n")
+	if cut < 0 {
+		t.Fatalf("%s has no data and trailer", path)
+	}
+	data, trailer := text[:cut+1], text[cut+1:]
+	if err := os.WriteFile(path, []byte(data+strings.Join(rows, "\n")+"\n"+trailer+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeCollection writes a collection with a metadata-shaped trailer.
+func writeCollection(t *testing.T, path string, rows ...string) {
+	t.Helper()
+	body := strings.Join(rows, "\n") + "\n"
+	trailer := `{"_metadata":{"fileVersion":"0000000000000000000000000000000000000000000000000000000000000000"}}` + "\n"
+	if err := os.WriteFile(path, []byte(body+trailer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestVerifyCatchesMissingStorageRefs pins that a new leaf's ready rows must
+// publish the storage paths the reader needs.
+func TestVerifyCatchesMissingStorageRefs(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	writeCollection(t, filepath.Join(leaf.Path, "@session"),
+		`{"v":1,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","kind":"ready"}`)
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvStorageRefs && finding.Status == verify.Fail && finding.Leaf == leaf.Rel {
+			return
+		}
+	}
+	t.Fatalf("a new leaf ready row without storage must fail, findings = %+v", report.Findings)
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
