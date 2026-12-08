@@ -261,4 +261,42 @@ func TestHistoryLinesAlignEveryRow(t *testing.T) {
 			t.Fatalf("outcome column is not aligned: %q vs %q", lines[1], line)
 		}
 	}
+	wall := strings.Index(lines[1], "wall=")
+	if wall < 0 {
+		t.Fatalf("row = %q, want a wall time", lines[1])
+	}
+	rest := lines[1][wall:]
+	minutes, seconds := strings.Index(rest, "m"), strings.Index(rest, "s")
+	for _, line := range lines[2:] {
+		otherWall := strings.Index(line, "wall=")
+		if otherWall != wall {
+			t.Fatalf("wall column is not aligned: %q vs %q", lines[1], line)
+		}
+		otherRest := line[otherWall:]
+		if strings.Index(otherRest, "m") != minutes || strings.Index(otherRest, "s") != seconds {
+			t.Fatalf("wall units are not aligned: %q vs %q", lines[1], line)
+		}
+	}
+}
+
+// A record with an hour-long span reserves an hours column for every row, so the
+// minutes and seconds units still line up.
+func TestHistoryWallAlignsTheUnitsWithHours(t *testing.T) {
+	spans := []registry.SessionSpan{
+		{Step: "a", Agent: "x", Instance: "i1", Stopped: true, StopReason: "shutdown", WallMs: 3661000},
+		{Step: "b", Agent: "x", Instance: "i2", Stopped: true, StopReason: "shutdown", WallMs: 61000},
+	}
+	lines := historyLines(spans, 2, render.Instance{})
+	first, second := lines[1], lines[2]
+	wall := strings.Index(first, "wall=")
+	rest := first[wall:]
+	minutes, seconds := strings.Index(rest, "m"), strings.Index(rest, "s")
+	otherWall := strings.Index(second, "wall=")
+	otherRest := second[otherWall:]
+	if otherWall != wall || strings.Index(otherRest, "m") != minutes || strings.Index(otherRest, "s") != seconds {
+		t.Fatalf("hour walls are not aligned: %q vs %q", first, second)
+	}
+	if !strings.Contains(first, "1h 1m 1s") || !strings.Contains(second, "0h 1m 1s") {
+		t.Fatalf("hour walls = %q / %q", first, second)
+	}
 }

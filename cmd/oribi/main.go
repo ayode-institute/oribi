@@ -752,52 +752,98 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 // record and the reader compares rows, so each field starts at the same column on
 // every row and the whole history is present — the pane scrolls, it does not
 // truncate.
+// historySpan is one aligned history row before the wall column is measured.
+type historySpan struct {
+	step, agent, instance string
+	// status is the outcome without the wall: running, no stop row, or
+	// stopped <reason>[ exit=N].
+	status string
+	// wallMs is the recorded wall time, or zero when the span has none.
+	wallMs int64
+}
+
 func historyLines(spans []registry.SessionSpan, total int, current render.Instance) []string {
-	rows := make([][4]string, 0, len(spans))
+	rows := make([]historySpan, 0, len(spans))
 	stepWidth, agentWidth, instanceWidth := 0, 0, 0
+	prefixWidth, hourWidth := 0, 0
 	for _, span := range spans {
-		step, agent, instance, status := spanFields(span, current)
-		rows = append(rows, [4]string{step, agent, instance, status})
-		stepWidth = max(stepWidth, len(step))
-		agentWidth = max(agentWidth, len(agent))
-		instanceWidth = max(instanceWidth, len(instance))
+		row := spanFields(span, current)
+		rows = append(rows, row)
+		stepWidth = max(stepWidth, len(row.step))
+		agentWidth = max(agentWidth, len(row.agent))
+		instanceWidth = max(instanceWidth, len(row.instance))
+		if row.wallMs <= 0 {
+			continue
+		}
+		prefixWidth = max(prefixWidth, len(row.status))
+		if hours := row.wallMs / 3600000; hours > 0 {
+			hourWidth = max(hourWidth, digits(hours))
+		}
 	}
 	lines := []string{fmt.Sprintf("history   %d instance(s), newest first", total)}
 	for _, row := range rows {
+		status := row.status
+		if row.wallMs > 0 {
+			// The wall starts at the same column on every stopped row, and the
+			// minutes and seconds fields are fixed width, so the unit letters line
+			// up down the history.
+			status += strings.Repeat(" ", prefixWidth-len(row.status)) + " wall=" + formatWall(row.wallMs, hourWidth)
+		}
 		lines = append(lines, "          "+
-			padRight(row[0], stepWidth)+"  "+
-			padRight(row[1], agentWidth)+"  "+
-			padRight(row[2], instanceWidth)+"  "+
-			row[3])
+			padRight(row.step, stepWidth)+"  "+
+			padRight(row.agent, agentWidth)+"  "+
+			padRight(row.instance, instanceWidth)+"  "+
+			status)
 	}
 	return lines
 }
 
 // spanFields splits one instance span into the columns the history aligns.
-func spanFields(span registry.SessionSpan, current render.Instance) (step, agent, instance, status string) {
-	step = span.Step
-	if step == "" {
-		step = "-"
+func spanFields(span registry.SessionSpan, current render.Instance) historySpan {
+	row := historySpan{step: span.Step, agent: valueOr(span.Agent), instance: span.Instance}
+	if row.step == "" {
+		row.step = "-"
 	}
-	agent = valueOr(span.Agent)
-	instance = span.Instance
 	switch {
 	case span.Instance != "" && span.Instance == current.Instance:
-		status = "running"
+		row.status = "running"
 	case !span.Stopped:
 		// No stop row and not the current instance: the process left without
 		// recording an ending, which is what a kill looks like.
-		status = "no stop row"
+		row.status = "no stop row"
 	default:
-		status = "stopped " + valueOr(span.StopReason)
+		row.status = "stopped " + valueOr(span.StopReason)
 		if span.ExitCode != 0 {
-			status += fmt.Sprintf(" exit=%d", span.ExitCode)
+			row.status += fmt.Sprintf(" exit=%d", span.ExitCode)
 		}
-		if span.WallMs > 0 {
-			status += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
-		}
+		row.wallMs = span.WallMs
 	}
-	return step, agent, instance, status
+	return row
+}
+
+// formatWall renders a wall time in fixed columns. Minutes and seconds are two
+// cells wide, so the `m` and `s` units sit at the same column on every row. An
+// hours field is reserved only when the record has an hour-long span; the rows
+// below an hour pad it with a zero so the units still line up.
+func formatWall(wallMs int64, hourWidth int) string {
+	total := wallMs / 1000
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	seconds := total % 60
+	if hourWidth > 0 {
+		return fmt.Sprintf("%*dh%2dm%2ds", hourWidth, hours, minutes, seconds)
+	}
+	return fmt.Sprintf("%2dm%2ds", minutes, seconds)
+}
+
+// digits counts the decimal digits of a non-negative number.
+func digits(value int64) int {
+	count := 1
+	for value >= 10 {
+		value /= 10
+		count++
+	}
+	return count
 }
 
 // padRight pads an ASCII identifier to width so the next column starts at the
