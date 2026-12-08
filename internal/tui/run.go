@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -194,6 +195,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				model.Records, model.RecordKey = msg.record, msg.key
 				model.RecordAt = time.Now()
 				model.RecordPending = false
+				// A history log belongs to a row of this record. If the selection moved
+				// to a leaf that does not publish it, drop it before the strip's own
+				// collections choose a fallback.
+				if strings.HasPrefix(model.LogName, "history/") && !model.hasHistoryLog(model.LogName) {
+					model.LogName = ""
+				}
 				// The leaf's collections are the log strip's own list. The chosen log
 				// is held by name, so a reader who picked @liveness keeps @liveness
 				// from one job to the next; only a leaf that does not publish it falls

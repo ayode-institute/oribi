@@ -105,6 +105,9 @@ func (m *Model) logNameIndex() int {
 // is true only when the reader's choice was not available here.
 func (m *Model) adoptLogNames(names []string) bool {
 	m.LogNames = names
+	if strings.HasPrefix(m.LogName, "history/") && m.hasHistoryLog(m.LogName) {
+		return false
+	}
 	if m.logNameIndex() >= 0 {
 		return false
 	}
@@ -113,6 +116,16 @@ func (m *Model) adoptLogNames(names []string) bool {
 		m.LogName = names[0]
 	}
 	return true
+}
+
+// hasHistoryLog reports whether this record publishes the named history log.
+func (m *Model) hasHistoryLog(name string) bool {
+	for _, candidate := range m.Records.HistoryLogs {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
 }
 
 // moveLogChoice moves the chosen log along the leaf's collections.
@@ -166,6 +179,10 @@ type Record struct {
 	// route reached the negative terminal. It belongs to the job, so the pane shows
 	// it whichever line is selected. Empty for a route that is not suspended.
 	Suspension string
+	// HistoryLogs are the per-instance logs the history rows can select, named
+	// history/<instance>.log. They are not strip entries: a history row chooses
+	// one, and the log pane's title names it.
+	HistoryLogs []string
 }
 
 // Row is one live instance: the job line the tree is rooted at.
@@ -632,11 +649,9 @@ func (m *Model) adoptHistoryLog() bool {
 	if name == m.LogName {
 		return false
 	}
-	for _, candidate := range m.LogNames {
-		if candidate == name {
-			m.LogName = name
-			return true
-		}
+	if m.hasHistoryLog(name) {
+		m.LogName = name
+		return true
 	}
 	return false
 }

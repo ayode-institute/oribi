@@ -641,13 +641,13 @@ func (s liveState) recordsOf(key string) tui.Record {
 	// current record, so the log strip exposes them beside the collections when
 	// the storage root resolves.
 	collections = append(collections, leaf.LocalLogNames()...)
-	// Every past instance carries its own log. The name is the instance the
-	// history row already displays, so selecting the row's log reads that
-	// instance's telemetry rather than the leaf's newest activity.
+	// Every past instance carries its own log. They are not strip entries: the
+	// history row selects its instance's log, and the pane's title names it.
+	historyLogs := []string{}
 	if spans, _, err := leaf.Sessions(0); err == nil {
 		for _, span := range spans {
 			if span.Instance != "" && span.Storage != nil {
-				collections = append(collections, "history/"+span.Instance+".log")
+				historyLogs = append(historyLogs, "history/"+span.Instance+".log")
 			}
 		}
 	}
@@ -664,8 +664,8 @@ func (s liveState) recordsOf(key string) tui.Record {
 		suspension = suspensionExplanation(leaf, instance)
 	}
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
-		Blesbok: blesbok, Collections: collections, RoleDescriptions: roleDescriptions(leaf),
-		Suspension: suspension}
+		Blesbok: blesbok, Collections: collections, HistoryLogs: historyLogs,
+		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension}
 }
 
 // suspensionExplanation states why a parked route left the live set: the run,

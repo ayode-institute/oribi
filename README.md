@@ -609,13 +609,13 @@ a killed process looks like. Every instance is listed, in aligned step, agent,
 instance and outcome columns; the record pane scrolls the whole list rather than
 truncating it, and a scrollbar appears at its right edge when the list overflows.
 
-Each history row also carries its own **log**. Select `history/<instance>.log` in
-the LOGS strip to read that instance's telemetry, filtered by its instance id:
-its identity banner, tool calls, turn summaries and the step's launch log. Moving
-the details cursor onto a history row selects that row's log, so the pane follows
-the history as the cursor moves. It is the agent's log, not the archivist's
-report, so the pane keeps its newest-first order. A legacy instance whose ready
-row records no storage has no log to read.
+Each history row also carries its own **log**. Moving the details cursor onto a
+row switches the log pane to `history/<instance>.log`; its identity banner, tool
+calls, turn summaries and the step's launch log are filtered from the run
+telemetry by that instance id. The log is not a LOGS-strip entry: it belongs to
+the row, not to the leaf's collections, and the pane's title names it. It is the
+agent's log, not the archivist's report, so the pane keeps its newest-first
+order. A legacy instance whose ready row records no storage has no log to read.
 
 **Hartebeest writes `@state`**, so that level carries the current route state
 and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level

@@ -1478,11 +1478,14 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
 	model := treeModel()
 	instance := "202309s795644Z-2639607-fixer"
-	model.Records = Record{Whole: []string{
-		"history   1 instance(s), newest first",
-		"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
-	}}
-	model.LogNames = []string{"@interventions", "history/" + instance + ".log"}
+	model.Records = Record{
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
+		},
+		HistoryLogs: []string{"history/" + instance + ".log"},
+	}
+	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
 	model.DetailCursor = 2
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
