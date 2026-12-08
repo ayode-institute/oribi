@@ -121,6 +121,10 @@ type Model struct {
 	Root string
 	// ReadAt is when the rows were read. Zero means no read has completed.
 	ReadAt time.Time
+	// RecordAt is when the pane's records were read. The pane changes on its own
+	// cycle — a record lands whenever it lands — so its change marks are recomputed
+	// on this, not on ReadAt.
+	RecordAt time.Time
 	// Err is the last read failure. A failure marks the view stale; it never
 	// empties it, because an unreadable registry is not an empty fleet.
 	Err string
@@ -155,6 +159,90 @@ type Model struct {
 	// entries is the flattened tree from the last frame, so a key acts on exactly
 	// what is on screen.
 	entries []entry
+	// marks names the lines that changed at the last registry read, held until the
+	// next one.
+	marks changeMarks
+}
+
+// changeMarks is what moved at the last registry read.
+//
+// It is keyed by entity — a node's id, a detail line's label — not by screen row,
+// because a scroll, a fold or a resize moves rows without changing anything, and a
+// row-keyed diff would mark the whole pane every time the cursor moved.
+type changeMarks struct {
+	treeAt     time.Time
+	detailAt   time.Time
+	tree       map[string]bool
+	detail     map[string]bool
+	prevTree   map[string]string
+	prevDetail map[string]string
+}
+
+// trackChanges recomputes the marks when a new read has landed and leaves them
+// alone otherwise, so a mark persists until that line changes again rather than
+// until the next keypress, scroll or fold.
+//
+// The tree and the pane change on different cycles — the registry on its refresh,
+// the pane whenever its record lands — so each is tracked against its own read.
+func (m *Model) trackChanges(wrapped []wrappedLine) {
+	m.trackTree()
+	m.trackDetail(wrapped)
+}
+
+// trackTree marks the tree lines that moved at the last registry read.
+func (m *Model) trackTree() {
+	if m.ReadAt.IsZero() {
+		return
+	}
+	if !m.marks.treeAt.IsZero() && m.marks.treeAt.Equal(m.ReadAt) {
+		return
+	}
+	tree := make(map[string]string, len(m.entries))
+	for _, visible := range m.entries {
+		tree[visible.id] = visible.text
+	}
+	if m.marks.treeAt.IsZero() {
+		// The first read is not a change: marking it would bold the whole screen.
+		m.marks.tree = nil
+	} else {
+		m.marks.tree = changedKeys(m.marks.prevTree, tree)
+	}
+	m.marks.prevTree, m.marks.treeAt = tree, m.ReadAt
+}
+
+// trackDetail marks the pane's sections that moved when its record last landed.
+func (m *Model) trackDetail(wrapped []wrappedLine) {
+	if m.RecordAt.IsZero() {
+		return
+	}
+	if !m.marks.detailAt.IsZero() && m.marks.detailAt.Equal(m.RecordAt) {
+		return
+	}
+	detail := map[string]string{}
+	for _, row := range wrapped {
+		if row.label != "" {
+			detail[row.label] = row.text
+		}
+	}
+	if m.marks.detailAt.IsZero() {
+		m.marks.detail = nil
+	} else {
+		m.marks.detail = changedKeys(m.marks.prevDetail, detail)
+	}
+	m.marks.prevDetail, m.marks.detailAt = detail, m.RecordAt
+}
+
+// changedKeys returns the keys present in both snapshots whose value differs.
+// A line that has appeared or disappeared is not marked: the reader is looking for
+// what moved, not for what the last read did not have.
+func changedKeys(before, now map[string]string) map[string]bool {
+	changed := map[string]bool{}
+	for key, value := range now {
+		if previous, known := before[key]; known && previous != value {
+			changed[key] = true
+		}
+	}
+	return changed
 }
 
 // entry is one visible line of the tree.
@@ -536,7 +624,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	m.entries = m.flatten(left)
 	m.reconcile(rows)
 
-	details := wrapDetails(m.paneLines(), right)
+	details := wrapLabelled(m.paneLines(), right)
+	m.trackChanges(details)
 	maxDetail := len(details) - rows
 	if maxDetail < 0 {
 		maxDetail = 0
@@ -563,7 +652,13 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			case position == m.Selected && !m.DetailFocus:
 				tree = style(tree, selectStyle, colour)
 			case visible.job && !m.DetailFocus:
-				tree = style(tree, verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict), colour)
+				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
+				if m.marks.tree[visible.id] {
+					escape = boldStyle + escape
+				}
+				tree = style(tree, escape, colour)
+			case m.marks.tree[visible.id]:
+				tree = style(tree, boldStyle, colour)
 			}
 		}
 		// Fit first, then style: line() sanitises control characters, which would
@@ -571,9 +666,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		detail := line("", right)
 		at := m.DetailOffset + index
 		if at < len(details) {
-			detail = line(details[at], right)
-			if m.DetailFocus && at == m.DetailCursor {
+			detail = line(details[at].text, right)
+			switch {
+			case m.DetailFocus && at == m.DetailCursor:
 				detail = style(detail, selectStyle, colour)
+			case m.marks.detail[details[at].label]:
+				detail = style(detail, boldStyle, colour)
 			}
 		}
 		lines = append(lines, tree+" | "+detail)

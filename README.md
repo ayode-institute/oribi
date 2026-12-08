@@ -374,6 +374,14 @@ wrong one. Moving to a job already read paints its own last record at once and
 refreshes behind the cursor; only a pane that has never held anything says
 `reading…`, which is startup.
 
+Lines that moved at a read are drawn **bold**, and stay bold until the next read
+finds them unchanged — so a mark survives moving the cursor, scrolling, folding
+and resizing, and disappears when the value stops moving. The tree and the pane are
+marked on their own cycles: the tree at each registry read, the pane at each record
+read, because the pane updates whenever its record lands rather than on the
+monitor's interval. The first read marks nothing, a line that appears or
+disappears is not marked, and the cursor's inverse wins over the bold.
+
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks
 what the arrow keys will act on.

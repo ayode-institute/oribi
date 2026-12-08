@@ -419,6 +419,101 @@ func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 	}
 }
 
+// boldInBody reports whether any body row (below the header band) carries bold.
+func boldInBody(rows []string) bool {
+	for _, row := range rows[HeaderBandRows:] {
+		if strings.Contains(row, boldStyle) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestChangeMarksPersistUntilTheLineChangesAgain pins the delta marks: a line that
+// moved at a read is bold, it stays bold through frames that only move the cursor,
+// and it clears at the next read that does not change it.
+func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
+	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	model := treeModel()
+	model.ReadAt, model.RecordAt = base, base
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, base, true))
+	}
+
+	if rows := render(); boldInBody(rows) {
+		t.Fatal("the first read must not mark anything")
+	}
+	// A read that changed nothing marks nothing, and seeds the comparison.
+	model.ReadAt = base.Add(time.Second)
+	model.RecordAt = base.Add(time.Second)
+	if rows := render(); boldInBody(rows) {
+		t.Fatal("an unchanged read must not mark anything")
+	}
+
+	// The job's verdict changes at the next read: that one line is bold. The cursor
+	// moves off it first, because the cursor's inverse wins over the mark.
+	model.Selected = 1
+	model.Rows[0].Verdict = "stalled"
+	model.ReadAt = base.Add(2 * time.Second)
+	rows := render()
+	if !strings.Contains(rows[8], boldStyle) {
+		t.Fatalf("row 9 = %q, want the changed line bold", rows[8])
+	}
+	if strings.Contains(rows[9], boldStyle) {
+		t.Fatalf("row 10 = %q, an unchanged line must stay plain", rows[9])
+	}
+
+	// Frames that change nothing leave the mark where it was.
+	if rows := render(); !strings.Contains(rows[8], boldStyle) {
+		t.Fatal("the mark must persist until the line changes again")
+	}
+
+	// The next read finds it unchanged, so the mark clears.
+	model.ReadAt = base.Add(3 * time.Second)
+	if rows := render(); boldInBody(rows) {
+		t.Fatal("a mark must clear at the read that no longer sees the change")
+	}
+}
+
+// TestDetailMarksFollowTheRecordCycle pins that the pane's marks are driven by its
+// own reads, not by the registry's.
+func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
+	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	model := treeModel()
+	model.ReadAt, model.RecordAt = base, base
+	model.Records = Record{Whole: []string{"progress  reasoning=1", "model     a/b"}}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, base, true))
+	}
+
+	render() // seeds
+	model.RecordAt = base.Add(time.Second)
+	render() // unchanged record
+
+	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
+	model.RecordAt = base.Add(2 * time.Second)
+	rows := render()
+	if !strings.Contains(rows[8], boldStyle) || !strings.Contains(rows[8], "reasoning=2") {
+		t.Fatalf("row 9 = %q, want the changed section bold", rows[8])
+	}
+	if strings.Contains(rows[9], boldStyle) {
+		t.Fatalf("row 10 = %q, the unchanged section must stay plain", rows[9])
+	}
+
+	// The registry refreshing must not disturb the pane's marks.
+	model.ReadAt = base.Add(3 * time.Second)
+	if rows := render(); !strings.Contains(rows[8], boldStyle) {
+		t.Fatal("a registry read must not clear the pane's marks")
+	}
+
+	// The pane's next read finds it unchanged, so the mark clears.
+	model.RecordAt = base.Add(4 * time.Second)
+	rows = render()
+	if strings.Contains(rows[8], boldStyle) {
+		t.Fatalf("row 9 = %q, the mark must clear at the pane's next read", rows[8])
+	}
+}
+
 func TestColumnsFitThePane(t *testing.T) {
 	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
 	rendered := columns(row, 70)

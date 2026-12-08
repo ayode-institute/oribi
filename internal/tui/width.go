@@ -98,14 +98,36 @@ func value(text string) string {
 	return text
 }
 
-// wrapDetails breaks detail lines at the pane width, one cluster at a time so a
-// wide character is never split.
-func wrapDetails(details []string, width int) []string {
+// wrappedLine is one rendered line of the details pane, with the label of the
+// source line it came from, so a change is attributed to a section rather than to
+// a screen row.
+type wrappedLine struct {
+	text  string
+	label string
+}
+
+// labelOf is the section a detail line belongs to: its first word. An indented
+// line has no label of its own; it is a continuation.
+func labelOf(text string) string {
+	trimmed := strings.TrimLeft(text, " ")
+	if len(trimmed) != len(text) {
+		return ""
+	}
+	if index := strings.IndexAny(trimmed, " \t"); index > 0 {
+		return trimmed[:index]
+	}
+	return trimmed
+}
+
+// wrapLabelled breaks detail lines at the pane width, one cluster at a time so a
+// wide character is never split, keeping each line's label.
+func wrapLabelled(details []string, width int) []wrappedLine {
 	if width <= 0 {
 		return nil
 	}
-	var lines []string
+	var lines []wrappedLine
 	for _, text := range details {
+		label := labelOf(text)
 		var current strings.Builder
 		columns := 0
 		clusters := graphemes.FromString(clean(text))
@@ -113,18 +135,18 @@ func wrapDetails(details []string, width int) []string {
 			cluster := clusters.Value()
 			clusterWidth := displayWidth(cluster)
 			if columns+clusterWidth > width && columns > 0 {
-				lines = append(lines, current.String())
+				lines = append(lines, wrappedLine{text: current.String(), label: label})
 				current.Reset()
 				columns = 0
 			}
 			if clusterWidth > width {
-				lines = append(lines, "…")
+				lines = append(lines, wrappedLine{text: "…", label: label})
 				continue
 			}
 			current.WriteString(cluster)
 			columns += clusterWidth
 		}
-		lines = append(lines, current.String())
+		lines = append(lines, wrappedLine{text: current.String(), label: label})
 	}
 	return lines
 }

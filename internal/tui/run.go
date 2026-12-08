@@ -99,6 +99,7 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 		if record, known := cached[key]; known {
 			// The right job's own last record: paint it at once and refresh behind it.
 			model.Records, model.RecordKey = record, key
+			model.RecordAt = time.Now()
 		}
 		if len(model.Records.Whole) == 0 && len(model.Records.Blesbok) == 0 {
 			model.Records = pendingRecord()
@@ -148,6 +149,7 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			}
 			if msg.key == model.SelectedKey() {
 				model.Records, model.RecordKey = msg.record, msg.key
+				model.RecordAt = time.Now()
 				model.RecordPending = false
 			}
 		case <-refreshTicker.C:
