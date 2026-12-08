@@ -67,6 +67,22 @@ const (
 // deliberately distinct from a zero reading.
 const unavailableText = "Unavailable"
 
+// Producer names one level of the job tree.
+const (
+	ProducerJob          = ""
+	ProducerHartebeest   = "hartebeest"
+	ProducerKlipspringer = "klipspringer"
+	ProducerBlesbok      = "blesbok"
+)
+
+// Record is one job's records, one per producer, plus the whole of them.
+type Record struct {
+	Whole        []string
+	Hartebeest   []string
+	Klipspringer []string
+	Blesbok      []string
+}
+
 // Row is one live instance: the job line the tree is rooted at.
 type Row struct {
 	Key     string
@@ -88,9 +104,13 @@ type Row struct {
 // producers below it. A node with neither is a leaf.
 type Node struct {
 	// ID is stable for the job and the producer, so a fold survives a refresh.
-	ID       string
-	Label    string
-	Detail   []string
+	ID string
+	// Producer names the level this node is: "hartebeest", "klipspringer" or
+	// "blesbok". Selecting the node selects that producer's record.
+	Producer string
+	// Label is the one line the tree shows for this producer.
+	Label string
+	// Children are the producers below it.
 	Children []Node
 }
 
@@ -106,14 +126,10 @@ type Model struct {
 	Err string
 	// Rows are the live instances.
 	Rows []Row
-	// Details are the selected row's detail lines. They are loaded for the
-	// selection only, never for every row: a details pane shows one record, and
-	// reading every leaf to fill the other rows is work no one sees.
-	Details []string
-	// History is the selected job's session history: every instance that has
-	// worked this issue, newest first. It is read for the selection only, for the
-	// same reason.
-	History []string
+	// Records are the selected job's records, one per producer. They are loaded for
+	// the selection only, never for every row: the pane shows one job, and reading
+	// every leaf to fill the rest is work no one sees.
+	Records Record
 	// Selected is the index of the highlighted row.
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the two panes.
@@ -139,6 +155,9 @@ type entry struct {
 	// job marks the root line, which is laid out in columns rather than indented.
 	job   bool
 	depth int
+	// producer is the level this line belongs to; empty on the job line, which
+	// shows the whole record.
+	producer string
 }
 
 // nodeOpen reports whether a node is expanded.
@@ -182,7 +201,7 @@ func (m *Model) flatten(left int) []entry {
 func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []entry {
 	indent := strings.Repeat("  ", depth-1)
 	for _, node := range nodes {
-		hasBody := len(node.Children) > 0 || len(node.Detail) > 0
+		hasBody := len(node.Children) > 0
 		open := m.nodeOpen(node.ID)
 		marker := ""
 		switch {
@@ -192,58 +211,54 @@ func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []e
 		default:
 			marker = "▸ "
 		}
-		out = append(out, entry{id: node.ID, key: key, depth: depth, text: indent + marker + node.Label})
+		out = append(out, entry{id: node.ID, key: key, depth: depth, producer: node.Producer, text: indent + marker + node.Label})
 		if !open {
 			continue
-		}
-		detail := append([]string(nil), node.Detail...)
-		detail = append(detail, m.suppliedDetail(node.ID)...)
-		for _, text := range detail {
-			out = append(out, entry{id: node.ID, key: key, depth: depth + 1, text: strings.Repeat("  ", depth) + text})
 		}
 		out = appendNodes(out, node.Children, depth+1, key, m)
 	}
 	return out
 }
 
-// suppliedDetail is the record read for the selected instance, attached to that
-// instance's innermost producer node.
-//
-// The record is read for the selection only, so a node belonging to any other
-// instance has nothing to add: reading every leaf to fill a fold nobody has
-// opened is the cost this view exists to avoid.
-func (m *Model) suppliedDetail(nodeID string) []string {
-	key := m.selectedKey()
-	if key == "" {
-		return nil
+// detailsHeading names what the pane is showing, so a reader knows which level
+// the lines came from without looking back at the tree.
+func (m *Model) detailsHeading() string {
+	switch m.selectedProducer() {
+	case ProducerHartebeest:
+		return "HARTEBEEST DETAILS"
+	case ProducerKlipspringer:
+		return "KLIPSPRINGER DETAILS"
+	case ProducerBlesbok:
+		return "BLESBOK DETAILS"
 	}
-	if nodeID == "klipspringer:"+key {
-		return m.History
-	}
-	if nodeID != "blesbok:"+key {
-		return nil
-	}
-	// The identity the outer nodes already state is not repeated here; what is
-	// left is what Blesbok alone recorded.
-	var detail []string
-	for _, text := range m.Details {
-		if redundantDetail(text) {
-			continue
-		}
-		detail = append(detail, text)
-	}
-	return detail
+	return "SELECTED DETAILS"
 }
 
-// redundantDetail reports whether a detail line restates something an outer node
-// already shows.
-func redundantDetail(text string) bool {
-	for _, prefix := range []string{"issue", "agent", "verdict", "leaf"} {
-		if strings.HasPrefix(strings.TrimSpace(text), prefix+" ") {
-			return true
-		}
+// paneLines is the record the details pane shows for the selected line.
+//
+// Selecting a producer shows that producer's record; selecting the job line shows
+// all three, because the job is the whole of them.
+func (m *Model) paneLines() []string {
+	if len(m.Rows) == 0 {
+		return nil
 	}
-	return false
+	switch m.selectedProducer() {
+	case ProducerHartebeest:
+		return m.Records.Hartebeest
+	case ProducerKlipspringer:
+		return m.Records.Klipspringer
+	case ProducerBlesbok:
+		return m.Records.Blesbok
+	}
+	return m.Records.Whole
+}
+
+// selectedProducer names the level of the selected line, or "" for the job line.
+func (m *Model) selectedProducer() string {
+	if m.Selected < 0 || m.Selected >= len(m.entries) {
+		return ProducerJob
+	}
+	return m.entries[m.Selected].producer
 }
 
 // SelectedID returns the node a fold would act on.
@@ -439,7 +454,7 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		// The machine-total byte band: full left half, its own ten-second cadence and
 		// fixed scale, so a column's height is a rate.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
-		titleBarRow(columnHeading(left), line("SELECTED DETAILS", right), colour),
+		titleBarRow(columnHeading(left), line(m.detailsHeading(), right), colour),
 	}
 }
 
@@ -471,10 +486,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	m.entries = m.flatten(left)
 	m.reconcile(rows)
 
-	var details []string
-	if len(m.Rows) > 0 {
-		details = wrapDetails(m.Details, right)
-	}
+	details := wrapDetails(m.paneLines(), right)
 	maxDetail := len(details) - rows
 	if maxDetail < 0 {
 		maxDetail = 0

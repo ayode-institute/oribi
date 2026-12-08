@@ -273,35 +273,35 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 00:56:24 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 01:03:53 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
 Memory  [ 25.0% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 89.0% █████████████████████████████████████████████████|████░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 441/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 1.9/2.2/2.3 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
+Swap    [ 88.4% █████████████████████████████████████████████████|████░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 446/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 2.5/2.4/2.4 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
-▾ Hartebeest  ayode-institute/blesbok#2                                        | agent     implementer · step-2 · 063005s000000Z-500002                
-  ▾ Klipspringer  implementer · step-2                                | verdict   working (verdict-working)                                            
-    instance 063005s000000Z-500002                                             | model     openrouter/openai/gpt-6-luna effort=high                             
-    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
-    journal seq=1204 age=0s                                                    | es=0 seq=412                                                                   
-    step-2  implementer  063005s000000Z-500002  running               | message   turns=1 bytes=1000 parts{reasoning=1}                                
-    step-2  implementer  063005s000000Z-400002  stopped shutdown wal… | session   ready                                                                
-    Blesbok  tool_input · working · idle 5s                                    | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
-      model     openrouter/openai/gpt-6-luna effort=high                       | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
-      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | s=800                                                                          
-      message   turns=1 bytes=1000 parts{reasoning=1}                          | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
-      session   ready                                                          | tried     not recorded — the leaf has no @interventions collection             
-      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       | leaf      @liveness @provider @session @supervision @tools                     
-      process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 jou… |                                                                                
-      evidence  corpus-host/20261205/000000s000000Z-500000-agent-implementati… |                                                                                
-      tried     not recorded — the leaf has no @interventions collection       |                                                                                
-stalled     20m0s   thinking    blesbok-00000003                               |                                                                                
-▾ Hartebeest  ayode-institute/blesbok#3                                        |                                                                                
-  ▾ Klipspringer  implementer · step-3                                |                                                                                
-    instance 063005s000000Z-500003                                             |                                                                                
+▾ Hartebeest  ayode-institute/blesbok#2                                        | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
+  ▾ Klipspringer  implementer · step-2                                | role      implementer                                                 
+    Blesbok  tool_input · working · idle 5s                                    | step      step-2                                                               
+stalled     20m0s   thinking    blesbok-00000003                               | instance  063005s000000Z-500002                                                
+▾ Hartebeest  ayode-institute/blesbok#3                                        | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
+  ▾ Klipspringer  implementer · step-3                                | journal   seq=1204 age=0s                                                      
+    Blesbok  thinking · stalled · idle 20m0s                                   | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
+dead        0s      thinking    blesbok-00000006                               | history   2 instance(s), newest first                                          
+▾ Hartebeest  ayode-institute/blesbok#6                                        |           step-2  implementer  063005s000000Z-500002  running         
+  ▾ Klipspringer  implementer · step-6                                |           step-2  implementer  063005s000000Z-400002  stopped shutdown
+    Blesbok  thinking · dead · idle 0s                                         |  wall=10m0s                                                                    
+working     1s      thinking    blesbok-00000007                               | verdict   working (verdict-working)                                            
+▾ Hartebeest  ayode-institute/blesbok#7                                        | state     tool_input · idle 5s                                                 
+  ▾ Klipspringer  implementer · step-7                                | model     openrouter/openai/gpt-6-luna effort=high                             
+    Blesbok  thinking · working · idle 1s                                      | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
+dead        -       -           blesbok-00000008                               | es=0 seq=412                                                                   
+▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                             | message   turns=1 bytes=1000 parts{reasoning=1}                                
+  ▾ Klipspringer  (no session recorded)                                        | session   ready                                                                
+    Blesbok  - · dead · idle -                                                 | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+dead        1h0m0s  idle        blesbok-00000011                               | tried     not recorded — the leaf has no @interventions collection             
 ·=no sample | ↑/↓ move · Tab fold · ←/→ · f (tree) · q quit                                                                                                     
 ```
 
@@ -375,14 +375,26 @@ recorded it — every level folded with `Tab`:
 working     5s      tool_input  blesbok-00000002
 ▾ Hartebeest  ayode-institute/blesbok#2
   ▾ Klipspringer  implementer · step-2
-    instance 063005s000000Z-500002
-    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11
-    journal seq=1204 age=0s
-    step-2  implementer  063005s000000Z-500002  running
-    step-2  implementer  063005s000000Z-400002  stopped shutdown wall=10m0s
     Blesbok  tool_input · working · idle 5s
-      model     openrouter/openai/gpt-6-luna effort=high
-      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0
+```
+
+The tree is a **navigator**: one line per producer, and Blesbok indented under
+Klipspringer because Klipspringer is what launched and supervises it. Selecting a
+line shows **that producer's record** in the pane, and the pane's title bar names
+which one it is. Selecting the job line shows all three.
+
+With the Klipspringer line selected, the pane reads:
+
+```
+KLIPSPRINGER DETAILS
+role      reviewer
+step      implemented-1
+instance  000315s703402Z-251317-reviewer
+pid       251450 alive=true rss=304.4MiB cpu=11532ticks openFiles=24
+journal   seq=16902 age=0s
+history   2 instance(s), newest first
+          implemented-1  reviewer  020500s000000Z-3027500  stopped shutdown wall=10m0s
+          implemented-1  reviewer  000315s703402Z-251317  running
 ```
 
 Each level states what that producer recorded and nothing more:

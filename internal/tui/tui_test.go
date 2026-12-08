@@ -35,7 +35,7 @@ func testModel() *Model {
 			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking"},
 			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", State: "-"},
 		},
-		Details: []string{"issue     ayode-institute/blesbok#2"},
+		Records: Record{Whole: []string{"issue     ayode-institute/blesbok#2"}},
 	}
 }
 
@@ -224,26 +224,32 @@ func TestNetworkLabelStatesItsScale(t *testing.T) {
 	}
 }
 
-// TestTreeRendersProducersAndFolds pins the job tree: the three producers nested
-// under the job line, and Tab folding the node the cursor is on.
-func TestTreeRendersProducersAndFolds(t *testing.T) {
-	now := time.Now()
-	model := &Model{
+// treeModel is one job with the three producers hanging off it.
+func treeModel() *Model {
+	return &Model{
 		Root:   "/srv/registry",
-		ReadAt: now,
+		ReadAt: time.Date(2026, 12, 8, 0, 3, 15, 0, time.UTC),
 		Rows: []Row{{
 			Key: "job-1", Verdict: "working", Idle: "1s", State: "thinking",
 			Children: []Node{{
-				ID: "hartebeest:job-1", Label: "Hartebeest  o/p#1", Detail: []string{"run r1"},
+				ID: "hartebeest:job-1", Producer: ProducerHartebeest, Label: "Hartebeest  o/p#1",
 				Children: []Node{{
-					ID: "klipspringer:job-1", Label: "Klipspringer  a · s",
-					Detail: []string{"pid 1 alive=true"},
+					ID: "klipspringer:job-1", Producer: ProducerKlipspringer, Label: "Klipspringer  a · s",
+					Children: []Node{{
+						ID: "blesbok:job-1", Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
+					}},
 				}},
 			}},
 		}},
 	}
+}
+
+// TestTreeRendersProducersAndFolds pins the job tree: the three producers nested
+// under the job line, each one line, and Tab folding the line the cursor is on.
+func TestTreeRendersProducersAndFolds(t *testing.T) {
+	model := treeModel()
 	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, now, false))
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	rows := render()
 	if !strings.Contains(rows[8], "job-1") {
@@ -251,36 +257,66 @@ func TestTreeRendersProducersAndFolds(t *testing.T) {
 	}
 	for index, want := range map[int]string{
 		9:  "▾ Hartebeest  o/p#1",
-		10: "run r1",
-		11: "▾ Klipspringer  a · s",
-		12: "pid 1 alive=true",
+		10: "▾ Klipspringer  a · s",
+		11: "Blesbok  thinking · working",
 	} {
 		if !strings.Contains(rows[index], want) {
 			t.Errorf("row %d = %q, want %q", index+1, rows[index], want)
 		}
 	}
+	// Blesbok hangs under Klipspringer, so it is indented one level further.
+	if treeIndent(rows[10]) >= treeIndent(rows[11]) {
+		t.Fatalf("Blesbok must be indented under Klipspringer: %q vs %q", rows[10], rows[11])
+	}
 
-	// Tab acts on the selected line. Selecting Klipspringer and folding it hides
-	// only what is under it.
-	model.Selected = 3 // 0 job, 1 Hartebeest, 2 its detail, 3 Klipspringer
+	model.Selected = 2 // the Klipspringer line
 	if got := model.SelectedID(); got != "klipspringer:job-1" {
 		t.Fatalf("SelectedID = %q", got)
 	}
 	model.fold(model.SelectedID())
 	rows = render()
-	if !strings.Contains(rows[11], "▸ Klipspringer") {
-		t.Fatalf("row 12 = %q, want the folded marker", rows[11])
+	if !strings.Contains(rows[10], "▸ Klipspringer") {
+		t.Fatalf("row 11 = %q, want the folded marker", rows[10])
 	}
-	if strings.Contains(strings.Join(rows, "\n"), "pid 1 alive=true") {
-		t.Fatal("a folded producer must hide the detail under it")
+	if strings.Contains(strings.Join(rows, "\n"), "Blesbok") {
+		t.Fatal("folding Klipspringer must hide Blesbok under it")
 	}
+}
 
-	// Folding the job itself hides the whole subtree.
-	model.Selected = 0
-	model.fold(model.SelectedID())
-	rows = render()
-	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
-		t.Fatal("folding the job must hide the producers under it")
+// treeIndent is the column the tree text starts at.
+func treeIndent(row string) int {
+	return len(row) - len(strings.TrimLeft(row, " "))
+}
+
+// TestPaneFollowsTheSelectedProducer pins that selecting a producer shows that
+// producer's record, and the job line shows all three.
+func TestPaneFollowsTheSelectedProducer(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole:        []string{"whole record"},
+		Hartebeest:   []string{"hartebeest record"},
+		Klipspringer: []string{"klipspringer record"},
+		Blesbok:      []string{"blesbok record"},
+	}
+	render := func() string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	}
+	if rows := split(render()); !strings.Contains(rows[8], "whole record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
+		t.Fatalf("the job line must show the whole record: %q / %q", rows[7], rows[8])
+	}
+	for index, want := range map[int]struct{ heading, line string }{
+		1: {"HARTEBEEST DETAILS", "hartebeest record"},
+		2: {"KLIPSPRINGER DETAILS", "klipspringer record"},
+		3: {"BLESBOK DETAILS", "blesbok record"},
+	} {
+		model.Selected = index
+		rows := split(render())
+		if !strings.Contains(rows[7], want.heading) {
+			t.Errorf("row 8 heading = %q, want %q", rows[7], want.heading)
+		}
+		if !strings.Contains(rows[8], want.line) {
+			t.Errorf("row 9 = %q, want %q", rows[8], want.line)
+		}
 	}
 }
 

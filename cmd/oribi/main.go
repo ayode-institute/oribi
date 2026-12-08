@@ -306,8 +306,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 	if state.err != nil {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {
-		record := state.detailsOf(model.Rows[0].Key)
-		model.Details, model.History = record.Details, record.History
+		model.Records = state.recordsOf(model.Rows[0].Key)
 	}
 	fmt.Println(model.Frame(160, 30, !noColour))
 	return nil
@@ -327,7 +326,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, current.detailsOf, interval, noColour)
+	return tui.Run(model, refresh, current.recordsOf, interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -364,22 +363,25 @@ func readLive(root *registry.Root) liveState {
 func jobTree(instance render.Instance, leaf *registry.Leaf) []tui.Node {
 	key := instance.Key
 
+	// The tree is a navigator: each line is one producer, and its record is read in
+	// the pane when that line is selected. Blesbok hangs under Klipspringer because
+	// Klipspringer is what launched and supervises it.
 	blesbok := tui.Node{
-		ID:    "blesbok:" + key,
-		Label: "Blesbok  " + blesbokLabel(instance),
+		ID:       "blesbok:" + key,
+		Producer: tui.ProducerBlesbok,
+		Label:    "Blesbok  " + blesbokLabel(instance),
 	}
 	klipspringer := tui.Node{
 		ID:       "klipspringer:" + key,
+		Producer: tui.ProducerKlipspringer,
 		Label:    "Klipspringer  " + klipspringerLabel(instance),
-		Detail:   klipspringerDetail(instance),
 		Children: []tui.Node{blesbok},
 	}
-	// Hartebeest publishes no registry rows, so this level has no detail of its
-	// own: it names the job, and the producers that recorded it hang beneath it.
-	// The absence is stated once in the README rather than on every job, where a
-	// line identical on every row is read once and then ignored.
+	// Hartebeest publishes no registry rows, so this level carries no record of its
+	// own beyond the issue it addresses.
 	hartebeest := tui.Node{
 		ID:       "hartebeest:" + key,
+		Producer: tui.ProducerHartebeest,
 		Label:    "Hartebeest  " + hartebeestLabel(instance, leaf),
 		Children: []tui.Node{klipspringer},
 	}
@@ -429,24 +431,6 @@ func klipspringerLabel(instance render.Instance) string {
 	return "(no session recorded)"
 }
 
-// klipspringerDetail is the process table's view: the only record a wedged agent
-// cannot write for itself.
-func klipspringerDetail(instance render.Instance) []string {
-	process := instance.Process
-	if process == nil {
-		return []string{"(no @supervision row)"}
-	}
-	detail := []string{}
-	if process.Instance != "" {
-		detail = append(detail, "instance "+process.Instance)
-	}
-	detail = append(detail, fmt.Sprintf("pid %d alive=%t rss=%s cpu=%dticks openFiles=%d",
-		process.PID, process.Alive, mebibytes(process.RSSBytes), process.CPUTicks, process.OpenFiles))
-	detail = append(detail, fmt.Sprintf("journal seq=%d age=%s",
-		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
-	return detail
-}
-
 // blesbokLabel names the gateway's state.
 func blesbokLabel(instance render.Instance) string {
 	state := instance.State
@@ -482,10 +466,9 @@ func (s liveState) rowsOf() []tui.Row {
 	return rows
 }
 
-// detailsOf renders the selected job's records: the innermost producer's record,
-// and the history of every instance that has worked this issue. Only the selected
-// row is ever asked for.
-func (s liveState) detailsOf(key string) tui.Record {
+// recordsOf renders the selected job's records: one per producer, plus the whole
+// of them. Only the selected row is ever asked for.
+func (s liveState) recordsOf(key string) tui.Record {
 	if key == "" {
 		return tui.Record{}
 	}
@@ -496,81 +479,122 @@ func (s liveState) detailsOf(key string) tui.Record {
 	leaf := s.leaves[key]
 	if leaf == nil {
 		if instance.Error != "" {
-			return tui.Record{Details: []string{"unreadable: " + instance.Error}}
+			whole := []string{"unreadable: " + instance.Error}
+			return tui.Record{Whole: whole, Blesbok: whole}
 		}
 		return tui.Record{}
 	}
-	return tui.Record{Details: describeLeaf(leaf, instance), History: sessionHistory(leaf, instance)}
+	hartebeest := hartebeestRecord(leaf, instance)
+	klipspringer := klipspringerRecord(leaf, instance)
+	blesbok := blesbokRecord(leaf, instance)
+	whole := make([]string, 0, len(hartebeest)+len(klipspringer)+len(blesbok))
+	whole = append(whole, hartebeest...)
+	whole = append(whole, klipspringer...)
+	whole = append(whole, blesbok...)
+	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer, Blesbok: blesbok}
 }
 
-// historyLimit bounds how many past instances the tree lists.
+// historyLimit bounds how many past instances the history lists.
 const historyLimit = 10
 
-// sessionHistory lists every instance that has worked this issue, newest first.
-//
-// A leaf is per issue, not per instance, so @session accumulates one `ready` row
-// per instance and a `stop` row when it ended. That collection is the job's
-// history; the leaf's newest liveness row is only its present.
-func sessionHistory(leaf *registry.Leaf, instance render.Instance) []string {
-	spans, total, err := leaf.Sessions(historyLimit)
-	if err != nil {
-		return []string{"history unreadable: " + err.Error()}
+// hartebeestRecord is the job as the leaf addresses it.
+func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
+	issue := instance.Issue
+	if issue == "" {
+		issue = processIssue(instance)
 	}
-	if total == 0 {
-		return nil
-	}
-	lines := make([]string, 0, len(spans)+2)
-	for _, span := range spans {
-		step := span.Step
-		if step == "" {
-			step = "-"
-		}
-		text := step + "  " + valueOr(span.Agent)
-		if span.Instance != "" {
-			text += "  " + span.Instance
-		}
-		switch {
-		case span.Instance != "" && span.Instance == instance.Instance:
-			text += "  running"
-		case !span.Stopped:
-			// No stop row and not the current instance: the process left without
-			// recording an ending, which is what a kill looks like.
-			text += "  no stop row"
-		default:
-			text += "  stopped " + valueOr(span.StopReason)
-			if span.ExitCode != 0 {
-				text += fmt.Sprintf(" exit=%d", span.ExitCode)
-			}
-			if span.WallMs > 0 {
-				text += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
-			}
-		}
-		lines = append(lines, text)
-	}
-	if total > len(spans) {
-		lines = append(lines, fmt.Sprintf("… %d older", total-len(spans)))
+	lines := []string{"issue     " + valueOr(issue)}
+	if leaf != nil {
+		lines = append(lines, "leaf      "+leaf.Rel)
 	}
 	return lines
 }
 
-// describeLeaf renders one instance's record for the details pane. It reads the
-// same rows the console view prints, in the same order, so the two views cannot
-// disagree about an instance.
-func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
-	lines := []string{}
-	if instance.Issue != "" {
-		lines = append(lines, "issue     "+instance.Issue)
-	}
-	attribution := []string{}
-	for _, field := range []string{instance.Agent, instance.Step, instance.Instance} {
-		if field != "" {
-			attribution = append(attribution, field)
+// klipspringerRecord is the session: the role it served, the process table, and
+// every instance that has worked this issue.
+func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string {
+	agent, step := instance.Agent, instance.Step
+	process := instance.Process
+	if process != nil {
+		if agent == "" {
+			agent = process.Agent
+		}
+		if step == "" {
+			step = process.Step
 		}
 	}
-	if len(attribution) > 0 {
-		lines = append(lines, "agent     "+strings.Join(attribution, " · "))
+	lines := []string{
+		"role      " + valueOr(agent),
+		"step      " + valueOr(step),
 	}
-	lines = append(lines, "verdict   "+instance.Verdict+" ("+instance.Reason+")")
+	if process == nil {
+		return append(lines, "process   (no @supervision row)")
+	}
+	if process.Instance != "" {
+		lines = append(lines, "instance  "+process.Instance)
+	}
+	lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%dticks openFiles=%d",
+		process.PID, process.Alive, mebibytes(process.RSSBytes), process.CPUTicks, process.OpenFiles))
+	lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
+		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
+	if process.Run != "" {
+		// The supervisor's run key names Klipspringer's raw evidence directory, not
+		// an address in this registry: leaves are issue-addressed and runs are not.
+		lines = append(lines, "evidence  "+process.Run)
+	}
+	if leaf != nil {
+		spans, total, err := leaf.Sessions(historyLimit)
+		switch {
+		case err != nil:
+			lines = append(lines, "history   unreadable: "+err.Error())
+		case total > 0:
+			lines = append(lines, fmt.Sprintf("history   %d instance(s), newest first", total))
+			for _, span := range spans {
+				lines = append(lines, "          "+spanLine(span, instance))
+			}
+			if total > len(spans) {
+				lines = append(lines, fmt.Sprintf("          … %d older", total-len(spans)))
+			}
+		}
+	}
+	return lines
+}
+
+// spanLine renders one instance's outcome in the history.
+func spanLine(span registry.SessionSpan, instance render.Instance) string {
+	step := span.Step
+	if step == "" {
+		step = "-"
+	}
+	text := step + "  " + valueOr(span.Agent)
+	if span.Instance != "" {
+		text += "  " + span.Instance
+	}
+	switch {
+	case span.Instance != "" && span.Instance == instance.Instance:
+		return text + "  running"
+	case !span.Stopped:
+		// No stop row and not the current instance: the process left without
+		// recording an ending, which is what a kill looks like.
+		return text + "  no stop row"
+	}
+	text += "  stopped " + valueOr(span.StopReason)
+	if span.ExitCode != 0 {
+		text += fmt.Sprintf(" exit=%d", span.ExitCode)
+	}
+	if span.WallMs > 0 {
+		text += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
+	}
+	return text
+}
+
+// blesbokRecord is the gateway: what it was doing, on which model, and how its
+// last turn ended.
+func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
+	lines := []string{"verdict   " + instance.Verdict + " (" + instance.Reason + ")"}
+	if instance.State != "" || instance.Idle != "" {
+		lines = append(lines, "state     "+valueOr(instance.State)+" · idle "+valueOr(instance.Idle))
+	}
 	if instance.Refusal != "" {
 		lines = append(lines, "refusal   "+instance.Refusal)
 	}
@@ -586,7 +610,6 @@ func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
 	if instance.Message != "" {
 		lines = append(lines, "message   "+instance.Message)
 	}
-
 	if session, err := leaf.Session(); err == nil && session != nil {
 		detail := "session   " + string(session.Kind)
 		if collections := session.CoveredCollections(); len(collections) > 0 {
@@ -601,16 +624,17 @@ func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
 		lines = append(lines, detail)
 		if session.Kind == records.SessionStop {
 			lines = append(lines, fmt.Sprintf("ended     %s exit=%d wallMs=%d treeKilled=%s logFailures=%d",
-				valueOr(session.Reason), session.ExitCode, session.WallMs, valueOr(session.TreeKilled.String()), session.LogFailures))
+				valueOr(session.Reason), session.ExitCode, session.WallMs,
+				valueOr(session.TreeKilled.String()), session.LogFailures))
 		}
 	}
 	if tools, err := leaf.Tools(); err == nil && tools != nil {
-		line := fmt.Sprintf("tools     %s phase=%s callId=%s inputCharsSoFar=%d",
+		detail := fmt.Sprintf("tools     %s phase=%s callId=%s inputCharsSoFar=%d",
 			valueOr(tools.Tool), tools.Phase, valueOr(tools.CallID), tools.InputCharsSoFar)
 		if tools.Source != "" {
-			line += " source=" + tools.Source
+			detail += " source=" + tools.Source
 		}
-		lines = append(lines, line)
+		lines = append(lines, detail)
 	}
 	if finish, err := leaf.LastProviderFinish(); err == nil && finish != nil {
 		if outcome, basis, err := records.ClassifyTurn(*finish); err == nil {
@@ -620,17 +644,6 @@ func describeLeaf(leaf *registry.Leaf, instance render.Instance) []string {
 	if summary, err := leaf.Summary(); err == nil && summary != nil {
 		lines = append(lines, fmt.Sprintf("summary   turns=%d modelCalls=%d toolCalls=%d longestTurnMs=%d longestGapMs=%d",
 			summary.Turns, summary.ModelCalls, summary.ToolCalls, summary.LongestTurnMs, summary.LongestGapMs))
-	}
-	if supervision, err := leaf.Supervision(); err == nil && supervision != nil {
-		alive := supervision.Alive != nil && *supervision.Alive
-		lines = append(lines, fmt.Sprintf("process   pid=%d alive=%t rss=%dB cpu=%dticks openFiles=%d journalAgeMs=%d",
-			supervision.PID, alive, supervision.RSSBytes, supervision.CPUTicks, supervision.OpenFiles, supervision.LastJournalAgeMs))
-		if supervision.Run != "" {
-			// The supervisor's run key names Klipspringer's raw evidence directory,
-			// not an address in this registry: leaves are issue-addressed and runs are
-			// not. It is printed here, where a long path can wrap, and not in the tree.
-			lines = append(lines, "evidence  "+supervision.Run)
-		}
 	}
 	newest, recorded, err := leaf.LastIntervention()
 	switch {
