@@ -86,18 +86,21 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	// wantRecord asks for the selected job's records and paints the best answer
 	// available until they arrive.
 	//
-	// The last record read for this job is shown at once, with the pane's heading
-	// marked as reading: a pane blanked for the length of a read is worse than a
-	// record a few seconds old, and the cached record is the right job's either way.
-	// The placeholder is only for a job that has never been read.
+	// The pane is never cleared for a read. Whatever is on screen stays until the new
+	// record lands: a pane that empties for several seconds is more distracting than
+	// text a moment old, and the heading marks the read and names the job the text
+	// belongs to when that is not the selected one. The only placeholder is for a
+	// pane that has never held anything, which is startup.
 	wantRecord := func() {
 		key := model.SelectedKey()
 		if details == nil || key == "" {
 			return
 		}
 		if record, known := cached[key]; known {
-			model.Records = record
-		} else {
+			// The right job's own last record: paint it at once and refresh behind it.
+			model.Records, model.RecordKey = record, key
+		}
+		if len(model.Records.Whole) == 0 && len(model.Records.Blesbok) == 0 {
 			model.Records = pendingRecord()
 		}
 		if key == wanted {
@@ -144,7 +147,7 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 				wanted = ""
 			}
 			if msg.key == model.SelectedKey() {
-				model.Records = msg.record
+				model.Records, model.RecordKey = msg.record, msg.key
 				model.RecordPending = false
 			}
 		case <-refreshTicker.C:
@@ -192,8 +195,8 @@ type recordMsg struct {
 	record Record
 }
 
-// pendingRecord is what the pane shows while a record is being read: a statement
-// that the read is happening, not a stale record of the job the cursor left.
+// pendingRecord is what a pane shows before it has ever held a record. It is not a
+// placeholder for a read: a read leaves the previous text alone.
 func pendingRecord() Record {
 	return Record{Whole: []string{"reading…"}}
 }

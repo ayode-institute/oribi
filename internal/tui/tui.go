@@ -129,6 +129,9 @@ type Model struct {
 	// RecordPending reports that a read for the selected job is outstanding, so the
 	// pane may be showing its previous answer.
 	RecordPending bool
+	// RecordKey names the job the pane's lines belong to, which may not be the
+	// selected one while a read is outstanding.
+	RecordKey string
 	// Records are the selected job's records, one per producer. They are loaded for
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
@@ -242,9 +245,14 @@ func (m *Model) detailsHeading() string {
 		heading = "BLESBOK DETAILS"
 	}
 	if m.RecordPending {
-		// The lines below may be the previous read. Saying so is the difference
-		// between a record that is a second old and one that is wrong.
-		heading += " · reading…"
+		// The lines below are the previous read. Say that, and say whose they are when
+		// they are another job's: a record that is a second old is fine, one that is
+		// silently attributed to the wrong job is not.
+		if m.RecordKey != "" && m.RecordKey != m.SelectedKey() {
+			heading += " · " + m.RecordKey + " · reading…"
+		} else {
+			heading += " · reading…"
+		}
 	}
 	return heading
 }

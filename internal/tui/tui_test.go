@@ -305,8 +305,16 @@ func TestDetailsHeadingMarksAPendingRead(t *testing.T) {
 		t.Fatalf("heading = %q", got)
 	}
 	model.RecordPending = true
+	model.RecordKey = "job-1" // the selected job's own record, one read behind
 	if got := model.detailsHeading(); !strings.HasSuffix(got, "· reading…") {
 		t.Fatalf("heading = %q, want the reading marker", got)
+	}
+
+	// Text left on screen from another job must not be silently attributed to this
+	// one: the heading names whose it is.
+	model.RecordKey = "job-0"
+	if got := model.detailsHeading(); !strings.Contains(got, "job-0") || !strings.HasSuffix(got, "· reading…") {
+		t.Fatalf("heading = %q, want the shown job named", got)
 	}
 }
 
