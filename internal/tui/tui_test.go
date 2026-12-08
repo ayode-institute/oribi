@@ -1282,3 +1282,109 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 		t.Fatal("the status column glyphs do not match the contract")
 	}
 }
+
+// detailRecordCell is the record half of one details-pane row: the cell between
+// the pane divider and the description divider.
+func detailRecordCell(t *testing.T, row string) string {
+	t.Helper()
+	parts := strings.SplitN(row, " | ", 2)
+	if len(parts) != 2 {
+		t.Fatalf("row has no pane divider: %q", row)
+	}
+	halves := strings.SplitN(parts[1], " | ", 2)
+	if len(halves) != 2 {
+		t.Fatalf("row has no record divider: %q", row)
+	}
+	return halves[0]
+}
+
+// The scrollbar is the record column's last cell, and only a record taller than
+// the pane has one. Its thumb maps the visible window.
+func TestScrollbarAppearsOnlyWhenTheRecordOverflows(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"short"}}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	rows := render()
+	if cell := detailRecordCell(t, rows[9]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
+		t.Fatalf("a short record drew a scrollbar: %q", cell)
+	}
+
+	model.Records = Record{Whole: make([]string, 40)}
+	rows = render()
+	if cell := detailRecordCell(t, rows[9]); !strings.HasSuffix(cell, "█") {
+		t.Fatalf("the first record row = %q, want the thumb at the top", cell)
+	}
+	if cell := detailRecordCell(t, rows[8+model.paneRows]); !strings.HasSuffix(cell, "│") {
+		t.Fatalf("the last record row = %q, want the track while the window is at the top", cell)
+	}
+	if cell := detailRecordCell(t, rows[8]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
+		t.Fatalf("the strip row carries a bar cell: %q", cell)
+	}
+
+	model.key("end")
+	rows = render()
+	if cell := detailRecordCell(t, rows[8+model.paneRows]); !strings.HasSuffix(cell, "█") {
+		t.Fatalf("after End the last record row = %q, want the thumb", cell)
+	}
+}
+
+// Page Up and Page Down move one visible page, and the pane reaches both ends of
+// the wrapped record.
+func TestDetailPagingAndBoundaries(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: make([]string, 40)}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	render()
+	page := model.paneRows
+	if page < 2 {
+		t.Fatalf("pane rows = %d", page)
+	}
+	model.key("page-down")
+	if model.DetailCursor != page {
+		t.Fatalf("cursor = %d, want one page (%d)", model.DetailCursor, page)
+	}
+	model.key("page-down")
+	if model.DetailCursor != 2*page {
+		t.Fatalf("cursor = %d, want two pages (%d)", model.DetailCursor, 2*page)
+	}
+	model.key("end")
+	if model.DetailCursor != model.detailLines {
+		t.Fatalf("cursor = %d, want the last wrapped line (%d)", model.DetailCursor, model.detailLines)
+	}
+	if model.DetailOffset != model.detailLines-page {
+		t.Fatalf("offset = %d, want the last page (%d)", model.DetailOffset, model.detailLines-page)
+	}
+	model.key("down")
+	if model.DetailCursor != model.detailLines {
+		t.Fatal("down past the last line moved the cursor")
+	}
+	model.key("home")
+	if model.DetailCursor != 0 || model.DetailOffset != 0 {
+		t.Fatalf("home = cursor %d offset %d, want the top", model.DetailCursor, model.DetailOffset)
+	}
+	model.key("up")
+	if model.DetailCursor != 0 {
+		t.Fatal("up past the first line moved the cursor")
+	}
+}
+
+func TestScrollThumbMapsTheWindow(t *testing.T) {
+	if start, size := scrollThumb(10, 20, 0); start != 0 || size != 5 {
+		t.Fatalf("top thumb = %d,%d", start, size)
+	}
+	if start, size := scrollThumb(10, 20, 10); start != 5 || size != 5 {
+		t.Fatalf("bottom thumb = %d,%d", start, size)
+	}
+	if start, size := scrollThumb(10, 5, 0); start != 0 || size != 0 {
+		t.Fatalf("a record that fits has a thumb: %d,%d", start, size)
+	}
+	if start, size := scrollThumb(12, 40, 28); start+size != 12 {
+		t.Fatalf("the last page's thumb ends at %d, want 12", start+size)
+	}
+}

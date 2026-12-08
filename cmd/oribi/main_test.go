@@ -229,3 +229,36 @@ func writeState(t *testing.T, leafDir, row string) {
 		t.Fatal(err)
 	}
 }
+
+// The history is one record: every instance is present, and the step, agent,
+// instance and outcome columns start at the same place on every row.
+func TestHistoryLinesAlignEveryRow(t *testing.T) {
+	spans := []registry.SessionSpan{
+		{Step: "fixing-3", Agent: "fixer", Instance: "inst-3", Stopped: true, StopReason: "shutdown", WallMs: 411000},
+		{Step: "feature-reviewed-10", Agent: "reviewer", Instance: "inst-10", Stopped: true, StopReason: "shutdown", WallMs: 1200000},
+		{Step: "planned-1", Agent: "planner", Instance: "inst-1", Stopped: true, StopReason: "shutdown", WallMs: 60000},
+	}
+	lines := historyLines(spans, len(spans), render.Instance{})
+	if len(lines) != len(spans)+1 {
+		t.Fatalf("lines = %d, want the header and every span (%d)", len(lines), len(spans)+1)
+	}
+	if !strings.Contains(lines[0], "3 instance(s), newest first") {
+		t.Fatalf("header = %q", lines[0])
+	}
+	agentColumn := strings.Index(lines[1], "fixer")
+	outcomeColumn := strings.Index(lines[1], "stopped")
+	if agentColumn < 0 || outcomeColumn < 0 {
+		t.Fatalf("row = %q", lines[1])
+	}
+	for _, line := range lines[1:] {
+		if strings.Contains(line, "older") {
+			t.Fatalf("the history was truncated: %q", line)
+		}
+		if strings.Index(line, "agent-") != agentColumn {
+			t.Fatalf("agent column is not aligned: %q vs %q", lines[1], line)
+		}
+		if strings.Index(line, "stopped") != outcomeColumn {
+			t.Fatalf("outcome column is not aligned: %q vs %q", lines[1], line)
+		}
+	}
+}

@@ -670,9 +670,6 @@ func roleDescriptions(leaf *registry.Leaf) map[string]string {
 	return purposes
 }
 
-// historyLimit bounds how many past instances the history lists.
-const historyLimit = 10
-
 // hartebeestRecord is the job as the leaf addresses it, plus the current route
 // state when Hartebeest published one.
 func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
@@ -739,49 +736,77 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		lines = append(lines, "evidence  "+process.Run)
 	}
 	if leaf != nil {
-		spans, total, err := leaf.Sessions(historyLimit)
+		spans, total, err := leaf.Sessions(0)
 		switch {
 		case err != nil:
 			lines = append(lines, "history   unreadable: "+err.Error())
 		case total > 0:
-			lines = append(lines, fmt.Sprintf("history   %d instance(s), newest first", total))
-			for _, span := range spans {
-				lines = append(lines, "          "+spanLine(span, instance))
-			}
-			if total > len(spans) {
-				lines = append(lines, fmt.Sprintf("          … %d older", total-len(spans)))
-			}
+			lines = append(lines, historyLines(spans, total, instance)...)
 		}
 	}
 	return lines
 }
 
-// spanLine renders one instance's outcome in the history.
-func spanLine(span registry.SessionSpan, instance render.Instance) string {
-	step := span.Step
+// historyLines formats every instance that has worked the issue, newest first,
+// in aligned columns: step, agent, instance, then the outcome. The section is one
+// record and the reader compares rows, so each field starts at the same column on
+// every row and the whole history is present — the pane scrolls, it does not
+// truncate.
+func historyLines(spans []registry.SessionSpan, total int, current render.Instance) []string {
+	rows := make([][4]string, 0, len(spans))
+	stepWidth, agentWidth, instanceWidth := 0, 0, 0
+	for _, span := range spans {
+		step, agent, instance, status := spanFields(span, current)
+		rows = append(rows, [4]string{step, agent, instance, status})
+		stepWidth = max(stepWidth, len(step))
+		agentWidth = max(agentWidth, len(agent))
+		instanceWidth = max(instanceWidth, len(instance))
+	}
+	lines := []string{fmt.Sprintf("history   %d instance(s), newest first", total)}
+	for _, row := range rows {
+		lines = append(lines, "          "+
+			padRight(row[0], stepWidth)+"  "+
+			padRight(row[1], agentWidth)+"  "+
+			padRight(row[2], instanceWidth)+"  "+
+			row[3])
+	}
+	return lines
+}
+
+// spanFields splits one instance span into the columns the history aligns.
+func spanFields(span registry.SessionSpan, current render.Instance) (step, agent, instance, status string) {
+	step = span.Step
 	if step == "" {
 		step = "-"
 	}
-	text := step + "  " + valueOr(span.Agent)
-	if span.Instance != "" {
-		text += "  " + span.Instance
-	}
+	agent = valueOr(span.Agent)
+	instance = span.Instance
 	switch {
-	case span.Instance != "" && span.Instance == instance.Instance:
-		return text + "  running"
+	case span.Instance != "" && span.Instance == current.Instance:
+		status = "running"
 	case !span.Stopped:
 		// No stop row and not the current instance: the process left without
 		// recording an ending, which is what a kill looks like.
-		return text + "  no stop row"
+		status = "no stop row"
+	default:
+		status = "stopped " + valueOr(span.StopReason)
+		if span.ExitCode != 0 {
+			status += fmt.Sprintf(" exit=%d", span.ExitCode)
+		}
+		if span.WallMs > 0 {
+			status += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
+		}
 	}
-	text += "  stopped " + valueOr(span.StopReason)
-	if span.ExitCode != 0 {
-		text += fmt.Sprintf(" exit=%d", span.ExitCode)
+	return step, agent, instance, status
+}
+
+// padRight pads an ASCII identifier to width so the next column starts at the
+// same place on every row.
+func padRight(text string, width int) string {
+	if len(text) >= width {
+		return text
 	}
-	if span.WallMs > 0 {
-		text += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
-	}
-	return text
+	return text + strings.Repeat(" ", width-len(text))
 }
 
 // blesbokRecord is the gateway: what it was doing, on which model, and how its

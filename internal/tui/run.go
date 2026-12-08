@@ -310,9 +310,9 @@ func (m *Model) key(pressed string) bool {
 	case "page-up":
 		switch m.Focus {
 		case FocusDetails:
-			m.moveDetailCursor(-10)
+			m.moveDetailPage(-1)
 		case FocusLogs:
-			m.moveLogCursor(-10)
+			m.moveLogCursor(-m.logBody)
 		default:
 			if m.Selected -= 10; m.Selected < 0 {
 				m.Selected = 0
@@ -321,9 +321,9 @@ func (m *Model) key(pressed string) bool {
 	case "page-down":
 		switch m.Focus {
 		case FocusDetails:
-			m.moveDetailCursor(10)
+			m.moveDetailPage(1)
 		case FocusLogs:
-			m.moveLogCursor(10)
+			m.moveLogCursor(m.logBody)
 		default:
 			if m.Selected += 10; m.Selected >= len(m.entries) {
 				m.Selected = len(m.entries) - 1
@@ -360,7 +360,7 @@ func (m *Model) key(pressed string) bool {
 	case "end":
 		switch m.Focus {
 		case FocusDetails:
-			m.setDetailCursor(len(m.paneLines()))
+			m.setDetailCursor(m.detailLines)
 		case FocusLogs:
 			m.setLogCursor(len(m.Log) - 1)
 		default:

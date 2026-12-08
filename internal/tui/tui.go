@@ -225,6 +225,10 @@ type Model struct {
 	// paneRows is how many body rows the last frame had, so a cursor move can keep
 	// itself visible without a render.
 	paneRows int
+	// detailLines is how many wrapped record lines the last frame had. The cursor
+	// and the page keys live in that coordinate, not in source lines: one record
+	// line can wrap to several rows.
+	detailLines int
 	// Focus is the pane holding the cursor: the tree, the records, or the log.
 	Focus int
 	// LogNames are the collections the selected leaf has, which the records
@@ -507,6 +511,37 @@ func descriptionAt(description []string, row, width int) string {
 		return line("", width)
 	}
 	return line(description[row], width)
+}
+
+// scrollThumb maps the record window over the pane: the first row and the height
+// of the thumb within the record rows. It is only meaningful when the record is
+// taller than the pane.
+func scrollThumb(rows, total, offset int) (start, size int) {
+	if rows <= 0 || total <= rows {
+		return 0, 0
+	}
+	size = rows * rows / total
+	if size < 1 {
+		size = 1
+	}
+	maxStart := rows - size
+	start = offset * maxStart / (total - rows)
+	if start < 0 {
+		start = 0
+	}
+	if start > maxStart {
+		start = maxStart
+	}
+	return start, size
+}
+
+// scrollbarCell is the record pane's right-edge cell for one visible record row:
+// the thumb where the window sits, the track elsewhere.
+func scrollbarCell(row, start, size int) string {
+	if row >= start && row < start+size {
+		return "█"
+	}
+	return "│"
 }
 
 // descriptionLines is the static description of the line the details cursor is
@@ -835,35 +870,59 @@ func (m *Model) logHeading(width int) string {
 // SelectedProducer names the level of the selected line, or "" for the job line.
 func (m *Model) SelectedProducer() string { return m.selectedProducer() }
 
-// moveDetailCursor moves the pane's cursor by delta and scrolls to keep it
-// visible, so the highlight never leaves the screen while the pane has focus.
+// moveDetailCursor moves the pane's cursor by delta wrapped lines and scrolls to
+// keep it visible, so the highlight never leaves the screen while the pane has
+// focus.
 //
 // The cursor runs over the pane's own first row — the log strip — as well as the
 // record's lines: the strip is a list to be chosen from, so it takes the cursor
-// like any other row.
+// like any other row. DetailOffset is the first record line under the strip.
 func (m *Model) moveDetailCursor(delta int) {
-	total := len(m.paneLines()) + 1
-	m.DetailCursor += delta
-	if m.DetailCursor < 0 {
+	total := m.detailLines
+	if total < 0 {
+		total = 0
+	}
+	if m.DetailCursor += delta; m.DetailCursor < 0 {
 		m.DetailCursor = 0
 	}
-	if m.DetailCursor >= total {
-		m.DetailCursor = total - 1
+	if m.DetailCursor > total {
+		m.DetailCursor = total
 	}
 	line := m.DetailCursor - 1 // the record line the cursor is on; -1 is the strip
 	rows := m.paneRows
 	if rows <= 0 {
 		rows = 1
 	}
-	if line < m.DetailOffset {
+	switch {
+	case line < 0:
+		// The strip is the top of the pane: reaching it shows the top of the
+		// record below, so Home and a move up to the strip scroll there.
+		m.DetailOffset = 0
+	case line < m.DetailOffset:
 		m.DetailOffset = line
+	case line >= m.DetailOffset+rows:
+		m.DetailOffset = line - rows + 1
+	}
+	maxOffset := total - rows
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.DetailOffset > maxOffset {
+		m.DetailOffset = maxOffset
 	}
 	if m.DetailOffset < 0 {
 		m.DetailOffset = 0
 	}
-	if line >= m.DetailOffset+rows {
-		m.DetailOffset = line - rows + 1
+}
+
+// moveDetailPage moves the records cursor by one visible page, so Page Up and
+// Page Down traverse the record at the height the pane is showing.
+func (m *Model) moveDetailPage(delta int) {
+	rows := m.paneRows
+	if rows <= 0 {
+		rows = 1
 	}
+	m.moveDetailCursor(delta * rows)
 }
 
 // setDetailCursor places the pane's cursor and scrolls to keep it visible.
@@ -1207,7 +1266,18 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	m.reconcile(rows)
 
 	detailLeft, detailRight := detailWidths(right)
-	details := wrapLabelled(m.paneLines(), detailLeft)
+	// The scrollbar is the record column's last cell when the record outgrows the
+	// pane. Measure at the full width first; when the bar is needed, re-wrap one
+	// column narrower. The narrower width can only add lines, so the decision
+	// stands.
+	recordWidth := detailLeft
+	details := wrapLabelled(m.paneLines(), recordWidth)
+	scrollbar := len(details) > m.paneRows
+	if scrollbar {
+		recordWidth = detailLeft - 1
+		details = wrapLabelled(m.paneLines(), recordWidth)
+	}
+	m.detailLines = len(details)
 	m.trackChanges(details)
 	maxDetail := len(details) - m.paneRows
 	if maxDetail < 0 {
@@ -1247,6 +1317,10 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	// The description is static text for the line the cursor is on. It is chosen
 	// by the line's label alone, so it never paraphrases the value beside it.
 	description := m.descriptionLines(details, detailRight)
+	barStart, barSize := 0, 0
+	if scrollbar {
+		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)
+	}
 	for index := 0; index < rows; index++ {
 		// The tree spans the whole left column, whatever the right side is doing:
 		// the log pane's rows must not blank the tree beside them.
@@ -1305,20 +1379,27 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			// The records pane's first row is the log strip: the leaf's
 			// collections, with the chosen one marked. The description column
 			// explains the strip when that row is the selected one.
-			detail = m.logStrip(detailLeft, colour) + " | " + descriptionAt(description, index, detailRight)
+			record := m.logStrip(recordWidth, colour)
+			if scrollbar {
+				record += " "
+			}
+			detail = record + " | " + descriptionAt(description, index, detailRight)
 		default:
 			// Fit first, then style: line() sanitises control characters, which
 			// would strip an escape sequence applied before it.
-			record := line("", detailLeft)
+			record := line("", recordWidth)
 			at := m.DetailOffset + index - 1
 			if at < len(details) {
-				record = line(details[at].text, detailLeft)
+				record = line(details[at].text, recordWidth)
 				switch {
 				case m.Focus == FocusDetails && at == m.DetailCursor-1:
 					record = style(record, selectStyle, colour)
 				case m.marks.detail[details[at].label]:
 					record = style(record, boldStyle, colour)
 				}
+			}
+			if scrollbar {
+				record += scrollbarCell(index-1, barStart, barSize)
 			}
 			detail = record + " | " + descriptionAt(description, index, detailRight)
 		}

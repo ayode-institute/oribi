@@ -491,7 +491,7 @@ reads `Unavailable`, never `0%`.
 | Key | Action |
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor |
-| `Page Up`/`Page Down` | move ten rows |
+| `Page Up`/`Page Down` | move one page (the pane's visible height) |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
@@ -581,7 +581,9 @@ per issue, so every instance that ever worked it appended its own `ready` row, a
 a `stop` row when it ended; the list is newest first and marks the current instance
 as running. An instance with no stop row that is not the current one ended without
 recording an ending, and is reported that way rather than as stopped — that is what
-a killed process looks like.
+a killed process looks like. Every instance is listed, in aligned step, agent,
+instance and outcome columns; the record pane scrolls the whole list rather than
+truncating it, and a scrollbar appears at its right edge when the list overflows.
 
 **Hartebeest writes `@state`**, so that level carries the current route state
 and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level
