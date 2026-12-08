@@ -51,8 +51,9 @@ var (
 // Reserved names sit in the store's `_` namespace and can never collide with a
 // project directory.
 const (
-	indexDirectory = "_index"
-	liveDirectory  = "_live"
+	indexDirectory      = "_index"
+	liveDirectory       = "_live"
+	suspensionDirectory = "_suspended"
 )
 
 // legacyMarkers are directory names only the retired publication format uses.
@@ -1138,7 +1139,7 @@ func within(path, root string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// Live is one entry of `_live`: a claimed-live leaf.
+// Live is one entry of a link index: a `_live` claim or a `_suspended` park.
 type Live struct {
 	// Key is the link's name, which is the leaf's own name.
 	Key string
@@ -1156,19 +1157,34 @@ type Live struct {
 // The links are the enumeration: no index read, no path function and no tree
 // walk is involved, which is the whole reason the directory exists.
 func (r *Root) LiveLinks() ([]Live, error) {
-	entries, err := os.ReadDir(filepath.Join(r.path, liveDirectory))
+	return r.linksIn(liveDirectory, false)
+}
+
+// SuspendedLinks enumerates `_suspended`, the parked-route index the run writer
+// maintains beside `_live`. A registry that has never parked a run has no
+// directory; that is an empty set, not a broken root — unlike `_live`, whose
+// absence means the root is not a registry.
+func (r *Root) SuspendedLinks() ([]Live, error) {
+	return r.linksIn(suspensionDirectory, true)
+}
+
+func (r *Root) linksIn(directory string, optional bool) ([]Live, error) {
+	entries, err := os.ReadDir(filepath.Join(r.path, directory))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s has no %s directory", ErrRoot, r.path, liveDirectory)
+			if optional {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("%w: %s has no %s directory", ErrRoot, r.path, directory)
 		}
 		return nil, err
 	}
-	var live []Live
+	var links []Live
 	for _, entry := range entries {
-		linkPath := filepath.Join(r.path, liveDirectory, entry.Name())
+		linkPath := filepath.Join(r.path, directory, entry.Name())
 		target, err := os.Readlink(linkPath)
 		if err != nil {
-			live = append(live, Live{Key: entry.Name(), Err: fmt.Errorf("read link: %w", err)})
+			links = append(links, Live{Key: entry.Name(), Err: fmt.Errorf("read link: %w", err)})
 			continue
 		}
 		// The store keeps link targets relative so a mount survives being
@@ -1181,16 +1197,16 @@ func (r *Root) LiveLinks() ([]Live, error) {
 		if rel, err := filepath.Rel(r.path, leaf.Path); err == nil {
 			leaf.Rel = rel
 		}
-		entry := Live{Key: entry.Name(), Target: target, Leaf: leaf}
+		link := Live{Key: entry.Name(), Target: target, Leaf: leaf}
 		if info, err := os.Stat(leaf.Path); err != nil || !info.IsDir() {
 			// A dangling link is a link. It is reported, and its instance is
 			// treated as ended.
-			entry.Err = fmt.Errorf("target %q is not a readable leaf: %w", target, err)
+			link.Err = fmt.Errorf("target %q is not a readable leaf: %w", target, err)
 		}
-		live = append(live, entry)
+		links = append(links, link)
 	}
-	sort.Slice(live, func(i, j int) bool { return live[i].Key < live[j].Key })
-	return live, nil
+	sort.Slice(links, func(i, j int) bool { return links[i].Key < links[j].Key })
+	return links, nil
 }
 
 // Agents reads `_index/@agents`.

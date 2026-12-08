@@ -257,8 +257,14 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 	if err != nil {
 		return render.Live{}, nil, err
 	}
-	document := render.Live{Root: root.Path(), ReadAt: stamp(), Links: len(links), Instances: []render.Instance{}}
-	leaves := make(map[string]*registry.Leaf, len(links))
+	suspended, err := root.SuspendedLinks()
+	if err != nil {
+		return render.Live{}, nil, err
+	}
+	document := render.Live{
+		Root: root.Path(), ReadAt: stamp(), Links: len(links), Instances: []render.Instance{},
+	}
+	leaves := make(map[string]*registry.Leaf, len(links)+len(suspended))
 	for _, link := range links {
 		if link.Err != nil {
 			// A dangling link is a link: it is reported, and its instance is
@@ -278,7 +284,41 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		}
 		document.Instances = append(document.Instances, instanceOf(link.Key, decision))
 	}
+	// A suspended entry is enumeration only: the leaf's newest route row decides.
+	// A stale link (the run resumed, or reached a terminal) is not a suspension,
+	// and a live claim for the same leaf always wins.
+	for _, link := range suspended {
+		if _, claimed := leaves[link.Key]; claimed || link.Err != nil || link.Leaf == nil {
+			continue
+		}
+		row, err := link.Leaf.LastRouteState()
+		if err != nil {
+			continue
+		}
+		instance, parked := suspendedInstance(link.Key, row)
+		if !parked {
+			continue
+		}
+		document.Instances = append(document.Instances, instance)
+		document.Suspended++
+		leaves[link.Key] = link.Leaf
+	}
 	return document, leaves, nil
+}
+
+// suspendedInstance renders a parked route from the newest row of the leaf the
+// suspension index named. It reports false when that row is not a stop: a link
+// whose run resumed or reached a terminal is stale, and the index is
+// enumeration, never the verdict.
+func suspendedInstance(key string, row *records.RouteState) (render.Instance, bool) {
+	if row == nil || row.Outcome != records.RouteStopped || row.Terminal {
+		return render.Instance{}, false
+	}
+	return render.Instance{
+		Key: key, Issue: string(row.Issue), Verdict: render.SuspendedVerdict,
+		Reason: row.Reason, State: row.To, Agent: row.Agent, Step: row.Step,
+		Instance: row.Instance, Idle: "-", LastProgress: row.Timestamp(),
+	}, true
 }
 
 func liveCommand(args []string) error {

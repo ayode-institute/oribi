@@ -58,8 +58,11 @@ const (
 	yellowStyle = "\x1b[33m"
 	redStyle    = "\x1b[31m"
 	cyanStyle   = "\x1b[36m"
-	boldStyle   = "\x1b[1m"
-	selectStyle = "\x1b[7m"
+	// suspendedStyle marks a route parked for the operator. It is the one status
+	// that is neither a running verdict nor a failure.
+	suspendedStyle = "\x1b[35m"
+	boldStyle      = "\x1b[1m"
+	selectStyle    = "\x1b[7m"
 	// titleBarStyle is black on cyan: the pane title bar is one bar with one
 	// colour, not two cells that happen to be inverted.
 	titleBarStyle = "\x1b[30;46m"
@@ -928,6 +931,8 @@ func verdictStyle(verdict string) string {
 		return greenStyle
 	case "stalled":
 		return yellowStyle
+	case "suspended":
+		return suspendedStyle
 	case "dead":
 		return redStyle
 	case "unmeasured":
@@ -1002,12 +1007,14 @@ func (m *Model) tally() string {
 	if len(m.Rows) == 0 {
 		return "no live instances"
 	}
-	order := []string{"working", "stalled", "dead", "unmeasured"}
+	order := []string{"working", "stalled", "suspended", "dead", "unmeasured"}
 	counts := map[string]int{}
 	for _, row := range m.Rows {
 		counts[row.Verdict]++
 	}
-	parts := []string{fmt.Sprintf("%d live", len(m.Rows))}
+	// A suspended route is not live; it is parked for the operator.
+	live := len(m.Rows) - counts["suspended"]
+	parts := []string{fmt.Sprintf("%d live", live)}
 	for _, verdict := range order {
 		if counts[verdict] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdict))

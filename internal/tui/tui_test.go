@@ -1255,3 +1255,16 @@ func TestColumnsFitThePane(t *testing.T) {
 		t.Fatalf("columns = %q", rendered)
 	}
 }
+
+// A suspended route is parked, not live: the header tally counts it apart and
+// the tree colours it with its own style.
+func TestSuspendedRoutesAreCountedApartFromLive(t *testing.T) {
+	model := treeModel()
+	model.Rows = append(model.Rows, Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", State: "plan-reviewed"})
+	if got := model.tally(); !strings.Contains(got, "1 live") || !strings.Contains(got, "1 suspended") {
+		t.Fatalf("tally = %q", got)
+	}
+	if verdictStyle("suspended") != suspendedStyle {
+		t.Fatal("a suspended route does not carry its own style")
+	}
+}

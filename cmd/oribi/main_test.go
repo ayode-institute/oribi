@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ayode-institute/oribi/internal/address"
+	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
 )
@@ -107,5 +108,89 @@ func TestBlesbokRecordReadsLocalTelemetry(t *testing.T) {
 		if !strings.Contains(lines, want) {
 			t.Errorf("record must contain %q:\n%s", want, lines)
 		}
+	}
+}
+
+// A suspended entry is a parked route: the newest @state row is a stop, the
+// route is not terminal, and the row carries the state, agent and reason the
+// board shows. A completed or terminal row means the index entry is stale.
+func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
+	row := &records.RouteState{
+		Common: records.Common{Issue: "proj#1", Step: "plan-reviewed-2",
+			Agent: "plan-reviewer", Instance: "inst-2"},
+		From: "plan-reviewed", To: "plan-reviewed",
+		Outcome: records.RouteStopped, Reason: "route execution refused", Terminal: false,
+	}
+	instance, parked := suspendedInstance("proj-00000001", row)
+	if !parked {
+		t.Fatal("a stopped, non-terminal row was not parked")
+	}
+	if instance.Verdict != render.SuspendedVerdict || instance.State != "plan-reviewed" ||
+		instance.Agent != "plan-reviewer" || instance.Step != "plan-reviewed-2" ||
+		instance.Issue != "proj#1" || instance.Reason != "route execution refused" {
+		t.Fatalf("instance = %+v", instance)
+	}
+	for name, stale := range map[string]*records.RouteState{
+		"no row":    nil,
+		"completed": {Outcome: records.RouteCompleted},
+		"terminal":  {Outcome: records.RouteStopped, Terminal: true},
+	} {
+		if _, parked := suspendedInstance("proj-00000001", stale); parked {
+			t.Fatalf("%s: an index entry without a stopped, non-terminal row was parked", name)
+		}
+	}
+}
+
+// TestScanLiveKeepsParkedRoutesOnTheBoard pins the reader side of the suspension
+// index: a stop with no live claim is listed as suspended, and an index entry
+// whose newest route row is not a stop is ignored.
+func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "_suspended"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stopped := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
+	writeState(t, stopped, `{"v":1,"seq":7,"ts":"2026-12-08T15:59:11Z","issue":"proj#1","run":"r","host":"h","step":"plan-reviewed-2","agent":"plan-reviewer","instance":"inst-2","from":"plan-reviewed","to":"plan-reviewed","outcome":"stopped","reason":"budget exhausted","terminal":false}`)
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(root, "proj", "00", "00", "00", "02", "proj-00000002")
+	writeState(t, stale, `{"v":1,"seq":4,"ts":"2026-12-08T15:00:00Z","issue":"proj#2","run":"r","host":"h","step":"implemented-1","agent":"implementer","from":"implemented","to":"delivered","outcome":"completed","decision":"a/b","reason":"delivered","terminal":false}`)
+	if err := os.Symlink("../proj/00/00/00/02/proj-00000002", filepath.Join(root, "_suspended", "proj-00000002")); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := registry.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, leaves, err := scanLive(opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Suspended != 1 || len(document.Instances) != 1 {
+		t.Fatalf("document = %+v", document)
+	}
+	instance := document.Instances[0]
+	if instance.Key != "proj-00000001" || instance.Verdict != render.SuspendedVerdict ||
+		instance.State != "plan-reviewed" || instance.Agent != "plan-reviewer" ||
+		instance.Reason != "budget exhausted" {
+		t.Fatalf("instance = %+v", instance)
+	}
+	if leaves["proj-00000001"] == nil {
+		t.Fatal("the parked leaf was not retained for the details pane")
+	}
+}
+
+func writeState(t *testing.T, leafDir, row string) {
+	t.Helper()
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := row + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(leafDir, "@state"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

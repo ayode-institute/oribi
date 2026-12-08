@@ -72,6 +72,7 @@ every agent that ever worked on it, regardless of host or date.
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
+<root>/_suspended/<key>   a relative symlink to a leaf whose newest route row is a stop
 ```
 
 The address is a pure function of one issue string:
@@ -215,20 +216,29 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 `oribi live --mode=tui --root DIR` are the same command.
 
 ```
-root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s)
+root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 suspended
 KEY                                        VERDICT   IDLE     STATE       AGENT/STEP
 example-project-00004979       working   5s       tool_input  implementer/implemented-1
 example-project-00005002       stalled   20m0s    thinking    merge-reviewer/reviewed-1
+example-project-00004117       suspended -        plan-reviewed plan-reviewer/plan-reviewed-6
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
 ```
 
-The enumeration is `ls _live`: the links **are** the enumeration, so no index is
-read, no path is computed and no tree is walked. A refresh is one bounded read
-per live leaf — `state/liveness.json` and `state/supervision.json` when they
-exist, otherwise the last legacy `@liveness`/`@supervision` row — which is the
-cheapest read the state offers.
+The enumeration is `ls _live` plus `ls _suspended` for parked routes: the links
+**are** the enumeration, so no index is read, no path is computed and no tree is
+walked. A refresh is one bounded read per live leaf — `state/liveness.json` and
+`state/supervision.json` when they exist, otherwise the last legacy
+`@liveness`/`@supervision` row — which is the cheapest read the state offers.
+
+A leaf whose run stopped is not live and has no claim, but the operator still
+owes it a decision. The run writer parks it with a link in `_suspended`;
+`oribi live` lists those entries as **suspended** and reads the leaf's newest
+`@state` row to name the route state, agent and reason. The index is enumeration
+only: a link whose newest row is not a stop (the run resumed, or the route
+reached a terminal) is ignored, so a stale marker cannot invent a suspension,
+and a live claim for the same leaf always wins.
 
 A refusal is printed in full, never folded into a column.
 
