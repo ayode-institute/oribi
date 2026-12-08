@@ -591,69 +591,39 @@ func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
 	return &decoded, true, nil
 }
 
-// producerLog is the collections whose rows are that producer's log.
+// Log returns the most recent rows of one collection, oldest first, each as
+// "<time> <event>".
 //
-// The split follows the registry contract: Klipspringer publishes the process
-// table and the tool calls; Blesbok publishes the session, the liveness samples,
-// the provider attempts and the turn summaries. Hartebeest publishes none, so its
-// log is empty rather than absent.
-var producerLog = map[string][]string{
-	"klipspringer": {"@supervision", "@tools"},
-	"blesbok":      {"@session", "@liveness", "@provider", "@summary"},
-	"hartebeest":   nil,
-}
-
-// jobLog is every collection, in the order a reader would scan them.
-var jobLog = []string{"@supervision", "@tools", "@session", "@liveness", "@provider", "@summary"}
-
-// Log returns the most recent rows the producer wrote to this leaf, oldest first,
-// each as "<time> <event>".
-//
-// The empty producer asks for the whole job. limit bounds the answer per
-// collection, so a run of a few hours does not turn one selection into a
-// thousand-line transcript.
-func (l *Leaf) Log(producer string, limit int) ([]string, error) {
-	collections, named := producerLog[producer]
-	if !named {
-		collections = jobLog
+// The collection is named by the caller, not inferred: a reader choosing which log
+// to read is asking a question about one collection, and answering with a merge of
+// several would report an order that no writer produced.
+func (l *Leaf) Log(collection string, limit int) ([]string, error) {
+	if collection == "" {
+		return nil, nil
 	}
-	type entry struct {
-		at   time.Time
-		text string
+	rows, err := sassaby.All(filepath.Join(l.Path, collection))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	var entries []entry
-	for _, name := range collections {
-		rows, err := sassaby.All(filepath.Join(l.Path, name))
+	if limit > 0 && len(rows) > limit {
+		rows = rows[len(rows)-limit:]
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		at, text, err := describeLogRow(collection, row.Bytes)
 		if err != nil {
-			if errors.Is(err, sassaby.ErrNoRecord) {
-				continue
-			}
-			return nil, err
-		}
-		if limit > 0 && len(rows) > limit {
-			rows = rows[len(rows)-limit:]
-		}
-		for _, row := range rows {
-			at, text, err := describeLogRow(name, row.Bytes)
-			if err != nil {
-				// One unreadable row must not empty the pane; it is reported in place.
-				entries = append(entries, entry{text: name + " unreadable: " + err.Error()})
-				continue
-			}
-			entries = append(entries, entry{at: at, text: text})
-		}
-	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
-	if limit > 0 && len(entries) > limit {
-		entries = entries[len(entries)-limit:]
-	}
-	out := make([]string, 0, len(entries))
-	for _, item := range entries {
-		if item.at.IsZero() {
-			out = append(out, "        "+item.text)
+			// One unreadable row must not empty the pane; it is reported in place.
+			out = append(out, collection+" unreadable: "+err.Error())
 			continue
 		}
-		out = append(out, item.at.UTC().Format("15:04:05")+" "+item.text)
+		if at.IsZero() {
+			out = append(out, "        "+text)
+			continue
+		}
+		out = append(out, at.UTC().Format("15:04:05")+" "+text)
 	}
 	return out, nil
 }

@@ -448,8 +448,13 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 		t.Fatal("only the cursor line may be inverse")
 	}
 
-	model.key("tab") // back to the tree
+	// Tab cycles tree → details → logs → tree.
+	model.key("tab")
+	model.key("tab")
 	rows = render()
+	if model.Focus != FocusTree {
+		t.Fatalf("after a full cycle the focus is %d, want the tree", model.Focus)
+	}
 	if !strings.Contains(rows[8], selectStyle) {
 		t.Fatalf("row 9 = %q, want the tree cursor back", rows[8])
 	}
@@ -467,11 +472,11 @@ func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
 		t.Fatal("Space must fold the selected node")
 	}
 
-	focus := model.DetailFocus
+	focus := model.Focus
 	if !model.key("tab") {
 		t.Fatal("Tab must not quit")
 	}
-	if model.DetailFocus == focus {
+	if model.Focus == focus {
 		t.Fatal("Tab must move between the panes")
 	}
 	if !model.Closed["klipspringer:job-1"] {
@@ -609,30 +614,32 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
-	model.Log = []string{"one", "two", "three"}
+	model.LogCollections = []string{"@liveness", "@provider"}
+	model.LogIndex = 0
+	model.Log = []string{"one", "two", "three"} // oldest first
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	heading, seen := -1, 0
+	selector, seen := -1, 0
 	for index, row := range rows {
-		if strings.Contains(row, "LOGS · JOB") {
-			heading, seen = index, seen+1
-			if !strings.Contains(row, "── LOGS · JOB ") {
-				t.Fatalf("row %d = %q, want a rule heading", index+1, row)
-			}
+		if strings.Contains(row, "@liveness") {
+			selector, seen = index, seen+1
 		}
 	}
 	if seen != 1 {
-		t.Fatalf("the log heading appears %d times, want once", seen)
+		t.Fatalf("the collection selector appears %d times, want once", seen)
 	}
-	if heading <= HeaderBandRows {
-		t.Fatalf("the log heading is at row %d, inside the header band", heading+1)
+	if selector <= HeaderBandRows {
+		t.Fatalf("the selector is at row %d, inside the header band", selector+1)
+	}
+	if !strings.Contains(rows[selector], "[@liveness]") || !strings.Contains(rows[selector], "@provider") {
+		t.Fatalf("selector row = %q", rows[selector])
 	}
 	if !strings.Contains(rows[8], "alpha") {
 		t.Fatalf("row 9 = %q, want the record above the log", rows[8])
 	}
-	// The log is bottom aligned, so the newest line ends its pane.
-	if last := len(rows) - 2; !strings.Contains(rows[last], "three") {
-		t.Fatalf("row %d = %q, want the newest log line", last+1, rows[last])
+	// Newest first, like a history: the newest row is the top of the log pane.
+	if !strings.Contains(rows[selector+1], "three") {
+		t.Fatalf("row %d = %q, want the newest log line first", selector+2, rows[selector+1])
 	}
 }
 
@@ -641,10 +648,11 @@ func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogCollections = []string{"@liveness"}
 	model.Log = []string{"one"}
 	rows := split(model.Render(160, MinimumHeight, sampleStats(), &hostSampler{}, time.Now(), false))
 	joined := strings.Join(rows, "\n")
-	if !strings.Contains(joined, "LOGS · JOB") {
+	if !strings.Contains(joined, "@liveness") {
 		t.Fatal("the log pane must still render at the minimum height")
 	}
 	if !strings.Contains(joined, "alpha") {

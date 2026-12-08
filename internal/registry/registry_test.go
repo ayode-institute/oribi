@@ -7,6 +7,8 @@
 package registry
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -331,9 +333,10 @@ func TestLastProviderFinishIsCachedUntilTheCountChanges(t *testing.T) {
 	}
 }
 
-// TestLogReadsEachProducersRows pins the log reader: per producer, time ordered,
-// bounded, and empty for a producer that publishes nothing.
-func TestLogReadsEachProducersRows(t *testing.T) {
+// TestLogReadsOneChosenCollection pins the log reader: the collection is named by
+// the caller, ordered oldest first, bounded, and empty when the collection has no
+// rows.
+func TestLogReadsOneChosenCollection(t *testing.T) {
 	dir := t.TempDir()
 	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
 	write(t, filepath.Join(dir, "@session"),
@@ -343,48 +346,54 @@ func TestLogReadsEachProducersRows(t *testing.T) {
 	write(t, filepath.Join(dir, "@supervision"),
 		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024}`)
 
-	blesbok, err := leaf.Log("blesbok", 10)
+	sessions, err := leaf.Log("@session", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(blesbok) != 2 {
-		t.Fatalf("blesbok log = %v", blesbok)
-	}
-	if !strings.Contains(blesbok[0], "session ready") || !strings.Contains(blesbok[1], "liveness") {
-		t.Fatalf("blesbok log = %v, want the session before the liveness sample", blesbok)
+	if len(sessions) != 1 || !strings.Contains(sessions[0], "session ready") {
+		t.Fatalf("session log = %v", sessions)
 	}
 
-	klipspringer, err := leaf.Log("klipspringer", 10)
+	liveness, err := leaf.Log("@liveness", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(klipspringer) != 1 || !strings.Contains(klipspringer[0], "supervision alive=true") {
-		t.Fatalf("klipspringer log = %v", klipspringer)
+	if len(liveness) != 1 || !strings.Contains(liveness[0], "liveness") {
+		t.Fatalf("liveness log = %v", liveness)
 	}
 
-	hartebeest, err := leaf.Log("hartebeest", 10)
+	// A collection the leaf does not have is an empty log, not an error.
+	pointer, err := leaf.Log("@pointer", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hartebeest) != 0 {
-		t.Fatalf("hartebeest publishes nothing, got %v", hartebeest)
+	if len(pointer) != 0 {
+		t.Fatalf("missing collection = %v", pointer)
+	}
+}
+
+// TestLogKeepsTheNewestRows pins the bound.
+func TestLogKeepsTheNewestRows(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	path := filepath.Join(dir, "@liveness")
+	rows := []string{
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","state":"thinking","verdict":"working","idleMs":1,"progressSeq":1}`,
+		`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":2,"progressSeq":2}`,
+		`{"v":1,"ts":"2026-12-08T00:00:03Z","state":"thinking","verdict":"working","idleMs":3,"progressSeq":3}`,
+	}
+	body := strings.Join(rows, "\n") + "\n"
+	sum := sha256.Sum256([]byte(body))
+	trailer := `{"_metadata":{"fileVersion":"` + hex.EncodeToString(sum[:]) + `"}}` + "\n"
+	if err := os.WriteFile(path, []byte(body+trailer), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
-	// The whole job is every collection, still in time order.
-	job, err := leaf.Log("", 10)
+	lines, err := leaf.Log("@liveness", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(job) != 3 || !strings.Contains(job[0], "session") || !strings.Contains(job[2], "supervision") {
-		t.Fatalf("job log = %v, want all three in time order", job)
-	}
-
-	// The bound keeps the newest rows.
-	tail, err := leaf.Log("", 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tail) != 2 || !strings.Contains(tail[1], "supervision") {
-		t.Fatalf("bounded log = %v, want the two newest", tail)
+	if len(lines) != 2 || !strings.Contains(lines[1], "progress=3") {
+		t.Fatalf("bounded log = %v, want the two newest in order", lines)
 	}
 }

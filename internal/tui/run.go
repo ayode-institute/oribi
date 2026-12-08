@@ -26,11 +26,12 @@ var ErrNotATerminal = errors.New("the interactive view requires a terminal on st
 // an error is reported alongside whatever could still be read.
 type Refresh func() (rows []Row, readAt time.Time, failure string)
 
-// Logs reads one producer's log for the selected instance.
+// Logs reads one collection of the selected instance.
 //
-// The log follows the selected line, not only the selected job: choosing
-// Klipspringer and then Blesbok shows two different logs of the same instance.
-type Logs func(key, producer string) []string
+// The collection is chosen in the log pane, not inferred from the selected line:
+// a reader asking for @liveness is asking about that collection, and a merge of
+// several would report an order no writer produced.
+type Logs func(key, collection string) []string
 
 // Details reads one instance's records for the pane.
 //
@@ -109,7 +110,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			model.Log = nil
 			return
 		}
-		id := key + "\x00" + model.SelectedProducer()
+		collection := model.SelectedCollection()
+		if collection == "" {
+			model.Log = nil
+			return
+		}
+		id := key + "\x00" + collection
 		if lines, known := logCached[id]; known {
 			model.Log = lines
 			model.LogPending = true
@@ -119,8 +125,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 		}
 		logWanted = id
 		model.LogPending = true
-		producer := model.SelectedProducer()
-		go func(id, key, producer string) { logReads <- logMsg{id: id, lines: logs(key, producer)} }(id, key, producer)
+		go func(id, key, collection string) { logReads <- logMsg{id: id, lines: logs(key, collection)} }(id, key, collection)
 	}
 
 	wantRecord := func() {
@@ -180,7 +185,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			if msg.id == logWanted {
 				logWanted = ""
 			}
-			if msg.id == model.SelectedKey()+"\x00"+model.SelectedProducer() {
+			if msg.id == model.SelectedKey()+"\x00"+model.SelectedCollection() {
 				model.Log = msg.lines
 				model.LogPending = false
 			}
@@ -193,6 +198,16 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				model.Records, model.RecordKey = msg.record, msg.key
 				model.RecordAt = time.Now()
 				model.RecordPending = false
+				// The leaf's collections are the log pane's selector; keep the choice
+				// inside the new set rather than resetting it on every read.
+				model.LogCollections = msg.record.Collections
+				if model.LogIndex >= len(model.LogCollections) {
+					model.LogIndex = len(model.LogCollections) - 1
+				}
+				if model.LogIndex < 0 {
+					model.LogIndex = 0
+				}
+				wantLog()
 			}
 		case <-refreshTicker.C:
 			request()
@@ -207,7 +222,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
-			wasKey, wasProducer := model.SelectedKey(), model.SelectedProducer()
+			wasKey, wasCollection := model.SelectedKey(), model.SelectedCollection()
 			if !model.key(key) {
 				return nil
 			}
@@ -216,9 +231,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				request()
 			case model.SelectedKey() != wasKey:
 				wantRecord()
-				wantLog()
-			case model.SelectedProducer() != wasProducer:
-				// A different producer is a different log of the same instance.
+			case model.SelectedCollection() != wasCollection:
+				// A different collection is a different log of the same instance.
+				model.Log = nil
 				wantLog()
 			}
 		case received := <-interrupt:
@@ -268,51 +283,107 @@ func (m *Model) key(pressed string) bool {
 	case "quit":
 		return false
 	case "refresh":
+	case "tab", "focus":
+		m.Focus = (m.Focus + 1) % 3
 	case "up":
-		if m.DetailFocus {
+		switch m.Focus {
+		case FocusDetails:
 			m.moveDetailCursor(-1)
-		} else if m.Selected > 0 {
-			m.Selected--
+		case FocusLogs:
+			if m.LogOffset > 0 {
+				m.LogOffset--
+			}
+		default:
+			if m.Selected > 0 {
+				m.Selected--
+			}
 		}
 	case "down":
-		if m.DetailFocus {
+		switch m.Focus {
+		case FocusDetails:
 			m.moveDetailCursor(1)
-		} else if m.Selected < len(m.entries)-1 {
-			m.Selected++
+		case FocusLogs:
+			if m.LogOffset < len(m.Log)-1 {
+				m.LogOffset++
+			}
+		default:
+			if m.Selected < len(m.entries)-1 {
+				m.Selected++
+			}
 		}
 	case "page-up":
-		if m.DetailFocus {
+		switch m.Focus {
+		case FocusDetails:
 			m.moveDetailCursor(-10)
-		} else if m.Selected -= 10; m.Selected < 0 {
-			m.Selected = 0
-		}
-	case "page-down":
-		if m.DetailFocus {
-			m.moveDetailCursor(10)
-		} else if m.Selected += 10; m.Selected >= len(m.entries) {
-			m.Selected = len(m.entries) - 1
-			if m.Selected < 0 {
+		case FocusLogs:
+			if m.LogOffset -= 10; m.LogOffset < 0 {
+				m.LogOffset = 0
+			}
+		default:
+			if m.Selected -= 10; m.Selected < 0 {
 				m.Selected = 0
 			}
 		}
-	case "toggle":
-		m.fold(m.SelectedID())
+	case "page-down":
+		switch m.Focus {
+		case FocusDetails:
+			m.moveDetailCursor(10)
+		case FocusLogs:
+			if m.LogOffset += 10; m.LogOffset > len(m.Log)-1 {
+				m.LogOffset = len(m.Log) - 1
+				if m.LogOffset < 0 {
+					m.LogOffset = 0
+				}
+			}
+		default:
+			if m.Selected += 10; m.Selected >= len(m.entries) {
+				m.Selected = len(m.entries) - 1
+				if m.Selected < 0 {
+					m.Selected = 0
+				}
+			}
+		}
 	case "left":
+		if m.Focus == FocusLogs {
+			// In the log pane the arrows choose which log, because that is the only
+			// list there is to move along.
+			if m.LogIndex > 0 {
+				m.LogIndex--
+				m.LogOffset = 0
+			}
+			return true
+		}
 		m.setOpen(m.SelectedID(), false)
 	case "right":
+		if m.Focus == FocusLogs {
+			if m.LogIndex < len(m.LogCollections)-1 {
+				m.LogIndex++
+				m.LogOffset = 0
+			}
+			return true
+		}
 		m.setOpen(m.SelectedID(), true)
-	case "tab", "focus":
-		m.DetailFocus = !m.DetailFocus
+	case "toggle":
+		m.fold(m.SelectedID())
 	case "home":
-		if m.DetailFocus {
+		switch m.Focus {
+		case FocusDetails:
 			m.moveDetailCursor(-len(m.paneLines()))
-		} else {
+		case FocusLogs:
+			m.LogOffset = 0
+		default:
 			m.Selected = 0
 		}
 	case "end":
-		if m.DetailFocus {
+		switch m.Focus {
+		case FocusDetails:
 			m.moveDetailCursor(len(m.paneLines()))
-		} else {
+		case FocusLogs:
+			m.LogOffset = len(m.Log) - 1
+			if m.LogOffset < 0 {
+				m.LogOffset = 0
+			}
+		default:
 			m.Selected = len(m.entries) - 1
 		}
 	}

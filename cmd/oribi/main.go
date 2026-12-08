@@ -308,7 +308,11 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {
 		model.Records = state.recordsOf(model.Rows[0].Key)
-		model.Log = state.logsOf(model.Rows[0].Key, "")
+		model.LogCollections = model.Records.Collections
+		if len(model.LogCollections) > 0 {
+			model.LogIndex = 0
+			model.Log = state.logsOf(model.Rows[0].Key, model.LogCollections[0])
+		}
 	}
 	fmt.Println(model.Frame(160, 30, !noColour))
 	return nil
@@ -487,13 +491,13 @@ func recordsFunc(current *liveState) tui.Details {
 // logLimit bounds how many rows of each collection the log pane reads.
 const logLimit = 40
 
-// logsOf reads the selected producer's log for one job.
-func (s liveState) logsOf(key, producer string) []string {
+// logsOf reads one collection of the selected job.
+func (s liveState) logsOf(key, collection string) []string {
 	leaf := s.leaves[key]
 	if leaf == nil {
 		return nil
 	}
-	lines, err := leaf.Log(producer, logLimit)
+	lines, err := leaf.Log(collection, logLimit)
 	if err != nil {
 		return []string{"log unreadable: " + err.Error()}
 	}
@@ -521,11 +525,13 @@ func (s liveState) recordsOf(key string) tui.Record {
 	hartebeest := hartebeestRecord(leaf, instance)
 	klipspringer := klipspringerRecord(leaf, instance)
 	blesbok := blesbokRecord(leaf, instance)
+	collections, _ := leaf.Collections()
 	whole := make([]string, 0, len(hartebeest)+len(klipspringer)+len(blesbok))
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
 	whole = append(whole, blesbok...)
-	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer, Blesbok: blesbok}
+	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
+		Blesbok: blesbok, Collections: collections}
 }
 
 // historyLimit bounds how many past instances the history lists.

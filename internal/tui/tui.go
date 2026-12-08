@@ -67,6 +67,24 @@ const (
 // deliberately distinct from a zero reading.
 const unavailableText = "Unavailable"
 
+// Focus values name the pane holding the cursor.
+const (
+	FocusTree = iota
+	FocusDetails
+	FocusLogs
+)
+
+// SelectedCollection is the log the pane is showing.
+func (m *Model) SelectedCollection() string { return m.selectedCollection() }
+
+// selectedCollection is the log the pane is showing.
+func (m *Model) selectedCollection() string {
+	if m.LogIndex < 0 || m.LogIndex >= len(m.LogCollections) {
+		return ""
+	}
+	return m.LogCollections[m.LogIndex]
+}
+
 // Producer names one level of the job tree.
 const (
 	ProducerJob          = ""
@@ -81,6 +99,8 @@ type Record struct {
 	Hartebeest   []string
 	Klipspringer []string
 	Blesbok      []string
+	// Collections are the leaf's collections, which the log pane's selector lists.
+	Collections []string
 }
 
 // Row is one live instance: the job line the tree is rooted at.
@@ -136,10 +156,6 @@ type Model struct {
 	// RecordKey names the job the pane's lines belong to, which may not be the
 	// selected one while a read is outstanding.
 	RecordKey string
-	// Log is the selected producer's log, oldest first. The log pane shows its tail.
-	Log []string
-	// LogPending reports that the log read is outstanding.
-	LogPending bool
 	// Records are the selected job's records, one per producer. They are loaded for
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
@@ -155,8 +171,17 @@ type Model struct {
 	// paneRows is how many body rows the last frame had, so a cursor move can keep
 	// itself visible without a render.
 	paneRows int
-	// DetailFocus reports whether the right pane has the cursor.
-	DetailFocus bool
+	// Focus is the pane holding the cursor: the tree, the record, or the log.
+	Focus int
+	// LogCollections are the leaf's collections, which the log pane's selector
+	// lists; LogIndex chooses one.
+	LogCollections []string
+	LogIndex       int
+	// Log is the chosen collection's rows, oldest first; the pane draws it newest
+	// first.
+	Log        []string
+	LogOffset  int
+	LogPending bool
 	// Closed holds the node ids the user has folded. Everything starts open, so
 	// the tree answers the question it exists for before a key is pressed.
 	Closed map[string]bool
@@ -403,27 +428,44 @@ func (m *Model) selectedProducer() string {
 	return m.entries[m.Selected].producer
 }
 
-// logHeading names the producer whose log is shown, as a rule the width of the
-// pane so the two halves of the right side read as separate panes.
-func (m *Model) logHeading(width int) string {
-	name := "JOB"
-	switch m.selectedProducer() {
-	case ProducerHartebeest:
-		name = "HARTEBEEST"
-	case ProducerKlipspringer:
-		name = "KLIPSPRINGER"
-	case ProducerBlesbok:
-		name = "BLESBOK"
+// focusName is the pane the cursor is in.
+func (m *Model) focusName() string {
+	switch m.Focus {
+	case FocusDetails:
+		return "details"
+	case FocusLogs:
+		return "logs"
 	}
-	label := " LOGS · " + name + " "
-	if m.LogPending && len(m.Log) == 0 {
-		label = " LOGS · " + name + " · reading… "
+	return "tree"
+}
+
+// logSelector lists the leaf's collections and marks the one being shown.
+//
+// The mark is textual rather than inverse so it survives --no-color, and so it does
+// not compete with the cursor when the log pane has focus.
+func (m *Model) logSelector(width int, colour bool) string {
+	var out strings.Builder
+	used := 0
+	for index, name := range m.LogCollections {
+		text := " " + name + " "
+		if index == m.LogIndex {
+			text = "[" + name + "]"
+		}
+		textWidth := displayWidth(text)
+		if used+textWidth > width {
+			break
+		}
+		if index == m.LogIndex {
+			out.WriteString(style(text, boldStyle, colour))
+		} else {
+			out.WriteString(text)
+		}
+		used += textWidth
 	}
-	fill := width - displayWidth(label) - 2
-	if fill < 0 {
-		fill = 0
+	if used < width {
+		out.WriteString(strings.Repeat(" ", width-used))
 	}
-	return "──" + label + strings.Repeat("─", fill)
+	return out.String()
 }
 
 // SelectedProducer names the level of the selected line, or "" for the job line.
@@ -717,7 +759,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	for index := 0; index < rows; index++ {
 		if index == detailRows && logRows > 0 {
-			lines = append(lines, line("", left)+" | "+style(line(m.logHeading(right), right), cyanStyle, colour))
+			lines = append(lines, line("", left)+" | "+m.logSelector(right, colour))
 			continue
 		}
 		position := m.TreeOffset + index
@@ -727,9 +769,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			tree = line(visible.text, left)
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
-			case position == m.Selected && !m.DetailFocus:
+			case position == m.Selected && m.Focus == FocusTree:
 				tree = style(tree, selectStyle, colour)
-			case visible.job && !m.DetailFocus:
+			case visible.job && m.Focus == FocusTree:
 				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
 				if m.marks.tree[visible.id] {
 					escape = boldStyle + escape
@@ -742,17 +784,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		// Fit first, then style: line() sanitises control characters, which would
 		// strip an escape sequence that was applied before it.
 		if index > detailRows && logRows > 0 {
-			// The log tail, bottom aligned: a short log sits on the last rows of its
-			// pane, and the newest line is always the last one.
-			first := len(m.Log) - logRows
-			if first < 0 {
-				first = 0
-			}
-			blank := logRows - (len(m.Log) - first)
-			position := index - detailRows - 1
+			// Newest first, like a history: the newest row is the top of the log pane.
+			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 1)
 			text := ""
-			if position >= blank && first+position-blank < len(m.Log) {
-				text = m.Log[first+position-blank]
+			if logIndex >= 0 && logIndex < len(m.Log) {
+				text = m.Log[logIndex]
 			}
 			lines = append(lines, line("", left)+" | "+line(text, right))
 			continue
@@ -762,7 +798,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		if at < len(details) {
 			detail = line(details[at].text, right)
 			switch {
-			case m.DetailFocus && at == m.DetailCursor:
+			case m.Focus == FocusDetails && at == m.DetailCursor:
 				detail = style(detail, selectStyle, colour)
 			case m.marks.detail[details[at].label]:
 				detail = style(detail, boldStyle, colour)
@@ -771,11 +807,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, tree+" | "+detail)
 	}
 
-	focus := "tree"
-	if m.DetailFocus {
-		focus = "details"
-	}
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ · Tab ("+focus+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ · Tab ("+m.focusName()+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

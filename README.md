@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 02:45:56 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 02:50:00 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 25.9% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 24.6% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
 Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 426/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
-Load 3.0/3.1/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Processes 430/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 1.9/2.9/2.9 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
 ▾ working     5s      tool_input  blesbok-00000002                             | issue     ayode-institute/blesbok#2                                            
@@ -294,14 +294,14 @@ Net KB/s unavailable      [··························�
   ▾ Klipspringer  implementer · step-6                                |           step-2  implementer  063005s000000Z-500002  running         
       Blesbok  thinking · dead · idle 0s                                       |           step-2  implementer  063005s000000Z-400002  stopped shutdown
 ▾ working     1s      thinking    blesbok-00000007                             |  wall=10m0s                                                                    
-                                                                               | ── LOGS · JOB ─────────────────────────────────────────────────────────────────
-                                                                               | 00:00:00 session ready 063005s000000Z-400002                                   
-                                                                               | 00:00:00 session stop shutdown 063005s000000Z-400002                           
-                                                                               | 00:00:00 session ready 063005s000000Z-500002                                   
+                                                                               | [@liveness] @provider  @session  @supervision  @tools                          
                                                                                | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
-                                                                               | 00:00:00 provider attempt reqId=gen_01M927                                     
-                                                                               | 00:00:00 provider delta reqId=gen_01M927 class=tool_args                       
-                                                                               | 00:00:00 provider delta reqId=gen_01M927 class=tool_args                       
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
+                                                                               |                                                                                
 ·=no sample | ↑/↓ move · Space fold · ←/→ · Tab (tree) · q quit                                                                                                 
 ```
 
@@ -358,8 +358,8 @@ reads `Unavailable`, never `0%`.
 | `Page Up`/`Page Down` | move ten rows |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node |
-| `←` / `→` | close or open the selected node |
-| `Tab` (or `f`) | move between the tree and the details pane, and with it the cursor |
+| `←` / `→` | close or open the selected node; in the log pane, choose the collection |
+| `Tab` (or `f`) | move the cursor between the tree, the record and the log |
 | `r` | re-read the registry now |
 | `q` | quit |
 
@@ -472,14 +472,22 @@ proof the cached turn is still current, and moving the cursor back to a job cost
 one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
 already needs.
 
-**The log pane.** The right side is split horizontally: the record on top, a
-time-ordered log below it, headed with the producer it belongs to. The log follows
-the **selected line**, not only the selected job — choosing Klipspringer and then
-Blesbok shows two different logs of the same instance. Each producer's log is the
-rows it published: Klipspringer the process samples and the tool calls; Blesbok the
-session, the liveness samples, the provider attempts and the turn summaries;
-Hartebeest none, because it publishes nothing. Rows are time ordered, bounded per
-collection, and the newest line sits at the bottom of the pane.
+**The log pane.** The right side is split horizontally: the record on top, one
+collection of the selected job's leaf below it.
+
+Which collection is chosen **explicitly**, not inferred from the tree. The pane's
+first row lists the leaf's collections with the current one marked, and `←`/`→`
+move along them while the log pane has focus:
+
+```
+[@liveness]  @provider  @session  @supervision  @tools
+00:00:05 liveness tool_input verdict=working idleMs=5000 progress=412
+00:00:00 session ready 063005s000000Z-500002
+```
+
+Rows are shown **newest first**, like a history, and `↑`/`↓` scroll back through the
+older ones. The list is the leaf's own — `@interventions`, `@liveness`, `@provider`,
+`@session`, `@supervision`, `@tools`, whichever the writers produced.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.
