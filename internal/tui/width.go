@@ -159,3 +159,37 @@ func wrapLabelled(details []string, width int) []wrappedLine {
 	}
 	return lines
 }
+
+// padEllipsisTail fits text to exactly width columns, truncating at the HEAD and
+// keeping the end. An instance key ends in the issue number, which is what tells
+// two leaves apart, so a narrow pane must not hide the tail.
+func padEllipsisTail(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if displayWidth(text) <= width {
+		return text + strings.Repeat(" ", width-displayWidth(text))
+	}
+	if width == 1 {
+		return "…"
+	}
+	var clusters []string
+	iter := graphemes.FromString(text)
+	for iter.Next() {
+		clusters = append(clusters, iter.Value())
+	}
+	kept := make([]string, 0, len(clusters))
+	used := 0
+	for index := len(clusters) - 1; index >= 0; index-- {
+		clusterWidth := displayWidth(clusters[index])
+		if used+clusterWidth > width-1 {
+			break
+		}
+		kept = append(kept, clusters[index])
+		used += clusterWidth
+	}
+	for left, right := 0, len(kept)-1; left < right; left, right = left+1, right-1 {
+		kept[left], kept[right] = kept[right], kept[left]
+	}
+	return "…" + strings.Join(kept, "") + strings.Repeat(" ", width-1-used)
+}

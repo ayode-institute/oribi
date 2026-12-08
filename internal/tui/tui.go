@@ -52,6 +52,12 @@ const (
 	verdictWidth = 11
 	idleWidth    = 7
 	stateWidth   = 11
+	// The measured-use columns sit between STATE and KEY. They are right aligned
+	// and narrow enough that the instance key keeps its discriminator.
+	ttokWidth = 6
+	toolWidth = 5
+	costWidth = 8
+
 	minTreeWidth = 70
 )
 
@@ -215,9 +221,25 @@ type Row struct {
 	State   string
 	Agent   string
 	Step    string
+	// Usage is what the instance's own log measured. Nil means the leaf or its
+	// journal could not be read, which is not the same as zero use.
+	Usage *InstanceUsage
 	// Children are the producers that recorded this job, outermost first:
 	// Hartebeest, then Klipspringer, then Blesbok.
 	Children []Node
+}
+
+// InstanceUsage is one instance's measured use: the total of its provider
+// attempts and the tools it called. TotalTokens is input plus output; cached is
+// part of input and reasoning is reported beside output, so neither is added
+// again. CostUSD is nil when no charge could be recorded or priced, and
+// CostEstimated marks a charge where at least one attempt had to be priced from
+// the catalog instead of the provider's own reported cost.
+type InstanceUsage struct {
+	TotalTokens   int64
+	ToolCalls     int
+	CostUSD       *float64
+	CostEstimated bool
 }
 
 // Node is one producer's contribution to a job.
@@ -1353,7 +1375,7 @@ func (m *Model) tally() string {
 // keyWidth is the room left for the instance key once the fixed columns are
 // placed.
 func keyWidth(left int) int {
-	width := left - verdictWidth - idleWidth - stateWidth - 3
+	width := left - verdictWidth - idleWidth - stateWidth - ttokWidth - toolWidth - costWidth - 6
 	if width < 8 {
 		return 8
 	}
@@ -1362,16 +1384,72 @@ func keyWidth(left int) int {
 
 // columnHeading is the tree's heading row, aligned with the body columns.
 func columnHeading(left int) string {
-	return line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " + line("STATE", stateWidth) + " " + line("KEY", keyWidth(left))
+	return line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
+		line("STATE", stateWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
+		line(textwidth.PadLeft("TOOL", toolWidth), toolWidth) + " " +
+		line(textwidth.PadLeft("COST", costWidth), costWidth) + " " +
+		line("KEY", keyWidth(left))
 }
 
 // columns renders one body row in the tree.
 //
 // An absent idle or state reads as a dash, exactly as the console view prints
-// it, so the two views never describe the same instance differently.
+// it, so the two views never describe the same instance differently. The
+// measured-use cells are right aligned so a shorter count never shifts its
+// neighbours, and an unreadable log reads as a dash rather than a zero.
 func columns(row Row, left int) string {
 	return line(orDash(row.Verdict), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
-		line(orDash(row.State), stateWidth) + " " + line(row.Key, keyWidth(left))
+		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage) + " " +
+		keyCell(row.Key, keyWidth(left))
+}
+
+// usageColumns renders the measured-use cells: total tokens, tool calls and
+// cost. A cost priced from the catalog rather than reported by the provider
+// carries a star, so an estimate is never read as a measured charge.
+func usageColumns(usage *InstanceUsage) string {
+	tokens, tools, cost := "-", "-", "-"
+	if usage != nil {
+		tokens = tokenCount(usage.TotalTokens)
+		tools = strconv.Itoa(usage.ToolCalls)
+		if usage.CostUSD != nil {
+			cost = fmt.Sprintf("$%.2f", *usage.CostUSD)
+			if usage.CostEstimated {
+				cost += "*"
+			}
+		}
+	}
+	return line(textwidth.PadLeft(tokens, ttokWidth), ttokWidth) + " " +
+		line(textwidth.PadLeft(tools, toolWidth), toolWidth) + " " +
+		line(textwidth.PadLeft(cost, costWidth), costWidth)
+}
+
+// tokenCount renders a token total compactly: the column has a fixed width, and
+// a raw count would push every column after it out of line.
+func tokenCount(n int64) string {
+	switch {
+	case n < 0:
+		return "-"
+	case n < 1_000:
+		return strconv.FormatInt(n, 10)
+	case n < 1_000_000:
+		return decimalUnit(float64(n)/1_000, "K")
+	case n < 1_000_000_000:
+		return decimalUnit(float64(n)/1_000_000, "M")
+	default:
+		return decimalUnit(float64(n)/1_000_000_000, "G")
+	}
+}
+
+// decimalUnit prints one decimal place and drops a trailing zero, so 12.0K reads
+// 12K.
+func decimalUnit(value float64, unit string) string {
+	return strings.TrimSuffix(strconv.FormatFloat(value, 'f', 1, 64), ".0") + unit
+}
+
+// keyCell fits the instance key, keeping its tail: the issue number is the part
+// that tells two keys apart, so a narrow pane must not cut it off.
+func keyCell(key string, width int) string {
+	return padEllipsisTail(clean(key), width)
 }
 
 // orDash renders an absent field as a dash.

@@ -1573,3 +1573,64 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 		t.Fatal("the header inherited the history row's metrics")
 	}
 }
+
+// The board states what each instance has used without opening it: total
+// tokens, tool calls and cost, the cost starred when any attempt had to be
+// priced from the catalog. Each value is right aligned in the cell its heading
+// names, and an unreadable log is a dash, never a zero.
+func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
+	const left = 66 // the columns area at the 160-column layout
+	heading := columnHeading(left)
+	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth}
+	positions := map[string]int{}
+	for label, width := range widths {
+		at := strings.Index(heading, label)
+		if at < 0 {
+			t.Fatalf("heading %q does not name %s", heading, label)
+		}
+		// A numeric heading is right aligned in its cell, so its text starts
+		// after the cell's own start.
+		positions[label] = at + len(label) - width
+	}
+	positions["KEY"] = strings.Index(heading, "KEY")
+	if positions["KEY"] < 0 {
+		t.Fatalf("heading %q does not name KEY", heading)
+	}
+	if !(positions["TTOK"] < positions["TOOL"] && positions["TOOL"] < positions["COST"] && positions["COST"] < positions["KEY"]) {
+		t.Fatalf("heading %q does not order TTOK TOOL COST before KEY", heading)
+	}
+	cost := 0.28
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+		Usage: &InstanceUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left)
+	cells := map[string]string{
+		"TTOK": body[positions["TTOK"] : positions["TTOK"]+ttokWidth],
+		"TOOL": body[positions["TOOL"] : positions["TOOL"]+toolWidth],
+		"COST": body[positions["COST"] : positions["COST"]+costWidth],
+	}
+	if cells["TTOK"] != "  4.9M" || cells["TOOL"] != "   98" || cells["COST"] != "  $0.28*" {
+		t.Fatalf("cells = %#v in %q", cells, body)
+	}
+	if key := body[positions["KEY"]:]; !strings.HasPrefix(key, "…") || !strings.Contains(key, "00004117") {
+		t.Fatalf("key cell = %q, want the issue number kept and the head elided", key)
+	}
+
+	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking"}, left)
+	for label, width := range map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth} {
+		if got := unknown[positions[label] : positions[label]+width]; strings.TrimSpace(got) != "-" {
+			t.Fatalf("%s cell without a readable log = %q, want a dash", label, got)
+		}
+	}
+}
+
+// The cost star is the estimate marker: a measured charge has none.
+func TestCostColumnMarksOnlyEstimatedCharges(t *testing.T) {
+	cost := 1.5
+	measured := columns(Row{Usage: &InstanceUsage{TotalTokens: 1200, CostUSD: &cost}}, 66)
+	if strings.Contains(measured, "*") || !strings.Contains(measured, "$1.50") {
+		t.Fatalf("measured charge = %q", measured)
+	}
+	estimated := columns(Row{Usage: &InstanceUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66)
+	if !strings.Contains(estimated, "$1.50*") {
+		t.Fatalf("estimated charge = %q", estimated)
+	}
+}

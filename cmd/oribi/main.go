@@ -570,15 +570,31 @@ func blesbokLabel(instance render.Instance) string {
 }
 
 // rowsOf renders the tree rows.
+//
+// Each row carries the use its own log measured, so the board answers what an
+// instance has spent without opening its record. The read is the same one the
+// history block uses; a row whose leaf or journal cannot be read shows dashes,
+// never zeros, because an unreadable log is not an idle one.
 func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
 	for _, instance := range s.document.Instances {
-		rows = append(rows, tui.Row{
+		row := tui.Row{
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Idle: instance.Idle, State: instance.State,
 			Agent: instance.Agent, Step: instance.Step,
 			Children: jobTree(instance, s.leaves[instance.Key]),
-		})
+		}
+		if leaf := s.leaves[instance.Key]; leaf != nil && instance.Instance != "" {
+			if measured, err := leaf.HistoryStat(instance.Instance); err == nil {
+				row.Usage = &tui.InstanceUsage{
+					TotalTokens:   measured.InputTokens + measured.OutputTokens,
+					ToolCalls:     measured.ToolCalls,
+					CostUSD:       measured.CostUSD,
+					CostEstimated: measured.CostEstimated,
+				}
+			}
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }

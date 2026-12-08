@@ -391,28 +391,28 @@ Swap    [ 88.7% █████████████████████�
 Processes 367/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
 Load 2.1/1.9/1.8 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured                        
-ST  VERDICT     IDLE    STATE       KEY                                        | SELECTED DETAILS                       | LINE DESCRIPTION                      
-▶ ▾ working     5s      tool_input  blesbok-00000002                           | LOGS  [@liveness]  @provider           | The leaf's collections. With this pane
+ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY                  | SELECTED DETAILS                       | LINE DESCRIPTION                      
+▶ ▾ working     5s      tool_input  263.4K    12    $0.03 blesbok-00000002     | LOGS  [@liveness]  @provider           | The leaf's collections. With this pane
     ▾ Hartebeest  ayode-institute/blesbok#2                                    | issue     ayode-institute/blesbok#2    | focused, Left and Right choose the    
       ▾ Klipspringer  implementer · step-2                            | leaf      blesbok/00/00/00/02/blesbok- | collection the log pane below shows;  
           Blesbok  tool_input · working · idle 5s                              | 00000002                               | the chosen one is marked.             
-▶ ▾ stalled     20m0s   thinking    blesbok-00000003                           | role      implementer         |                                       
+▶ ▾ stalled     20m0s   thinking      1.2M   341   $0.42* blesbok-00000003     | role      implementer         |                                       
     ▾ Hartebeest  ayode-institute/blesbok#3                                    | step      step-2                       |                                       
       ▾ Klipspringer  implementer · step-3                            | instance  063005s000000Z-500002        |                                       
           Blesbok  thinking · stalled · idle 20m0s                             | pid       500002 alive=true rss=0.1MiB |                                       
-▶ ▾ dead        0s      thinking    blesbok-00000006                           |  cpu=0.420s openFiles=11               |                                       
+▶ ▾ dead        0s      thinking     84.0K     7    $0.01 blesbok-00000006     |  cpu=0.420s openFiles=11               |                                       
     ▾ Hartebeest  ayode-institute/blesbok#6                                    | journal   seq=1204 age=0s              |                                       
       ▾ Klipspringer  implementer · step-6                            | opencode  ses_corpus                   |                                       
           Blesbok  thinking · dead · idle 0s                                   | evidence  corpus-host/20261205/000000s |                                       
-▶ ▾ working     1s      thinking    blesbok-00000007                           | 000000Z-500000-implementer    |                                       
+▶ ▾ working     1s      thinking       512     3        - blesbok-00000007     | 000000Z-500000-implementer    |                                       
     ▾ Hartebeest  ayode-institute/blesbok#7                                    | ── LOGS · @liveness ───────────────────────────────────────────────────────────
       ▾ Klipspringer  implementer · step-7                            | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
           Blesbok  thinking · working · idle 1s                                |                                                                                
-▶ ▾ unmeasured  -       -           blesbok-00000008                           |                                                                                
+▶ ▾ unmeasured  -       -                -     -        - blesbok-00000008     |                                                                                
     ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                         |                                                                                
       ▾ Klipspringer  (no session recorded)                                    |                                                                                
           Blesbok  - · unmeasured · idle -                                     |                                                                                
-▶ ▾ dead        1h0m0s  idle        blesbok-00000011                           |                                                                                
+▶ ▾ dead        1h0m0s  idle             0     0        - blesbok-00000011     |                                                                                
 ·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab (tree) · q quit                                                                      
 ```
 
@@ -440,6 +440,17 @@ that stopped or ended abandoned and needs the operator. Producer lines leave the
 column blank, so the tree stays aligned. A finished route leaves the board only
 when the operator acknowledges it — a resume or a new run clears the mark, as
 does removing the link.
+
+After `STATE` the job line carries the instance's measured use, read from the
+same log the history block reads. `TTOK` is total tokens: input plus output,
+because cached tokens are part of input and reasoning is reported beside output,
+so adding either again would count it twice. `TOOL` is the number of tool calls.
+`COST` is the provider's recorded charge, and a charge priced from the catalog
+instead of reported by the provider is followed by `*`; a row whose log cannot
+be read shows `-` in all three rather than a zero, because an unreadable log is
+not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed column
+never shifts its neighbours. When the pane is too narrow for the whole key, the
+head is elided and the issue number at the tail is kept.
 
 The records pane is split **vertically**. The left half is the record, line by
 line, with the cursor; the right half is a **description** of the line the
