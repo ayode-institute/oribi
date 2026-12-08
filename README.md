@@ -667,6 +667,11 @@ When the storage root resolves, the strip also lists `local/liveness.json` and
 even though they live outside the registry. They render through the same field
 formatter as the legacy collections, so the two cannot state different units.
 
+When the archivist has recorded this issue, the strip also lists
+`local/archivist.log`. It is read whole rather than as a one-row snapshot: the
+file is the archivist's comments, one section per archive record, so a suspended
+or abandoned job carries the record of why it stopped.
+
 **The choice is a name, not a position.** Picking `@state` and then moving
 through the tree keeps showing `@state`, job after job, as long as that leaf
 publishes it; only a leaf that does not falls back, and only to a collection it
@@ -708,8 +713,8 @@ The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
 — `@interventions`, `@pointer`, `@session`, `@state`, and the legacy
 `@liveness`, `@provider`, `@summary`, `@supervision`, `@tools`, whichever the
-writers produced, followed by `local/liveness.json` and `local/supervision.json`
-when the local state directory resolves. A collection with no rows says
+writers produced, followed by `local/liveness.json`, `local/supervision.json` and
+`local/archivist.log` when the local state directory resolves and the file exists. A collection with no rows says
 `(no rows)`, which is distinct from a read still in flight.
 
 Units are the details pane's, so the two cannot disagree: memory in MiB, CPU as
