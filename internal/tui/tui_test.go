@@ -96,7 +96,7 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
-	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") {
+	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "LINE DESCRIPTION") {
 		t.Errorf("row 8 = %q, want the title bar", rows[7])
 	}
 	// The body starts at row 9 and the legend is the last row.
@@ -988,6 +988,114 @@ func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 	}
 	if !strings.Contains(rows[heading+2], "two") {
 		t.Fatalf("row %d = %q, want the next newest beneath it", heading+3, rows[heading+2])
+	}
+}
+
+// TestRecordsPaneSplitsIntoRecordAndDescription pins the vertical split of the
+// records pane: the record keeps the left half, and the right half carries the
+// static description of the field the details cursor is on.
+func TestRecordsPaneSplitsIntoRecordAndDescription(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"issue     ayode-institute/blesbok#2",
+		"verdict   working (progress)",
+	}}
+	model.Focus = FocusDetails
+	model.DetailCursor = 2 // the verdict line; 0 is the log strip
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+
+	if !strings.Contains(rows[10], "verdict   working (progress)") {
+		t.Fatalf("row 11 = %q, want the verdict on the left", rows[10])
+	}
+	panel := strings.Join(rows[8:12], "\n")
+	if !strings.Contains(panel, "The verdict the writer recorded") {
+		t.Fatalf("description column = %q, want the verdict description", panel)
+	}
+	// Two dividers on the record-pane rows: the pane divider and the one inside it.
+	var note strings.Builder
+	for index := 8; index < 12; index++ {
+		cells := strings.SplitN(rows[index], " | ", 3)
+		if len(cells) != 3 {
+			t.Fatalf("row %d = %q, want the pane divider and the description divider", index+1, rows[index])
+		}
+		note.WriteString(cells[2])
+		note.WriteByte('\n')
+	}
+	if strings.Contains(note.String(), "working (progress)") {
+		t.Fatalf("the description column repeats a value: %q", note.String())
+	}
+}
+
+// TestDescriptionFollowsTheDetailsCursor pins that the description column is
+// chosen by the selected line's label, not by the record's order or value.
+func TestDescriptionFollowsTheDetailsCursor(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"issue     ayode-institute/blesbok#2",
+		"verdict   working (progress)",
+	}}
+	model.Focus = FocusDetails
+	render := func() string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	}
+
+	model.DetailCursor = 1
+	if got := render(); !strings.Contains(got, "canonical owner/repository#number") {
+		t.Fatalf("issue description missing: %q", got)
+	}
+	model.DetailCursor = 2
+	got := render()
+	if !strings.Contains(got, "The verdict the writer recorded") {
+		t.Fatalf("verdict description missing: %q", got)
+	}
+	if strings.Contains(got, "canonical owner/repository#number") {
+		t.Fatal("the previous line's description stayed on screen")
+	}
+}
+
+// TestDescriptionColumnNamesTheStripAndUnknownLines pins the two non-field
+// cases: the strip has its own gloss, and a label the reader does not know is
+// reported as having no description rather than guessed at.
+func TestDescriptionColumnNamesTheStripAndUnknownLines(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"mystery   value",
+		"history   2 instance(s), newest first",
+		"          plan  agent",
+	}}
+	model.Focus = FocusDetails
+	render := func() string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	}
+
+	model.DetailCursor = 0
+	if got := render(); !strings.Contains(got, "The leaf's collections.") {
+		t.Fatalf("strip description missing: %q", got)
+	}
+	model.DetailCursor = 1
+	if got := render(); !strings.Contains(got, "No description is recorded") {
+		t.Fatalf("unknown label was given a description: %q", got)
+	}
+	// An indented continuation keeps the description of the section it continues.
+	model.DetailCursor = 3
+	if got := render(); !strings.Contains(got, "The instances that have worked this") {
+		t.Fatalf("continuation description missing: %q", got)
+	}
+}
+
+// TestDescriptionWrapsAtWordBoundaries pins that prose in the description column
+// keeps its words whole.
+func TestDescriptionWrapsAtWordBoundaries(t *testing.T) {
+	const width = 38
+	text := "The newest @state row: its run, the states it moved between."
+	lines := wrapWords(text, width)
+	for _, line := range lines {
+		if got := displayWidth(line); got > width {
+			t.Fatalf("line %q is %d columns, want at most %d", line, got, width)
+		}
+	}
+	if got := strings.Join(lines, " "); got != text {
+		t.Fatalf("wrapWords = %q, want the words whole", got)
 	}
 }
 

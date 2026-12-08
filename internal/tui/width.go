@@ -70,6 +70,41 @@ func value(text string) string {
 	return text
 }
 
+// wrapWords breaks prose at word boundaries, so a description never splits a
+// word across two rows. A single word wider than the column is the one exception:
+// it is broken by the same cluster rule the record uses rather than truncated.
+func wrapWords(text string, width int) []string {
+	if width <= 0 {
+		return nil
+	}
+	var lines []string
+	var current strings.Builder
+	flush := func() {
+		if current.Len() > 0 {
+			lines = append(lines, current.String())
+			current.Reset()
+		}
+	}
+	for _, word := range strings.Fields(text) {
+		if displayWidth(word) > width {
+			flush()
+			for _, row := range wrapLabelled([]string{word}, width) {
+				lines = append(lines, row.text)
+			}
+			continue
+		}
+		if current.Len() > 0 && displayWidth(current.String())+1+displayWidth(word) > width {
+			flush()
+		}
+		if current.Len() > 0 {
+			current.WriteByte(' ')
+		}
+		current.WriteString(word)
+	}
+	flush()
+	return lines
+}
+
 // wrappedLine is one rendered line of the details pane, with the label of the
 // source line it came from, so a change is attributed to a section rather than to
 // a screen row.

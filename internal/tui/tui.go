@@ -11,12 +11,14 @@
 // Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
 // gauges on the right; row 5 carries the process history beside the disk gauge;
 // row 6 the load history beside a blank; row 7 the tree column headings beside
-// SELECTED DETAILS; row 8 the verdict tally beside a blank. The last row is the
-// control legend. Host metrics are host-local, so they stay live when the
-// registry is stale or unreadable.
+// SELECTED DETAILS and LINE DESCRIPTION; row 8 the verdict tally beside a blank.
+// The last row is the control legend. Host metrics are host-local, so they stay
+// live when the registry is stale or unreadable.
 //
 // The body is the live-instance list on the left and the selected instance's
-// record on the right. Nothing here is decorated with data it did not read.
+// record on the right. The record itself is split into two columns: the record
+// line by line on the left, and a static description of the selected line on the
+// right. Nothing here is decorated with data it did not read.
 package tui
 
 import (
@@ -484,6 +486,87 @@ func (m *Model) selectedProducer() string {
 	return m.entries[m.Selected].producer
 }
 
+// descriptionAt renders one row of the description column: the wrapped
+// description's line at that row, or a blank once the description has ended.
+func descriptionAt(description []string, row, width int) string {
+	if row < 0 || row >= len(description) {
+		return line("", width)
+	}
+	return line(description[row], width)
+}
+
+// descriptionLines is the static description of the line the details cursor is
+// on, wrapped to the description column. It is reference text keyed by the
+// line's label: the column says what the field is, never what this instance's
+// value happens to be, so it cannot be read as a second conclusion.
+func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
+	text := logStripDescription
+	if m.DetailCursor > 0 {
+		text = detailDescription(m.detailLabel(details))
+	}
+	return wrapWords(text, width)
+}
+
+// detailLabel names the field the details cursor is on. An indented continuation
+// has no label of its own, so it keeps the label of the section it continues.
+func (m *Model) detailLabel(details []wrappedLine) string {
+	for index := m.DetailCursor - 1; index >= 0 && index < len(details); index-- {
+		if label := details[index].label; label != "" {
+			return label
+		}
+	}
+	return ""
+}
+
+// detailDescription answers what a field is. A label this reader does not know
+// is reported as having no description, never given a plausible one.
+func detailDescription(label string) string {
+	if text, known := detailDescriptions[label]; known {
+		return text
+	}
+	return "No description is recorded for this line."
+}
+
+// logStripDescription describes the records pane's own first row, which chooses
+// the log below rather than naming a record field.
+const logStripDescription = "The leaf's collections. With this pane focused, Left and Right choose the collection the log pane below shows; the chosen one is marked."
+
+// detailDescriptions is the static gloss for each record field: what the writer
+// recorded under that label. The text describes the field, never the value on
+// screen, so the column is a reference and not a reinterpretation.
+var detailDescriptions = map[string]string{
+	"issue":       "The canonical owner/repository#number this job serves, as the row recorded it.",
+	"leaf":        "The registry leaf this job's rows live in, relative to the root.",
+	"route":       "The newest @state row: its run, the states it moved between, the outcome and the row's sequence.",
+	"result":      "The decision and reason the newest @state row recorded.",
+	"terminal":    "Whether the newest @state row marks the route's terminal state.",
+	"role":        "The agent role the Klipspringer session served.",
+	"step":        "The route step the Klipspringer session served.",
+	"process":     "The process record the supervisor published, or the absence of a @supervision row.",
+	"instance":    "The instance name the writer recorded for this session.",
+	"pid":         "The process identity and the measurements recorded with it: alive, RSS, CPU and open files.",
+	"journal":     "The newest journal sequence and how long ago it was written.",
+	"opencode":    "The OpenCode session the gateway is speaking to.",
+	"evidence":    "The supervisor's run key, which names Klipspringer's raw evidence directory.",
+	"history":     "The instances that have worked this issue, newest first.",
+	"verdict":     "The verdict the writer recorded, with the reason it recorded.",
+	"state":       "The instance state and idle time the writer recorded.",
+	"refusal":     "The reason the writer recorded for refusing this instance.",
+	"model":       "The model identity the writer recorded, kept as provenance.",
+	"progress":    "The progress counters the writer recorded for the current instance.",
+	"message":     "The message shape the writer recorded; it describes a message, not a measurement.",
+	"session":     "The session row: its kind, the collections and issues it covers, and the live key it published.",
+	"ended":       "How the session ended: reason, exit code, wall time, tree kill and lost writes.",
+	"tools":       "The tool call the telemetry recorded, with its phase and input size.",
+	"turn":        "The turn classification and the basis the reader derived it from.",
+	"summary":     "The telemetry summary counters for the instance's turns and calls.",
+	"telemetry":   "A failure reading the leaf's telemetry; the reason follows the field.",
+	"tried":       "The newest help attempt in the leaf's @interventions collection.",
+	"lost":        "Writes this instance could not keep; a non-zero count means the record is incomplete.",
+	"unreadable:": "The reader could not read this record; the reason follows the field.",
+	"reading…":    "The record has not been read yet.",
+}
+
 // focusName is the pane the cursor is in.
 func (m *Model) focusName() string {
 	switch m.Focus {
@@ -820,17 +903,18 @@ func headerRow(left, right, leftStyle, rightStyle string, colour bool) string {
 }
 
 // titleBarRow renders one header row as a single continuous title bar: black
-// text on a cyan background across both cells and the divider.
+// text on a cyan background across every cell and divider.
 //
-// One style covers the whole row, so the two halves cannot come out different
+// One style covers the whole row, so no two cells can come out different
 // colours. Focus is not marked on the bar — an attribute that changes the text
 // colour would break the one thing the bar is for — and is reported by the
 // control legend instead.
-func titleBarRow(left, right string, colour bool) string {
+func titleBarRow(cells []string, colour bool) string {
+	row := strings.Join(cells, " | ")
 	if !colour {
-		return left + " | " + right
+		return row
 	}
-	return titleBarStyle + left + " | " + right + resetStyle
+	return titleBarStyle + row + resetStyle
 }
 
 // treeWidth splits the screen into the two panes.
@@ -840,6 +924,14 @@ func treeWidth(width int) int {
 		left = minTreeWidth
 	}
 	return left
+}
+
+// detailWidths splits the records pane into its two columns: the record on the
+// left and the selected line's description on the right. They share one divider,
+// so the two cells and the three divider columns are exactly the pane's width.
+func detailWidths(width int) (int, int) {
+	left := (width - 3) / 2
+	return left, width - 3 - left
 }
 
 // titleText renders the view title, plus the style that marks stale data.
@@ -946,9 +1038,12 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 	if kbs, ok := sampler.lastNetwork(); ok {
 		network = fmt.Sprintf("Net %d/%d KB/s (10s)", int(kbs), networkCeilingKB)
 	}
-	// Row 7 is the panes' title bar: one continuous inverse bar across both
-	// panes, with the focused pane's heading bold inside it. The bar is an SGR
-	// attribute, so it is gated on colour exactly as the selection marker is.
+	// Row 7 is the panes' title bar: one continuous inverse bar across the whole
+	// screen, with each pane's heading inside it. The records pane is itself split,
+	// so its heading and the description column's heading sit in their own cells.
+	// The bar is an SGR attribute, so it is gated on colour exactly as the
+	// selection marker is.
+	detailLeft, detailRight := detailWidths(right)
 	return []string{
 		style(line(title, width), titleStyle, colour),
 		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
@@ -959,7 +1054,11 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		// The machine-total byte band: full left half, its own ten-second cadence and
 		// fixed scale, so a column's height is a rate.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
-		titleBarRow(strings.Repeat(" ", markerWidth)+columnHeading(left-markerWidth), line(m.detailsHeading(), right), colour),
+		titleBarRow([]string{
+			strings.Repeat(" ", markerWidth) + columnHeading(left-markerWidth),
+			line(m.detailsHeading(), detailLeft),
+			line("LINE DESCRIPTION", detailRight),
+		}, colour),
 	}
 }
 
@@ -1017,7 +1116,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	m.reconcile(rows)
 
-	details := wrapLabelled(m.paneLines(), right)
+	detailLeft, detailRight := detailWidths(right)
+	details := wrapLabelled(m.paneLines(), detailLeft)
 	m.trackChanges(details)
 	maxDetail := len(details) - m.paneRows
 	if maxDetail < 0 {
@@ -1054,6 +1154,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.DetailCursor < 0 {
 		m.DetailCursor = 0
 	}
+	// The description is static text for the line the cursor is on. It is chosen
+	// by the line's label alone, so it never paraphrases the value beside it.
+	description := m.descriptionLines(details, detailRight)
 	for index := 0; index < rows; index++ {
 		// The tree spans the whole left column, whatever the right side is doing:
 		// the log pane's rows must not blank the tree beside them.
@@ -1106,22 +1209,24 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			}
 		case index == 0:
 			// The records pane's first row is the log strip: the leaf's
-			// collections, with the chosen one marked.
-			detail = m.logStrip(right, colour)
+			// collections, with the chosen one marked. The description column
+			// explains the strip when that row is the selected one.
+			detail = m.logStrip(detailLeft, colour) + " | " + descriptionAt(description, index, detailRight)
 		default:
 			// Fit first, then style: line() sanitises control characters, which
 			// would strip an escape sequence applied before it.
-			detail = line("", right)
+			record := line("", detailLeft)
 			at := m.DetailOffset + index - 1
 			if at < len(details) {
-				detail = line(details[at].text, right)
+				record = line(details[at].text, detailLeft)
 				switch {
 				case m.Focus == FocusDetails && at == m.DetailCursor-1:
-					detail = style(detail, selectStyle, colour)
+					record = style(record, selectStyle, colour)
 				case m.marks.detail[details[at].label]:
-					detail = style(detail, boldStyle, colour)
+					record = style(record, boldStyle, colour)
 				}
 			}
+			detail = record + " | " + descriptionAt(description, index, detailRight)
 		}
 		lines = append(lines, tree+" | "+detail)
 	}
