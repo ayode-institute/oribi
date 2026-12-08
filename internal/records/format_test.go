@@ -30,3 +30,24 @@ func TestCPUTimeRendersSeconds(t *testing.T) {
 		}
 	}
 }
+
+// TestMebibytesRendersTheSharedUnit pins the memory format both panes use: the
+// unit is binary, a tenth of a MiB is the resolution, and an absent reading is a
+// dash rather than a zero.
+func TestMebibytesRendersTheSharedUnit(t *testing.T) {
+	for _, tc := range []struct {
+		bytes int64
+		want  string
+	}{
+		{0, "-"},
+		{-1, "-"},
+		{1048576, "1.0MiB"},
+		{311328768, "296.9MiB"},
+		{315858944, "301.2MiB"},
+		{400109568, "381.6MiB"},
+	} {
+		if got := Mebibytes(tc.bytes); got != tc.want {
+			t.Errorf("Mebibytes(%d) = %q, want %q", tc.bytes, got, tc.want)
+		}
+	}
+}

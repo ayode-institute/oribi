@@ -514,9 +514,14 @@ yellow — a message about the row, not a value it recorded.
 
 The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
-— `@interventions`, `@liveness`, `@provider`, `@session`, `@supervision`, `@tools`,
-whichever the writers produced. A collection with no rows says `(no rows)`, which
-is distinct from a read still in flight.
+— `@interventions`, `@liveness`, `@pointer`, `@provider`, `@session`, `@summary`,
+`@supervision`, `@tools`, whichever the writers produced. A collection with no rows
+says `(no rows)`, which is distinct from a read still in flight.
+
+Units are the details pane's, so the two cannot disagree: memory in MiB, CPU as
+elapsed seconds. `@interventions` is read in either spelling the writers use — the
+contract's `kind` rows and the supervisor's `action` rows — rather than reporting
+one vocabulary as unreadable, and a `@pointer` is printed as the address it is.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.

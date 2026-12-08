@@ -7,6 +7,7 @@
 package records
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -111,6 +112,32 @@ type Intervention struct {
 	Text        string              `json:"text,omitempty"`
 	TextDigest  string              `json:"textDigest,omitempty"`
 	Interrupted bool                `json:"interrupted,omitempty"`
+}
+
+// InterventionLog is the union the writers of `@interventions` have produced: the
+// contract's nudge/steer/interrupt row and the supervisor's own action row
+// (start-issued, adopted, unobservable, ...).
+//
+// A log reader reads this union because a row that chose the other vocabulary is
+// still a real attempt, and reporting it unreadable would hide the one record that
+// says what was tried. Nothing here decides which vocabulary is right.
+type InterventionLog struct {
+	Common
+	Kind     string `json:"kind,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
+	Delivery string `json:"delivery,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// DecodeInterventionLog decodes either spelling of an `@interventions` row.
+func DecodeInterventionLog(raw []byte) (InterventionLog, error) {
+	var row InterventionLog
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return InterventionLog{}, fmt.Errorf("decode @interventions: %w", err)
+	}
+	return row, nil
 }
 
 // DecodeIntervention decodes one `@interventions` row.

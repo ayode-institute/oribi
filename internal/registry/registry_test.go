@@ -344,9 +344,13 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	write(t, filepath.Join(dir, "@liveness"),
 		`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":10,"progressSeq":7}`)
 	write(t, filepath.Join(dir, "@supervision"),
-		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024,"cpuTicks":39104}`)
+		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":311328768,"cpuTicks":39104}`)
 	write(t, filepath.Join(dir, "@summary"),
 		`{"v":1,"ts":"2026-12-08T00:00:04Z","turns":2,"modelCalls":5,"tokens":"[REDACTED:ce9be983]"}`)
+	write(t, filepath.Join(dir, "@interventions"),
+		`{"v":1,"ts":"2026-12-08T00:00:05Z","action":"start-failed","source":"mcp","outcome":"failed","reason":"exited before readiness\nowned"}`)
+	write(t, filepath.Join(dir, "@pointer"),
+		`{"v":1,"issue":"proj#1","umbrella":"proj#7","leaf":"proj/00/00/00/07/proj-00000007"}`)
 
 	sessions, err := leaf.Log("@session", 10)
 	if err != nil {
@@ -373,6 +377,11 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	if len(supervision) != 1 || !strings.Contains(supervision[0], "cpu=391.040s") {
 		t.Fatalf("supervision log = %v", supervision)
 	}
+	// Memory is stated in the unit the details pane uses, not in the raw byte
+	// count the row carries.
+	if !strings.Contains(supervision[0], "rss=296.9MiB") || strings.Contains(supervision[0], "311328768B") {
+		t.Fatalf("supervision log = %v, want rss in MiB", supervision)
+	}
 
 	// A member the store withheld does not make the row unreadable: the summary is
 	// still shown, without inventing the counts it cannot see.
@@ -384,13 +393,35 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 		t.Fatalf("summary log = %v, want the row read despite a redacted member", summary)
 	}
 
-	// A collection the leaf does not have is an empty log, not an error.
+	// The supervisor's intervention rows carry an action where the contract's
+	// rows carry a kind; the log states whichever the row has, on one line.
+	interventions, err := leaf.Log("@interventions", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(interventions) != 1 || !strings.Contains(interventions[0], "intervention start-failed mcp failed") {
+		t.Fatalf("interventions log = %v", interventions)
+	}
+	if !strings.Contains(interventions[0], "reason=exited before readiness owned") {
+		t.Fatalf("interventions log = %v, want the reason on one line", interventions)
+	}
+
+	// A pointer is an address, written once and carrying no timestamp.
 	pointer, err := leaf.Log("@pointer", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pointer) != 0 {
-		t.Fatalf("missing collection = %v", pointer)
+	if len(pointer) != 1 || !strings.Contains(pointer[0], "pointer umbrella=proj#7 leaf=proj/00/00/00/07/proj-00000007") {
+		t.Fatalf("pointer log = %v", pointer)
+	}
+
+	// A collection the leaf does not have is an empty log, not an error.
+	missing, err := leaf.Log("@missing", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing collection = %v", missing)
 	}
 }
 

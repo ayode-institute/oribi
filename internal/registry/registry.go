@@ -637,8 +637,8 @@ func describeLogRow(collection string, raw []byte) (time.Time, string, error) {
 			return time.Time{}, "", err
 		}
 		alive := row.Alive != nil && *row.Alive
-		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%dB cpu=%s openFiles=%d journalAge=%dms",
-			alive, row.RSSBytes, records.CPUTime(row.CPUTicks), row.OpenFiles, row.LastJournalAgeMs), nil
+		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%s cpu=%s openFiles=%d journalAge=%dms",
+			alive, records.Mebibytes(row.RSSBytes), records.CPUTime(row.CPUTicks), row.OpenFiles, row.LastJournalAgeMs), nil
 	case "@tools":
 		row, err := records.DecodeTools(raw)
 		if err != nil {
@@ -695,6 +695,36 @@ func describeLogRow(collection string, raw []byte) (time.Time, string, error) {
 		}
 		return parseInstant(row.Timestamp()), fmt.Sprintf("summary turns=%d modelCalls=%d toolCalls=%d",
 			row.Turns, row.ModelCalls, row.ToolCalls), nil
+	case "@interventions":
+		row, err := records.DecodeInterventionLog(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		what := row.Kind
+		if what == "" {
+			what = row.Action
+		}
+		text := "intervention " + valueOrDash(what)
+		if row.Source != "" {
+			text += " " + row.Source
+		}
+		if row.Outcome != "" {
+			text += " " + row.Outcome
+		}
+		if row.Delivery != "" {
+			text += " delivery=" + row.Delivery
+		}
+		if reason := strings.Join(strings.Fields(row.Reason), " "); reason != "" {
+			text += " reason=" + reason
+		}
+		return parseInstant(row.Timestamp()), text, nil
+	case "@pointer":
+		row, err := records.DecodePointer(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		// A pointer carries no timestamp: it is an address, written once.
+		return time.Time{}, "pointer umbrella=" + row.Umbrella + " leaf=" + row.Leaf, nil
 	}
 	return time.Time{}, "", fmt.Errorf("no log format for %s", collection)
 }

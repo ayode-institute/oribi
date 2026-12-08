@@ -569,6 +569,15 @@ type Supervision struct {
 // userspace ABI, independently of the kernel's internal HZ.
 const clockTicksPerSecond = 100
 
+// Mebibytes renders a byte count for a one-line field, in the unit both panes
+// show. An absent reading is a dash, not a zero the supervisor never took.
+func Mebibytes(bytes int64) string {
+	if bytes <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1fMiB", float64(bytes)/(1<<20))
+}
+
 // CPUTime renders a tick count as elapsed CPU time in seconds.
 //
 // It reports milliseconds because that is the precision the reading carries: one

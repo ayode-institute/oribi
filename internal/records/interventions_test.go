@@ -81,3 +81,26 @@ func TestInterventionValidateIsClean(t *testing.T) {
 		t.Fatalf("Validate() = %q, want a reason finding", detail)
 	}
 }
+
+// TestInterventionLogReadsEitherSpelling pins the log's union: the contract's
+// kind row and the supervisor's action row both decode, so neither vocabulary is
+// reported as an unreadable record.
+func TestInterventionLogReadsEitherSpelling(t *testing.T) {
+	contract := []byte(`{"v":1,"ts":"2026-12-08T00:00:00Z","kind":"steer","source":"operator","outcome":"delivered"}`)
+	row, err := DecodeInterventionLog(contract)
+	if err != nil {
+		t.Fatalf("contract row: %v", err)
+	}
+	if row.Kind != "steer" || row.Action != "" || row.Outcome != "delivered" {
+		t.Fatalf("contract row = %+v", row)
+	}
+
+	supervisor := []byte(`{"v":1,"ts":"2026-12-08T00:00:00Z","action":"unobservable","source":"@liveness+@supervision","outcome":"observed","reason":"no @liveness row","message":"long message"}`)
+	row, err = DecodeInterventionLog(supervisor)
+	if err != nil {
+		t.Fatalf("supervisor row: %v", err)
+	}
+	if row.Action != "unobservable" || row.Kind != "" || row.Reason != "no @liveness row" {
+		t.Fatalf("supervisor row = %+v", row)
+	}
+}

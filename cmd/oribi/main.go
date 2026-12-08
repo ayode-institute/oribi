@@ -450,14 +450,6 @@ func blesbokLabel(instance render.Instance) string {
 	return state + " · " + instance.Verdict + " · idle " + idle
 }
 
-// mebibytes renders a byte count for a one-line label.
-func mebibytes(bytes int64) string {
-	if bytes <= 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%.1fMiB", float64(bytes)/(1<<20))
-}
-
 // rowsOf renders the tree rows.
 func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
@@ -574,7 +566,7 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		lines = append(lines, "instance  "+process.Instance)
 	}
 	lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%s openFiles=%d",
-		process.PID, process.Alive, mebibytes(process.RSSBytes), records.CPUTime(process.CPUTicks), process.OpenFiles))
+		process.PID, process.Alive, records.Mebibytes(process.RSSBytes), records.CPUTime(process.CPUTicks), process.OpenFiles))
 	lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
 		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
 	if instance.SessionID != "" {
