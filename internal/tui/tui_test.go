@@ -553,6 +553,54 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	}
 }
 
+// TestRightPaneSplitsIntoDetailsAndLog pins the horizontal split: one rule
+// heading, the record above it, and the log bottom aligned beneath it.
+func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.Log = []string{"one", "two", "three"}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+
+	heading, seen := -1, 0
+	for index, row := range rows {
+		if strings.Contains(row, "LOGS · JOB") {
+			heading, seen = index, seen+1
+			if !strings.Contains(row, "── LOGS · JOB ") {
+				t.Fatalf("row %d = %q, want a rule heading", index+1, row)
+			}
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("the log heading appears %d times, want once", seen)
+	}
+	if heading <= HeaderBandRows {
+		t.Fatalf("the log heading is at row %d, inside the header band", heading+1)
+	}
+	if !strings.Contains(rows[8], "alpha") {
+		t.Fatalf("row 9 = %q, want the record above the log", rows[8])
+	}
+	// The log is bottom aligned, so the newest line ends its pane.
+	if last := len(rows) - 2; !strings.Contains(rows[last], "three") {
+		t.Fatalf("row %d = %q, want the newest log line", last+1, rows[last])
+	}
+}
+
+// TestLogPaneSurvivesTheMinimumHeight pins that the split does not consume the
+// record pane at the smallest supported screen.
+func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.Log = []string{"one"}
+	rows := split(model.Render(160, MinimumHeight, sampleStats(), &hostSampler{}, time.Now(), false))
+	joined := strings.Join(rows, "\n")
+	if !strings.Contains(joined, "LOGS · JOB") {
+		t.Fatal("the log pane must still render at the minimum height")
+	}
+	if !strings.Contains(joined, "alpha") {
+		t.Fatal("the record pane must keep at least one row at the minimum height")
+	}
+}
+
 func TestColumnsFitThePane(t *testing.T) {
 	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
 	rendered := columns(row, 70)

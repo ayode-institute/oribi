@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -588,6 +589,163 @@ func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
 		return nil, true, err
 	}
 	return &decoded, true, nil
+}
+
+// producerLog is the collections whose rows are that producer's log.
+//
+// The split follows the registry contract: Klipspringer publishes the process
+// table and the tool calls; Blesbok publishes the session, the liveness samples,
+// the provider attempts and the turn summaries. Hartebeest publishes none, so its
+// log is empty rather than absent.
+var producerLog = map[string][]string{
+	"klipspringer": {"@supervision", "@tools"},
+	"blesbok":      {"@session", "@liveness", "@provider", "@summary"},
+	"hartebeest":   nil,
+}
+
+// jobLog is every collection, in the order a reader would scan them.
+var jobLog = []string{"@supervision", "@tools", "@session", "@liveness", "@provider", "@summary"}
+
+// Log returns the most recent rows the producer wrote to this leaf, oldest first,
+// each as "<time> <event>".
+//
+// The empty producer asks for the whole job. limit bounds the answer per
+// collection, so a run of a few hours does not turn one selection into a
+// thousand-line transcript.
+func (l *Leaf) Log(producer string, limit int) ([]string, error) {
+	collections, named := producerLog[producer]
+	if !named {
+		collections = jobLog
+	}
+	type entry struct {
+		at   time.Time
+		text string
+	}
+	var entries []entry
+	for _, name := range collections {
+		rows, err := sassaby.All(filepath.Join(l.Path, name))
+		if err != nil {
+			if errors.Is(err, sassaby.ErrNoRecord) {
+				continue
+			}
+			return nil, err
+		}
+		if limit > 0 && len(rows) > limit {
+			rows = rows[len(rows)-limit:]
+		}
+		for _, row := range rows {
+			at, text, err := describeLogRow(name, row.Bytes)
+			if err != nil {
+				// One unreadable row must not empty the pane; it is reported in place.
+				entries = append(entries, entry{text: name + " unreadable: " + err.Error()})
+				continue
+			}
+			entries = append(entries, entry{at: at, text: text})
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
+	if limit > 0 && len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
+	out := make([]string, 0, len(entries))
+	for _, item := range entries {
+		if item.at.IsZero() {
+			out = append(out, "        "+item.text)
+			continue
+		}
+		out = append(out, item.at.UTC().Format("15:04:05")+" "+item.text)
+	}
+	return out, nil
+}
+
+// describeLogRow renders one row as a log event.
+func describeLogRow(collection string, raw []byte) (time.Time, string, error) {
+	switch collection {
+	case "@supervision":
+		row, err := records.DecodeSupervision(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		alive := row.Alive != nil && *row.Alive
+		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%dB cpu=%d openFiles=%d journalAge=%dms",
+			alive, row.RSSBytes, row.CPUTicks, row.OpenFiles, row.LastJournalAgeMs), nil
+	case "@tools":
+		row, err := records.DecodeTools(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		text := fmt.Sprintf("tools %s phase=%s", valueOrDash(row.Tool), row.Phase)
+		if row.Status != "" {
+			text += " status=" + row.Status
+		}
+		if row.InputCharsSoFar != 0 {
+			text += fmt.Sprintf(" inputChars=%d", row.InputCharsSoFar)
+		}
+		return parseInstant(row.Timestamp()), text, nil
+	case "@session":
+		row, err := records.DecodeSession(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		text := "session " + string(row.Kind)
+		if row.Reason != "" {
+			text += " " + row.Reason
+		}
+		if row.Instance != "" {
+			text += " " + row.Instance
+		}
+		return parseInstant(row.Timestamp()), text, nil
+	case "@liveness":
+		row, err := records.DecodeLiveness(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		return parseInstant(row.Timestamp()), fmt.Sprintf("liveness %s verdict=%s idleMs=%d progress=%d",
+			row.State, row.Verdict, row.IdleMs, row.Progress().ProgressSeq), nil
+	case "@provider":
+		row, err := records.DecodeProvider(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		text := fmt.Sprintf("provider %s reqId=%s", row.Kind, valueOrDash(row.ReqID))
+		if row.Kind == records.ProviderFinish && row.Terminal != nil {
+			text += " terminal=" + row.Terminal.Kind
+			if row.Terminal.Source != "" {
+				text += "/" + row.Terminal.Source
+			}
+		}
+		if row.Kind == records.ProviderDelta {
+			text += " class=" + string(row.Class)
+		}
+		return parseInstant(row.Timestamp()), text, nil
+	case "@summary":
+		row, err := records.DecodeSummary(raw)
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		return parseInstant(row.Timestamp()), fmt.Sprintf("summary turns=%d modelCalls=%d toolCalls=%d",
+			row.Turns, row.ModelCalls, row.ToolCalls), nil
+	}
+	return time.Time{}, "", fmt.Errorf("no log format for %s", collection)
+}
+
+// parseInstant reads a row's timestamp, tolerating the writers' spellings.
+func parseInstant(value string) time.Time {
+	if value == "" {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed
+}
+
+func valueOrDash(text string) string {
+	if text == "" {
+		return "-"
+	}
+	return text
 }
 
 // Collections lists the `@` collections present in the leaf, sorted.

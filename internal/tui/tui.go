@@ -136,6 +136,10 @@ type Model struct {
 	// RecordKey names the job the pane's lines belong to, which may not be the
 	// selected one while a read is outstanding.
 	RecordKey string
+	// Log is the selected producer's log, oldest first. The log pane shows its tail.
+	Log []string
+	// LogPending reports that the log read is outstanding.
+	LogPending bool
 	// Records are the selected job's records, one per producer. They are loaded for
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
@@ -371,6 +375,32 @@ func (m *Model) selectedProducer() string {
 	}
 	return m.entries[m.Selected].producer
 }
+
+// logHeading names the producer whose log is shown, as a rule the width of the
+// pane so the two halves of the right side read as separate panes.
+func (m *Model) logHeading(width int) string {
+	name := "JOB"
+	switch m.selectedProducer() {
+	case ProducerHartebeest:
+		name = "HARTEBEEST"
+	case ProducerKlipspringer:
+		name = "KLIPSPRINGER"
+	case ProducerBlesbok:
+		name = "BLESBOK"
+	}
+	label := " LOGS · " + name + " "
+	if m.LogPending && len(m.Log) == 0 {
+		label = " LOGS · " + name + " · reading… "
+	}
+	fill := width - displayWidth(label) - 2
+	if fill < 0 {
+		fill = 0
+	}
+	return "──" + label + strings.Repeat("─", fill)
+}
+
+// SelectedProducer names the level of the selected line, or "" for the job line.
+func (m *Model) SelectedProducer() string { return m.selectedProducer() }
 
 // moveDetailCursor moves the pane's cursor by delta and scrolls to keep it
 // visible, so the highlight never leaves the screen while the pane has focus.
@@ -621,7 +651,25 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	lines := m.headerBand(width, left, right, stats, sampler, now, colour)
 
 	rows := height - HeaderBandRows - 1
+	// The right side is split: the record on top, the log below it. The log gets a
+	// third of the body, never fewer than three rows, and always leaves at least one
+	// record row plus the log's own heading.
+	logRows := rows / 3
+	if logRows < 3 {
+		logRows = 3
+	}
+	if logRows > rows-2 {
+		logRows = rows - 2
+	}
+	if logRows < 0 {
+		logRows = 0
+	}
+	detailRows := rows - logRows
+	if logRows > 0 {
+		detailRows--
+	}
 	m.entries = m.flatten(left)
+	m.paneRows = detailRows
 	m.reconcile(rows)
 
 	details := wrapLabelled(m.paneLines(), right)
@@ -634,7 +682,6 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		m.DetailOffset = maxDetail
 	}
 
-	m.paneRows = rows
 	if m.DetailCursor >= len(details) {
 		m.DetailCursor = len(details) - 1
 	}
@@ -642,6 +689,10 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		m.DetailCursor = 0
 	}
 	for index := 0; index < rows; index++ {
+		if index == detailRows && logRows > 0 {
+			lines = append(lines, line("", left)+" | "+style(line(m.logHeading(right), right), cyanStyle, colour))
+			continue
+		}
 		position := m.TreeOffset + index
 		tree := line("", left)
 		if position < len(m.entries) {
@@ -663,6 +714,22 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		}
 		// Fit first, then style: line() sanitises control characters, which would
 		// strip an escape sequence that was applied before it.
+		if index > detailRows && logRows > 0 {
+			// The log tail, bottom aligned: a short log sits on the last rows of its
+			// pane, and the newest line is always the last one.
+			first := len(m.Log) - logRows
+			if first < 0 {
+				first = 0
+			}
+			blank := logRows - (len(m.Log) - first)
+			position := index - detailRows - 1
+			text := ""
+			if position >= blank && first+position-blank < len(m.Log) {
+				text = m.Log[first+position-blank]
+			}
+			lines = append(lines, line("", left)+" | "+line(text, right))
+			continue
+		}
 		detail := line("", right)
 		at := m.DetailOffset + index
 		if at < len(details) {

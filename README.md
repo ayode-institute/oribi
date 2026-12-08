@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 02:04:01 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 02:42:26 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.2% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 444/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 3.1/3.7/3.1 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 25.5% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 427/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
+Load 3.8/3.0/2.8 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
@@ -294,14 +294,14 @@ dead        0s      thinking    blesbok-00000006                               |
   ▾ Klipspringer  implementer · step-6                                |           step-2  implementer  063005s000000Z-500002  running         
     Blesbok  thinking · dead · idle 0s                                         |           step-2  implementer  063005s000000Z-400002  stopped shutdown
 working     1s      thinking    blesbok-00000007                               |  wall=10m0s                                                                    
-▾ Hartebeest  ayode-institute/blesbok#7                                        | verdict   working (verdict-working)                                            
-  ▾ Klipspringer  implementer · step-7                                | state     tool_input · idle 5s                                                 
-    Blesbok  thinking · working · idle 1s                                      | model     openrouter/openai/gpt-6-luna effort=high                             
-dead        -       -           blesbok-00000008                               | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
-▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                             | es=0 seq=412                                                                   
-  ▾ Klipspringer  (no session recorded)                                        | message   turns=1 bytes=1000 parts{reasoning=1}                                
-    Blesbok  - · dead · idle -                                                 | session   ready                                                                
-dead        1h0m0s  idle        blesbok-00000011                               | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+                                                                               | ── LOGS · JOB ─────────────────────────────────────────────────────────────────
+                                                                               | 00:00:00 session ready 063005s000000Z-400002                                   
+                                                                               | 00:00:00 session stop shutdown 063005s000000Z-400002                           
+                                                                               | 00:00:00 session ready 063005s000000Z-500002                                   
+                                                                               | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
+                                                                               | 00:00:00 provider attempt reqId=gen_01M927                                     
+                                                                               | 00:00:00 provider delta reqId=gen_01M927 class=tool_args                       
+                                                                               | 00:00:00 provider delta reqId=gen_01M927 class=tool_args                       
 ·=no sample | ↑/↓ move · Space fold · ←/→ · Tab (tree) · q quit                                                                                                 
 ```
 
@@ -313,7 +313,7 @@ dead        1h0m0s  idle        blesbok-00000011                               |
 | 6 | load history | disk-busy history |
 | 7 | machine-total `Net … KB/s` band | verdict tally |
 | 8 | column headings — the title bar | `SELECTED DETAILS` |
-| 9 … | one job per live instance, with its producer tree | the selected instance's record |
+| 9 … | one job per live instance, with its producer tree | the selected instance's record, split above that producer's log |
 | last | control legend | |
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
@@ -467,6 +467,15 @@ record count: the count is appended to on every write, so an unchanged count is
 proof the cached turn is still current, and moving the cursor back to a job costs
 one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
 already needs.
+
+**The log pane.** The right side is split horizontally: the record on top, a
+time-ordered log below it, headed with the producer it belongs to. The log follows
+the **selected line**, not only the selected job — choosing Klipspringer and then
+Blesbok shows two different logs of the same instance. Each producer's log is the
+rows it published: Klipspringer the process samples and the tool calls; Blesbok the
+session, the liveness samples, the provider attempts and the turn summaries;
+Hartebeest none, because it publishes nothing. Rows are time ordered, bounded per
+collection, and the newest line sits at the bottom of the pane.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.

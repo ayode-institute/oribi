@@ -308,6 +308,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {
 		model.Records = state.recordsOf(model.Rows[0].Key)
+		model.Log = state.logsOf(model.Rows[0].Key, "")
 	}
 	fmt.Println(model.Frame(160, 30, !noColour))
 	return nil
@@ -327,7 +328,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, recordsFunc(&current), interval, noColour)
+	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -467,6 +468,12 @@ func (s liveState) rowsOf() []tui.Row {
 	return rows
 }
 
+// logsFunc binds the log reader to the state a refresh replaces, for the same
+// reason recordsFunc exists: a method value would capture a copy.
+func logsFunc(current *liveState) tui.Logs {
+	return func(key, producer string) []string { return current.logsOf(key, producer) }
+}
+
 // recordsFunc binds the record reader to the state a refresh replaces.
 //
 // A method value will not do: x.M evaluates and saves its receiver, so
@@ -475,6 +482,22 @@ func (s liveState) rowsOf() []tui.Row {
 // variable at call time.
 func recordsFunc(current *liveState) tui.Details {
 	return func(key string) tui.Record { return current.recordsOf(key) }
+}
+
+// logLimit bounds how many rows of each collection the log pane reads.
+const logLimit = 40
+
+// logsOf reads the selected producer's log for one job.
+func (s liveState) logsOf(key, producer string) []string {
+	leaf := s.leaves[key]
+	if leaf == nil {
+		return nil
+	}
+	lines, err := leaf.Log(producer, logLimit)
+	if err != nil {
+		return []string{"log unreadable: " + err.Error()}
+	}
+	return lines
 }
 
 // recordsOf renders the selected job's records: one per producer, plus the whole

@@ -26,6 +26,12 @@ var ErrNotATerminal = errors.New("the interactive view requires a terminal on st
 // an error is reported alongside whatever could still be read.
 type Refresh func() (rows []Row, readAt time.Time, failure string)
 
+// Logs reads one producer's log for the selected instance.
+//
+// The log follows the selected line, not only the selected job: choosing
+// Klipspringer and then Blesbok shows two different logs of the same instance.
+type Logs func(key, producer string) []string
+
 // Details reads one instance's records for the pane.
 //
 // It is called for the SELECTION only — once when the view starts, and again
@@ -38,7 +44,7 @@ type Details func(key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -73,6 +79,11 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	// Records already read, so returning to a job paints immediately instead of
 	// blanking the pane for the length of a read.
 	cached := map[string]Record{}
+	// Logs are cached per (job, producer): the log follows the selected line, so a
+	// move between producers on one job is a different log of the same instance.
+	logCached := map[string][]string{}
+	logWanted := ""
+	logReads := make(chan logMsg, 1)
 
 	request := func() {
 		if fetching {
@@ -92,6 +103,26 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	// text a moment old, and the heading marks the read and names the job the text
 	// belongs to when that is not the selected one. The only placeholder is for a
 	// pane that has never held anything, which is startup.
+	wantLog := func() {
+		key := model.SelectedKey()
+		if logs == nil || key == "" {
+			model.Log = nil
+			return
+		}
+		id := key + "\x00" + model.SelectedProducer()
+		if lines, known := logCached[id]; known {
+			model.Log = lines
+			model.LogPending = true
+		}
+		if id == logWanted {
+			return
+		}
+		logWanted = id
+		model.LogPending = true
+		producer := model.SelectedProducer()
+		go func(id, key, producer string) { logReads <- logMsg{id: id, lines: logs(key, producer)} }(id, key, producer)
+	}
+
 	wantRecord := func() {
 		key := model.SelectedKey()
 		if details == nil || key == "" {
@@ -143,6 +174,16 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			fetching = false
 			model.Rows, model.ReadAt, model.Err = msg.rows, msg.readAt, msg.failure
 			wantRecord()
+			wantLog()
+		case msg := <-logReads:
+			logCached[msg.id] = msg.lines
+			if msg.id == logWanted {
+				logWanted = ""
+			}
+			if msg.id == model.SelectedKey()+"\x00"+model.SelectedProducer() {
+				model.Log = msg.lines
+				model.LogPending = false
+			}
 		case msg := <-records:
 			cached[msg.key] = msg.record
 			if msg.key == wanted {
@@ -166,15 +207,19 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
-			was := model.SelectedKey()
+			wasKey, wasProducer := model.SelectedKey(), model.SelectedProducer()
 			if !model.key(key) {
 				return nil
 			}
 			switch {
 			case key == "refresh":
 				request()
-			case model.SelectedKey() != was:
+			case model.SelectedKey() != wasKey:
 				wantRecord()
+				wantLog()
+			case model.SelectedProducer() != wasProducer:
+				// A different producer is a different log of the same instance.
+				wantLog()
 			}
 		case received := <-interrupt:
 			if received != syscall.SIGWINCH {
@@ -190,6 +235,12 @@ type snapshotMsg struct {
 	rows    []Row
 	readAt  time.Time
 	failure string
+}
+
+// logMsg is one completed log read.
+type logMsg struct {
+	id    string
+	lines []string
 }
 
 // recordMsg is one completed record read.

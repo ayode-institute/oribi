@@ -330,3 +330,61 @@ func TestLastProviderFinishIsCachedUntilTheCountChanges(t *testing.T) {
 		t.Fatalf("a changed count must invalidate the cache: got %+v", fresh)
 	}
 }
+
+// TestLogReadsEachProducersRows pins the log reader: per producer, time ordered,
+// bounded, and empty for a producer that publishes nothing.
+func TestLogReadsEachProducersRows(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	write(t, filepath.Join(dir, "@session"),
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","kind":"ready","instance":"inst-1","agent":"a","step":"s"}`)
+	write(t, filepath.Join(dir, "@liveness"),
+		`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":10,"progressSeq":7}`)
+	write(t, filepath.Join(dir, "@supervision"),
+		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024}`)
+
+	blesbok, err := leaf.Log("blesbok", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blesbok) != 2 {
+		t.Fatalf("blesbok log = %v", blesbok)
+	}
+	if !strings.Contains(blesbok[0], "session ready") || !strings.Contains(blesbok[1], "liveness") {
+		t.Fatalf("blesbok log = %v, want the session before the liveness sample", blesbok)
+	}
+
+	klipspringer, err := leaf.Log("klipspringer", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(klipspringer) != 1 || !strings.Contains(klipspringer[0], "supervision alive=true") {
+		t.Fatalf("klipspringer log = %v", klipspringer)
+	}
+
+	hartebeest, err := leaf.Log("hartebeest", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hartebeest) != 0 {
+		t.Fatalf("hartebeest publishes nothing, got %v", hartebeest)
+	}
+
+	// The whole job is every collection, still in time order.
+	job, err := leaf.Log("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(job) != 3 || !strings.Contains(job[0], "session") || !strings.Contains(job[2], "supervision") {
+		t.Fatalf("job log = %v, want all three in time order", job)
+	}
+
+	// The bound keeps the newest rows.
+	tail, err := leaf.Log("", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tail) != 2 || !strings.Contains(tail[1], "supervision") {
+		t.Fatalf("bounded log = %v, want the two newest", tail)
+	}
+}
