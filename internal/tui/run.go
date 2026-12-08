@@ -199,7 +199,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				// from one job to the next; only a leaf that does not publish it falls
 				// back, and only to a collection this leaf actually has.
 				if model.adoptLogNames(msg.record.Collections) {
-					model.Log, model.LogOffset = nil, 0
+					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 				}
 				wantLog()
 			}
@@ -224,9 +224,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			case key == "refresh":
 				request()
 			case model.SelectedKey() != wasKey:
-				// Another job is another set of rows, so the log scroll starts over
-				// rather than pointing into a list that is no longer on screen.
-				model.LogOffset = 0
+				// Another job is another set of rows, so the log cursor and scroll
+				// start over rather than pointing into a list that is gone.
+				model.LogCursor, model.LogOffset = 0, 0
 				wantRecord()
 				wantLog()
 			case model.LogName != wasLog:
@@ -283,14 +283,14 @@ func (m *Model) key(pressed string) bool {
 	case "refresh":
 	case "tab", "focus":
 		m.Focus = (m.Focus + 1) % 3
+	case "back-tab":
+		m.Focus = (m.Focus + 2) % 3
 	case "up":
 		switch m.Focus {
 		case FocusDetails:
 			m.moveDetailCursor(-1)
 		case FocusLogs:
-			if m.LogOffset > 0 {
-				m.LogOffset--
-			}
+			m.moveLogCursor(-1)
 		default:
 			if m.Selected > 0 {
 				m.Selected--
@@ -301,9 +301,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusDetails:
 			m.moveDetailCursor(1)
 		case FocusLogs:
-			if m.LogOffset < len(m.Log)-1 {
-				m.LogOffset++
-			}
+			m.moveLogCursor(1)
 		default:
 			if m.Selected < len(m.entries)-1 {
 				m.Selected++
@@ -314,9 +312,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusDetails:
 			m.moveDetailCursor(-10)
 		case FocusLogs:
-			if m.LogOffset -= 10; m.LogOffset < 0 {
-				m.LogOffset = 0
-			}
+			m.moveLogCursor(-10)
 		default:
 			if m.Selected -= 10; m.Selected < 0 {
 				m.Selected = 0
@@ -327,12 +323,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusDetails:
 			m.moveDetailCursor(10)
 		case FocusLogs:
-			if m.LogOffset += 10; m.LogOffset > len(m.Log)-1 {
-				m.LogOffset = len(m.Log) - 1
-				if m.LogOffset < 0 {
-					m.LogOffset = 0
-				}
-			}
+			m.moveLogCursor(10)
 		default:
 			if m.Selected += 10; m.Selected >= len(m.entries) {
 				m.Selected = len(m.entries) - 1
@@ -362,7 +353,7 @@ func (m *Model) key(pressed string) bool {
 			// The strip is the pane's first row, so Home is where the log is chosen.
 			m.setDetailCursor(0)
 		case FocusLogs:
-			m.LogOffset = 0
+			m.setLogCursor(0)
 		default:
 			m.Selected = 0
 		}
@@ -371,10 +362,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusDetails:
 			m.setDetailCursor(len(m.paneLines()))
 		case FocusLogs:
-			m.LogOffset = len(m.Log) - 1
-			if m.LogOffset < 0 {
-				m.LogOffset = 0
-			}
+			m.setLogCursor(len(m.Log) - 1)
 		default:
 			m.Selected = len(m.entries) - 1
 		}
@@ -416,6 +404,8 @@ func readKeys(input io.Reader, output chan<- string) {
 				output <- "home"
 			case 'F':
 				output <- "end"
+			case 'Z':
+				output <- "back-tab"
 			case '1':
 				state = 5
 			case '5':

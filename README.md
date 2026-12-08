@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 03:11:32 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 03:24:20 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 25.9% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 81.5% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 431/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 4.2/3.2/3.0 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 24.4% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 82.9% █████████████████████████████████████████████████|█░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 443/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 5.0/4.6/4.0 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
 ▾ working     5s      tool_input  blesbok-00000002                             | LOGS  [@liveness]  @provider  @session  @supervision  @tools                   
@@ -302,7 +302,7 @@ Net KB/s unavailable      [··························�
     ▾ Klipspringer  (no session recorded)                                      |                                                                                
         Blesbok  - · dead · idle -                                             |                                                                                
 ▾ dead        1h0m0s  idle        blesbok-00000011                             |                                                                                
-·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab (tree) · q quit                                                                           
+·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab (tree) · q quit                                                                      
 ```
 
 | Row | Left pane | Right pane |
@@ -354,12 +354,12 @@ reads `Unavailable`, never `0%`.
 
 | Key | Action |
 |---|---|
-| `↑`/`↓` or `k`/`j` | move the tree selection, or the pane's cursor when the pane has focus |
+| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor |
 | `Page Up`/`Page Down` | move ten rows |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
-| `Tab` (or `f`) | move the cursor between the tree, the records and the log |
+| `Tab` (or `f`) / `Shift-Tab` | move the cursor between the tree, the records and the log, forward or back |
 | `r` | re-read the registry now |
 | `q` | quit |
 
@@ -505,8 +505,13 @@ publishes it; only a leaf that does not falls back, and only to a collection it
 does have. The log therefore no longer follows the tree line — selecting
 Klipspringer or Blesbok changes the record above, not the log below.
 
-Rows are shown **newest first**, like a history, and `↑`/`↓` scroll back through the
-older ones. Each line carries **jq's palette**, the one a reader of `jq -C` already
+Rows are shown **newest first**, like a history. The pane has its own **line
+cursor**: `Tab` into it and the selected line is inverse, `↑`/`↓` move it one line at
+a time — down toward older entries, up toward newer ones — and the window scrolls to
+keep it in view. It starts on the newest line whenever the job or the collection
+changes.
+
+Each line carries **jq's palette**, the one a reader of `jq -C` already
 knows: the collection and every field name in bold blue, string values in green,
 numbers and booleans in the terminal's default colour, and the pane's `-` marker in
 the bright black jq gives `null`. A row the reader could not decode is shown in

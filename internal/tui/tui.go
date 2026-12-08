@@ -129,7 +129,7 @@ func (m *Model) moveLogChoice(delta int) {
 		at = len(m.LogNames) - 1
 	}
 	m.LogName = m.LogNames[at]
-	m.LogOffset = 0
+	m.LogCursor, m.LogOffset = 0, 0
 }
 
 // Producer names one level of the job tree.
@@ -226,10 +226,16 @@ type Model struct {
 	LogNames []string
 	LogName  string
 	// Log is the chosen collection's rows, oldest first; the pane draws it newest
-	// first.
+	// first. LogCursor is the line the cursor is on and LogOffset the first line
+	// the pane shows, both counted back from the newest row, so selecting and
+	// scrolling share one coordinate.
 	Log        []string
+	LogCursor  int
 	LogOffset  int
 	LogPending bool
+	// logBody is how many log lines the last frame showed, so a cursor move can
+	// keep itself visible without a render.
+	logBody int
 	// Closed holds the node ids the user has folded. Everything starts open, so
 	// the tree answers the question it exists for before a key is pressed.
 	Closed map[string]bool
@@ -596,6 +602,16 @@ func isClock(field string) bool {
 	return true
 }
 
+// inverse marks a line as the cursor, keeping the mark across the resets inside
+// it: a coloured field ends with a reset, which would otherwise cancel the
+// selection after the first word.
+func inverse(text string, colour bool) string {
+	if !colour {
+		return text
+	}
+	return selectStyle + strings.ReplaceAll(text, resetStyle, resetStyle+selectStyle) + resetStyle
+}
+
 // bar renders a line as a pane title bar: black on cyan, the same band the column
 // headings use, so a title reads as a title and not as coloured text.
 func bar(text string, width int, colour bool) string {
@@ -728,6 +744,37 @@ func (m *Model) moveDetailCursor(delta int) {
 
 // setDetailCursor places the pane's cursor and scrolls to keep it visible.
 func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor) }
+
+// moveLogCursor moves the log pane's line cursor and scrolls to keep it visible.
+//
+// The coordinate is counted back from the newest row, because that is how the
+// pane draws: up moves toward the newest line, down toward the oldest.
+func (m *Model) moveLogCursor(delta int) {
+	if len(m.Log) == 0 {
+		m.LogCursor, m.LogOffset = 0, 0
+		return
+	}
+	m.LogCursor += delta
+	if m.LogCursor < 0 {
+		m.LogCursor = 0
+	}
+	if m.LogCursor >= len(m.Log) {
+		m.LogCursor = len(m.Log) - 1
+	}
+	rows := m.logBody
+	if rows <= 0 {
+		rows = 1
+	}
+	if m.LogCursor < m.LogOffset {
+		m.LogOffset = m.LogCursor
+	}
+	if m.LogCursor >= m.LogOffset+rows {
+		m.LogOffset = m.LogCursor - rows + 1
+	}
+}
+
+// setLogCursor places the log cursor and scrolls to keep it visible.
+func (m *Model) setLogCursor(at int) { m.moveLogCursor(at - m.LogCursor) }
 
 // SelectedID returns the node a fold would act on.
 func (m *Model) SelectedID() string {
@@ -998,6 +1045,18 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.LogOffset < 0 {
 		m.LogOffset = 0
 	}
+	// The log's cursor lives in the same coordinate as its scroll, so the pane's
+	// last frame states how many lines it may move within.
+	m.logBody = logRows - 1
+	if m.logBody < 1 {
+		m.logBody = 1
+	}
+	if m.LogCursor >= len(m.Log) {
+		m.LogCursor = len(m.Log) - 1
+	}
+	if m.LogCursor < 0 {
+		m.LogCursor = 0
+	}
 	// The cursor runs over the strip as well as the record's lines.
 	if m.DetailCursor > len(details) {
 		m.DetailCursor = len(details)
@@ -1047,6 +1106,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				detail = line(text, right)
 			} else {
 				detail = logLine(text, right, colour)
+				// Inverse is the cursor, and only the focused pane shows one.
+				if len(m.Log) > 0 && m.Focus == FocusLogs &&
+					m.LogOffset+(index-detailRows-1) == m.LogCursor {
+					detail = inverse(detail, colour)
+				}
 			}
 		case index == 0:
 			// The records pane's first row is the log strip: the leaf's
@@ -1070,7 +1134,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, tree+" | "+detail)
 	}
 
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab ("+m.focusName()+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

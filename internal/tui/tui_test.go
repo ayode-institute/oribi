@@ -565,6 +565,102 @@ func TestLogStripWindowsToTheChosenName(t *testing.T) {
 	}
 }
 
+// TestShiftTabMovesFocusBackwards pins the reverse cycle: forward reaches the log
+// through the record, and back-tab returns the same way it came.
+func TestShiftTabMovesFocusBackwards(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+
+	model.key("tab")
+	if model.Focus != FocusDetails {
+		t.Fatalf("focus = %d, want the records pane", model.Focus)
+	}
+	model.key("tab")
+	if model.Focus != FocusLogs {
+		t.Fatalf("focus = %d, want the log pane", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusDetails {
+		t.Fatalf("focus = %d, want the records pane", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusTree {
+		t.Fatalf("focus = %d, want the tree", model.Focus)
+	}
+	// From the tree it wraps to the log, the last pane in the cycle.
+	model.key("back-tab")
+	if model.Focus != FocusLogs {
+		t.Fatalf("focus = %d, want the log pane", model.Focus)
+	}
+}
+
+// TestLogPaneCursorIsALineSelector pins the log's cursor: inverse is drawn on one
+// log line while the pane has focus, it moves with the arrows, and the jq colours
+// survive the selection rather than cancelling it at the first field.
+func TestLogPaneCursorIsALineSelector(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+	model.Log = []string{
+		"00:00:00 liveness thinking verdict=working idleMs=1",
+		"00:00:05 liveness thinking verdict=working idleMs=2",
+		"00:00:10 liveness thinking verdict=working idleMs=3",
+	}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+
+	// Unfocused: no line in the log pane is inverse.
+	rows := render()
+	for _, row := range rows {
+		if strings.Contains(row, "idleMs=") && strings.Contains(row, selectStyle) {
+			t.Fatalf("row %q: an unfocused log pane must not show a cursor", row)
+		}
+	}
+
+	model.Focus = FocusLogs
+	rows = render()
+	cursor := -1
+	for index, row := range rows {
+		if strings.Contains(row, "idleMs=") && strings.Contains(row, selectStyle) {
+			if cursor >= 0 {
+				t.Fatal("the log pane must show exactly one cursor line")
+			}
+			cursor = index
+		}
+	}
+	if cursor < 0 {
+		t.Fatal("the focused log pane must show its cursor")
+	}
+	// Newest first: the cursor starts on the newest row.
+	if !strings.Contains(rows[cursor], "00:00:10") {
+		t.Fatalf("row %d = %q, want the newest line", cursor+1, rows[cursor])
+	}
+	// The line keeps its jq colours.
+	if !strings.Contains(rows[cursor], jqKey+"liveness"+resetStyle) ||
+		!strings.Contains(rows[cursor], jqString+"thinking"+resetStyle) {
+		t.Fatalf("row %d = %q, want the palette under the cursor", cursor+1, rows[cursor])
+	}
+
+	model.key("down")
+	rows = render()
+	if !strings.Contains(rows[cursor+1], "00:00:05") || !strings.Contains(rows[cursor+1], selectStyle) {
+		t.Fatalf("row %d = %q, want the next older line selected", cursor+2, rows[cursor+1])
+	}
+	if strings.Contains(rows[cursor], selectStyle) {
+		t.Fatal("only the cursor line may be inverse")
+	}
+
+	model.key("up")
+	rows = render()
+	if !strings.Contains(rows[cursor], "00:00:10") || !strings.Contains(rows[cursor], selectStyle) {
+		t.Fatalf("row %d = %q, want the newest line selected again", cursor+1, rows[cursor])
+	}
+}
+
 // TestReadKeysDecodesEveryBinding pins the decoder against the legend.
 //
 // A key the handler knows but the decoder never emits is invisible to the user:
@@ -574,6 +670,7 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"space", " ", "toggle"},
 		{"tab", "\t", "tab"},
+		{"shift tab", "\x1b[Z", "back-tab"},
 		{"f", "f", "focus"},
 		{"F", "F", "focus"},
 		{"q", "q", "quit"},
