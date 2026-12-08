@@ -641,10 +641,14 @@ func (s liveState) recordsOf(key string) tui.Record {
 	// current record, so the log strip exposes them beside the collections when
 	// the storage root resolves.
 	collections = append(collections, leaf.LocalLogNames()...)
-	whole := make([]string, 0, len(hartebeest)+len(klipspringer)+len(blesbok))
+	// The whole record leads with the gateway's verdict and state, then the route
+	// and session identity, and ends with the instance history that Klipspringer
+	// carries. A complete history can be long; the status the operator acts on
+	// must not be pushed off the pane by it.
+	whole := make([]string, 0, len(blesbok)+len(hartebeest)+len(klipspringer))
+	whole = append(whole, blesbok...)
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
-	whole = append(whole, blesbok...)
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
 		Blesbok: blesbok, Collections: collections, RoleDescriptions: roleDescriptions(leaf)}
 }

@@ -360,3 +360,36 @@ func TestHistoryMarksTheLastInstanceOfAFinishedRoute(t *testing.T) {
 		t.Fatalf("live row = %q", live[1])
 	}
 }
+
+// A complete history must not push the gateway's status off the record pane. The
+// whole record leads with the verdict and state Blesbok reports and ends with the
+// instance history Klipspringer carries.
+func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@session",
+		`{"v":1,"ts":"2026-12-08T15:00:00Z","kind":"ready","instance":"inst-1","agent":"fixer","step":"fixing-1"}`,
+		`{"v":1,"ts":"2026-12-08T15:05:00Z","kind":"stop","instance":"inst-1","reason":"shutdown","wallMs":300000}`)
+	key := "proj-00000001"
+	state := liveState{
+		leaves:    map[string]*registry.Leaf{key: leaf},
+		instances: map[string]render.Instance{key: {Key: key, Instance: "inst-1", Verdict: "suspended", Reason: "stopped"}},
+	}
+	record := state.recordsOf(key)
+	if len(record.Whole) == 0 || !strings.HasPrefix(record.Whole[0], "verdict   suspended") {
+		t.Fatalf("whole record must lead with the verdict, got %+v", record.Whole)
+	}
+	history := -1
+	for index, line := range record.Whole {
+		if strings.HasPrefix(line, "history ") {
+			history = index
+		}
+	}
+	if history < 0 {
+		t.Fatalf("whole record lost the history: %+v", record.Whole)
+	}
+	for _, line := range record.Whole[history+1:] {
+		if !strings.HasPrefix(line, "          ") {
+			t.Fatalf("history must end the whole record, got %q after the header", line)
+		}
+	}
+}
