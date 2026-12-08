@@ -273,27 +273,27 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 02:42:26 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 02:45:56 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 25.5% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 25.9% ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
 Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 427/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
-Load 3.8/3.0/2.8 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Processes 426/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
+Load 3.0/3.1/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
-VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
-working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
+  VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
+▾ working     5s      tool_input  blesbok-00000002                             | issue     ayode-institute/blesbok#2                                            
 ▾ Hartebeest  ayode-institute/blesbok#2                                        | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
   ▾ Klipspringer  implementer · step-2                                | role      implementer                                                 
-    Blesbok  tool_input · working · idle 5s                                    | step      step-2                                                               
-stalled     20m0s   thinking    blesbok-00000003                               | instance  063005s000000Z-500002                                                
+      Blesbok  tool_input · working · idle 5s                                  | step      step-2                                                               
+▾ stalled     20m0s   thinking    blesbok-00000003                             | instance  063005s000000Z-500002                                                
 ▾ Hartebeest  ayode-institute/blesbok#3                                        | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
   ▾ Klipspringer  implementer · step-3                                | journal   seq=1204 age=0s                                                      
-    Blesbok  thinking · stalled · idle 20m0s                                   | opencode  ses_corpus                                                           
-dead        0s      thinking    blesbok-00000006                               | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
+      Blesbok  thinking · stalled · idle 20m0s                                 | opencode  ses_corpus                                                           
+▾ dead        0s      thinking    blesbok-00000006                             | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
 ▾ Hartebeest  ayode-institute/blesbok#6                                        | history   2 instance(s), newest first                                          
   ▾ Klipspringer  implementer · step-6                                |           step-2  implementer  063005s000000Z-500002  running         
-    Blesbok  thinking · dead · idle 0s                                         |           step-2  implementer  063005s000000Z-400002  stopped shutdown
-working     1s      thinking    blesbok-00000007                               |  wall=10m0s                                                                    
+      Blesbok  thinking · dead · idle 0s                                       |           step-2  implementer  063005s000000Z-400002  stopped shutdown
+▾ working     1s      thinking    blesbok-00000007                             |  wall=10m0s                                                                    
                                                                                | ── LOGS · JOB ─────────────────────────────────────────────────────────────────
                                                                                | 00:00:00 session ready 063005s000000Z-400002                                   
                                                                                | 00:00:00 session stop shutdown 063005s000000Z-400002                           
@@ -402,6 +402,10 @@ working     5s      tool_input  blesbok-00000002
   ▾ Klipspringer  implementer · step-2
     Blesbok  tool_input · working · idle 5s
 ```
+
+The job line is itself a **container**: it carries its own fold marker and `Space`
+collapses its whole subtree, so a fleet of many jobs reduces to one line each
+without losing the producers of the job you are reading.
 
 The tree is a **navigator**: one line per producer, and Blesbok indented under
 Klipspringer because Klipspringer is what launched and supervises it. Selecting a

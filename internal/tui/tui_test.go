@@ -290,6 +290,57 @@ func treeIndent(row string) int {
 
 // TestPaneFollowsTheSelectedProducer pins that selecting a producer shows that
 // producer's record, and the job line shows all three.
+// TestJobLineIsAFoldContainer pins that the job line carries a marker, folds with
+// Space, and lines up with the column heading above it.
+func TestJobLineIsAFoldContainer(t *testing.T) {
+	model := treeModel()
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	rows := render()
+	if !strings.HasPrefix(rows[7], "  VERDICT") {
+		t.Fatalf("row 8 = %q, want the heading indented by the marker gutter", rows[7])
+	}
+	if !strings.HasPrefix(rows[8], "▾ ") {
+		t.Fatalf("row 9 = %q, want the job line marked as an open container", rows[8])
+	}
+	if strings.TrimPrefix(rows[8], "▾ ")[:7] != "working" {
+		t.Fatalf("row 9 = %q, want the verdict under the VERDICT heading", rows[8])
+	}
+
+	model.Selected = 0
+	model.key("toggle")
+	rows = render()
+	if !strings.HasPrefix(rows[8], "▸ ") {
+		t.Fatalf("row 9 = %q, want the job line marked closed", rows[8])
+	}
+	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
+		t.Fatal("folding the job must hide the producers under it")
+	}
+}
+
+// TestFoldingIsNotAChange pins that the marker is not part of what a change is
+// measured against: folding a line must not make it read as changed.
+func TestFoldingIsNotAChange(t *testing.T) {
+	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	model := treeModel()
+	model.ReadAt, model.RecordAt = base, base
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	render()
+	model.ReadAt = base.Add(time.Second)
+	render()
+
+	// Fold a producer, then let a registry read land.
+	model.Selected = 1
+	model.key("toggle")
+	model.ReadAt = base.Add(2 * time.Second)
+	if rows := render(); boldInBody(rows) {
+		t.Fatal("folding must not read as a change at the next read")
+	}
+}
+
 // TestReadKeysDecodesEveryBinding pins the decoder against the legend.
 //
 // A key the handler knows but the decoder never emits is invisible to the user:

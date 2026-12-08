@@ -203,7 +203,7 @@ func (m *Model) trackTree() {
 	}
 	tree := make(map[string]string, len(m.entries))
 	for _, visible := range m.entries {
-		tree[visible.id] = visible.text
+		tree[visible.id] = visible.content
 	}
 	if m.marks.treeAt.IsZero() {
 		// The first read is not a change: marking it would bold the whole screen.
@@ -256,12 +256,34 @@ type entry struct {
 	// key is the live instance the line belongs to.
 	key  string
 	text string
+	// content is the line without its fold marker, which is what a change is
+	// measured against: folding a node must not read as the node changing.
+	content string
 	// job marks the root line, which is laid out in columns rather than indented.
 	job   bool
 	depth int
 	// producer is the level this line belongs to; empty on the job line, which
 	// shows the whole record.
 	producer string
+}
+
+// markerWidth is the room a fold marker takes on every tree line, so the columns
+// beneath a job line up with it.
+const markerWidth = 2
+
+// foldMarker is the open or closed marker, and treeBlankMarker holds its place on a
+// line that cannot be folded.
+const (
+	foldOpen        = "▾ "
+	foldClosed      = "▸ "
+	treeBlankMarker = "  "
+)
+
+func foldMarker(open bool) string {
+	if open {
+		return foldOpen
+	}
+	return foldClosed
 }
 
 // nodeOpen reports whether a node is expanded.
@@ -293,7 +315,12 @@ func (m *Model) setOpen(id string, open bool) {
 func (m *Model) flatten(left int) []entry {
 	var out []entry
 	for _, row := range m.Rows {
-		out = append(out, entry{id: row.Key, key: row.Key, text: columns(row, left), job: true})
+		marker := treeBlankMarker
+		if len(row.Children) > 0 {
+			marker = foldMarker(m.nodeOpen(row.Key))
+		}
+		content := columns(row, left-markerWidth)
+		out = append(out, entry{id: row.Key, key: row.Key, text: marker + content, content: content, job: true})
 		if !m.nodeOpen(row.Key) {
 			continue
 		}
@@ -310,12 +337,12 @@ func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []e
 		marker := ""
 		switch {
 		case !hasBody:
-		case open:
-			marker = "▾ "
+			marker = treeBlankMarker
 		default:
-			marker = "▸ "
+			marker = foldMarker(open)
 		}
-		out = append(out, entry{id: node.ID, key: key, depth: depth, producer: node.Producer, text: indent + marker + node.Label})
+		out = append(out, entry{id: node.ID, key: key, depth: depth, producer: node.Producer,
+			text: indent + marker + node.Label, content: node.Label})
 		if !open {
 			continue
 		}
@@ -622,7 +649,7 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		// The machine-total byte band: full left half, its own ten-second cadence and
 		// fixed scale, so a column's height is a rate.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
-		titleBarRow(columnHeading(left), line(m.detailsHeading(), right), colour),
+		titleBarRow(strings.Repeat(" ", markerWidth)+columnHeading(left-markerWidth), line(m.detailsHeading(), right), colour),
 	}
 }
 
