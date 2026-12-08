@@ -450,3 +450,75 @@ func TestLogKeepsTheNewestRows(t *testing.T) {
 		t.Fatalf("bounded log = %v, want the two newest in order", lines)
 	}
 }
+
+// TestLogAlignsKeysAndValues pins the column layout: a name begins at the same
+// column on every row of a shape, and its value ends at the same column, so a run
+// of samples reads down a column rather than across ragged lines.
+func TestLogAlignsKeysAndValues(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	write(t, filepath.Join(dir, "@liveness"),
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","state":"thinking","verdict":"working","idleMs":83,"progressSeq":286}`+"\n"+
+			`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":1790,"progressSeq":9}`)
+
+	lines, err := leaf.Log("@liveness", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v", lines)
+	}
+	t.Logf("%q\n%q", lines[0], lines[1])
+
+	for _, key := range []string{"verdict=", "idleMs=", "progress="} {
+		first, second := strings.Index(lines[0], key), strings.Index(lines[1], key)
+		if first != second {
+			t.Fatalf("%s starts at %d and %d, want one column", key, first, second)
+		}
+	}
+	// 1790 sets the column; 83 is right-aligned inside it.
+	if !strings.Contains(lines[0], "idleMs=  83") {
+		t.Fatalf("line = %q, want the short value right-aligned", lines[0])
+	}
+	if !strings.Contains(lines[1], "idleMs=1790") {
+		t.Fatalf("line = %q", lines[1])
+	}
+}
+
+// TestLogDoesNotPadFreeText pins the value-column cap: a long reason must not set
+// a column hundreds of columns wide, which would push every shorter value off the
+// pane.
+func TestLogDoesNotPadFreeText(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	long := strings.Repeat("x", 200)
+	write(t, filepath.Join(dir, "@interventions"),
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","action":"start-failed","source":"mcp","outcome":"failed","reason":"`+long+`"}`+"\n"+
+			`{"v":1,"ts":"2026-12-08T00:00:02Z","action":"unobservable","source":"@liveness","outcome":"observed","reason":"no live instance"}`)
+
+	lines, err := leaf.Log("@interventions", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v", lines)
+	}
+	if !strings.Contains(lines[0], "reason="+long) {
+		t.Fatalf("line = %q, want the long reason unpadded", lines[0])
+	}
+	// The short reason is right-aligned within the cap, not within the long value.
+	at := strings.Index(lines[1], "reason=")
+	if at < 0 {
+		t.Fatalf("line = %q, want a reason field", lines[1])
+	}
+	rest := lines[1][at+len("reason="):]
+	if !strings.HasSuffix(rest, "no live instance") {
+		t.Fatalf("line = %q, want the short reason", lines[1])
+	}
+	if pad := len(rest) - len(strings.TrimLeft(rest, " ")); pad > maxValueColumn {
+		t.Fatalf("the value is padded by %d columns, want at most %d", pad, maxValueColumn)
+	}
+	if len(lines[1]) > 120 || len(lines[1]) >= len(lines[0]) {
+		t.Fatalf("line is %d columns (long row %d), want it bounded", len(lines[1]), len(lines[0]))
+	}
+}

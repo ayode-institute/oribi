@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 03:26:48 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 03:39:53 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.1% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.3% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 84.5% █████████████████████████████████████████████████|██░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 451/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 4.7/4.7/4.1 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
+Memory  [ 24.6% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 83.8% █████████████████████████████████████████████████|█░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 441/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 4.9/5.3/4.9 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
 ▾ working     5s      tool_input  blesbok-00000002                             | LOGS  [@liveness]  @provider  @session  @supervision  @tools                   
@@ -510,6 +510,20 @@ cursor**: `Tab` into it and the selected line is inverse, `↑`/`↓` move it on
 a time — down toward older entries, up toward newer ones — and the window scrolls to
 keep it in view. It starts on the newest line whenever the job or the collection
 changes.
+
+Fields sit in **columns**: a name begins at a fixed column and its value ends at
+one, so a run of samples reads down the pane instead of across every line.
+
+```
+03:38:50 liveness thinking verdict=working idleMs= 585 progress=374
+03:38:40 liveness thinking verdict=working idleMs= 545 progress=369
+03:38:30 liveness thinking verdict=working idleMs= 119 progress=365
+```
+
+Columns are measured over the rows the read returned, per shape — the ordered field
+names — so a row that does not carry a field is not padded for it. A value column is
+capped at 20 columns: a long reason is free text, and letting it set the width would
+push every shorter reason off the pane.
 
 Each line carries **jq's palette**, the one a reader of `jq -C` already
 knows: the collection and every field name in bold blue, string values in green,

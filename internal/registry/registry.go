@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/sassaby"
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 var (
@@ -597,6 +599,12 @@ func (l *Leaf) LastIntervention() (*records.Intervention, bool, error) {
 // The collection is named by the caller, not inferred: a reader choosing which log
 // to read is asking a question about one collection, and answering with a merge of
 // several would report an order that no writer produced.
+//
+// Fields are laid out in columns: a name begins at a fixed column and its value ends
+// at one, so a run of samples can be read down a column instead of across every
+// line. Widths are measured over the rows this read returned, per shape — the
+// ordered field names — because a row that does not carry a field must not be
+// padded for it to the width of a row that does.
 func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 	if collection == "" {
 		return nil, nil
@@ -611,122 +619,262 @@ func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 	if limit > 0 && len(rows) > limit {
 		rows = rows[len(rows)-limit:]
 	}
+	logged := make([]logRow, 0, len(rows))
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		at, text, err := describeLogRow(collection, row.Bytes)
+		entry, err := describeLogRow(collection, row.Bytes)
 		if err != nil {
 			// One unreadable row must not empty the pane; it is reported in place.
 			out = append(out, collection+" unreadable: "+err.Error())
 			continue
 		}
-		if at.IsZero() {
-			out = append(out, "        "+text)
+		logged = append(logged, entry)
+		// A readable row keeps its place until every column width is known.
+		out = append(out, "")
+	}
+	layouts := logLayouts(logged)
+	next := 0
+	for index, line := range out {
+		if line != "" {
 			continue
 		}
-		out = append(out, at.UTC().Format("15:04:05")+" "+text)
+		out[index] = logged[next].render(layouts[logged[next].shape()])
+		next++
 	}
 	return out, nil
 }
 
+// logField is one named value in a log row.
+type logField struct {
+	name  string
+	value string
+}
+
+// logRow is one row's log event before it is laid out: when it was written, what
+// wrote it, the bare words it states, and its named fields.
+type logRow struct {
+	at      time.Time
+	subject string
+	words   []string
+	fields  []logField
+}
+
+// shape identifies the rows that can share columns: those carrying the same fields
+// in the same order. A row with a different set of fields is laid out on its own,
+// so one shape's long value cannot indent another's first key.
+func (r logRow) shape() string {
+	var out strings.Builder
+	out.WriteString(r.subject)
+	for _, field := range r.fields {
+		out.WriteString("\x00")
+		out.WriteString(field.name)
+	}
+	return out.String()
+}
+
+// maxValueColumn bounds a value column. Fields that fit — counts, verdicts, ids,
+// CPU times — line up; free text such as a reason or a message does not set a
+// column hundreds of columns wide, which would push every other value off screen.
+const maxValueColumn = 20
+
+// logLayout is the column widths one shape needs.
+type logLayout struct {
+	subject int
+	words   int
+	keys    []int
+	values  []int
+}
+
+// logLayouts measures the columns of every shape among the rows.
+func logLayouts(rows []logRow) map[string]*logLayout {
+	layouts := map[string]*logLayout{}
+	for _, row := range rows {
+		key := row.shape()
+		layout := layouts[key]
+		if layout == nil {
+			layout = &logLayout{}
+			layouts[key] = layout
+		}
+		if width := textwidth.DisplayWidth(row.subject); width > layout.subject {
+			layout.subject = width
+		}
+		if width := textwidth.DisplayWidth(strings.Join(row.words, " ")); width > layout.words {
+			layout.words = width
+		}
+		for index, field := range row.fields {
+			for len(layout.keys) <= index {
+				layout.keys = append(layout.keys, 0)
+				layout.values = append(layout.values, 0)
+			}
+			// A key is measured with its '=', which is part of the label's width.
+			if width := textwidth.DisplayWidth(field.name) + 1; width > layout.keys[index] {
+				layout.keys[index] = width
+			}
+			if width := textwidth.DisplayWidth(field.value); width > layout.values[index] {
+				if width > maxValueColumn {
+					width = maxValueColumn
+				}
+				layout.values[index] = width
+			}
+		}
+	}
+	return layouts
+}
+
+// render lays one row out in its shape's columns: the clock, the subject, the bare
+// words, then each name left-aligned and its value right-aligned.
+func (r logRow) render(layout *logLayout) string {
+	var out strings.Builder
+	if r.at.IsZero() {
+		out.WriteString("        ")
+	} else {
+		out.WriteString(r.at.UTC().Format("15:04:05"))
+	}
+	out.WriteString(" ")
+	out.WriteString(textwidth.PadRight(r.subject, layout.subject))
+	if layout.words > 0 {
+		out.WriteString(" ")
+		out.WriteString(textwidth.PadRight(strings.Join(r.words, " "), layout.words))
+	}
+	for index, field := range r.fields {
+		out.WriteString(" ")
+		out.WriteString(textwidth.PadRight(field.name+"=", layout.keys[index]))
+		out.WriteString(textwidth.PadLeft(field.value, layout.values[index]))
+	}
+	return strings.TrimRight(out.String(), " ")
+}
+
 // describeLogRow renders one row as a log event.
-func describeLogRow(collection string, raw []byte) (time.Time, string, error) {
+func describeLogRow(collection string, raw []byte) (logRow, error) {
 	switch collection {
 	case "@supervision":
 		row, err := records.DecodeSupervision(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
 		alive := row.Alive != nil && *row.Alive
-		return parseInstant(row.TS), fmt.Sprintf("supervision alive=%t rss=%s cpu=%s openFiles=%d journalAge=%dms",
-			alive, records.Mebibytes(row.RSSBytes), records.CPUTime(row.CPUTicks), row.OpenFiles, row.LastJournalAgeMs), nil
+		return logRow{
+			at:      parseInstant(row.TS),
+			subject: "supervision",
+			fields: []logField{
+				{name: "alive", value: strconv.FormatBool(alive)},
+				{name: "rss", value: records.Mebibytes(row.RSSBytes)},
+				{name: "cpu", value: records.CPUTime(row.CPUTicks)},
+				{name: "openFiles", value: strconv.Itoa(row.OpenFiles)},
+				{name: "journalAge", value: fmt.Sprintf("%dms", row.LastJournalAgeMs)},
+			},
+		}, nil
 	case "@tools":
 		row, err := records.DecodeTools(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
-		text := fmt.Sprintf("tools %s phase=%s", valueOrDash(row.Tool), row.Phase)
+		fields := []logField{{name: "phase", value: string(row.Phase)}}
 		if row.Status != "" {
-			text += " status=" + row.Status
+			fields = append(fields, logField{name: "status", value: row.Status})
 		}
 		if row.InputCharsSoFar != 0 {
-			text += fmt.Sprintf(" inputChars=%d", row.InputCharsSoFar)
+			fields = append(fields, logField{name: "inputChars", value: strconv.FormatInt(row.InputCharsSoFar, 10)})
 		}
-		return parseInstant(row.Timestamp()), text, nil
+		return logRow{at: parseInstant(row.Timestamp()), subject: "tools",
+			words: []string{valueOrDash(row.Tool)}, fields: fields}, nil
 	case "@session":
 		row, err := records.DecodeSession(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
-		text := "session " + string(row.Kind)
+		words := []string{string(row.Kind)}
 		if row.Reason != "" {
-			text += " " + row.Reason
+			words = append(words, row.Reason)
 		}
 		if row.Instance != "" {
-			text += " " + row.Instance
+			words = append(words, row.Instance)
 		}
-		return parseInstant(row.Timestamp()), text, nil
+		return logRow{at: parseInstant(row.Timestamp()), subject: "session", words: words}, nil
 	case "@liveness":
 		row, err := records.DecodeLiveness(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
-		return parseInstant(row.Timestamp()), fmt.Sprintf("liveness %s verdict=%s idleMs=%d progress=%d",
-			row.State, row.Verdict, row.IdleMs, row.Progress().ProgressSeq), nil
+		return logRow{
+			at:      parseInstant(row.Timestamp()),
+			subject: "liveness",
+			words:   []string{string(row.State)},
+			fields: []logField{
+				{name: "verdict", value: string(row.Verdict)},
+				{name: "idleMs", value: strconv.FormatInt(row.IdleMs, 10)},
+				{name: "progress", value: strconv.FormatUint(row.Progress().ProgressSeq, 10)},
+			},
+		}, nil
 	case "@provider":
 		row, err := records.DecodeProvider(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
-		text := fmt.Sprintf("provider %s reqId=%s", row.Kind, valueOrDash(row.ReqID))
+		fields := []logField{{name: "reqId", value: valueOrDash(row.ReqID)}}
 		if row.Kind == records.ProviderFinish && row.Terminal != nil {
-			text += " terminal=" + row.Terminal.Kind
+			terminal := row.Terminal.Kind
 			if row.Terminal.Source != "" {
-				text += "/" + row.Terminal.Source
+				terminal += "/" + row.Terminal.Source
 			}
+			fields = append(fields, logField{name: "terminal", value: terminal})
 		}
 		if row.Kind == records.ProviderDelta {
-			text += " class=" + string(row.Class)
+			fields = append(fields, logField{name: "class", value: string(row.Class)})
 		}
-		return parseInstant(row.Timestamp()), text, nil
+		return logRow{at: parseInstant(row.Timestamp()), subject: "provider",
+			words: []string{string(row.Kind)}, fields: fields}, nil
 	case "@summary":
 		row, err := records.DecodeSummary(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
-		return parseInstant(row.Timestamp()), fmt.Sprintf("summary turns=%d modelCalls=%d toolCalls=%d",
-			row.Turns, row.ModelCalls, row.ToolCalls), nil
+		return logRow{
+			at:      parseInstant(row.Timestamp()),
+			subject: "summary",
+			fields: []logField{
+				{name: "turns", value: strconv.FormatInt(row.Turns, 10)},
+				{name: "modelCalls", value: strconv.FormatInt(row.ModelCalls, 10)},
+				{name: "toolCalls", value: strconv.FormatInt(row.ToolCalls, 10)},
+			},
+		}, nil
 	case "@interventions":
 		row, err := records.DecodeInterventionLog(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
 		what := row.Kind
 		if what == "" {
 			what = row.Action
 		}
-		text := "intervention " + valueOrDash(what)
+		words := []string{valueOrDash(what)}
 		if row.Source != "" {
-			text += " " + row.Source
+			words = append(words, row.Source)
 		}
 		if row.Outcome != "" {
-			text += " " + row.Outcome
+			words = append(words, row.Outcome)
 		}
+		var fields []logField
 		if row.Delivery != "" {
-			text += " delivery=" + row.Delivery
+			fields = append(fields, logField{name: "delivery", value: row.Delivery})
 		}
 		if reason := strings.Join(strings.Fields(row.Reason), " "); reason != "" {
-			text += " reason=" + reason
+			fields = append(fields, logField{name: "reason", value: reason})
 		}
-		return parseInstant(row.Timestamp()), text, nil
+		return logRow{at: parseInstant(row.Timestamp()), subject: "intervention",
+			words: words, fields: fields}, nil
 	case "@pointer":
 		row, err := records.DecodePointer(raw)
 		if err != nil {
-			return time.Time{}, "", err
+			return logRow{}, err
 		}
 		// A pointer carries no timestamp: it is an address, written once.
-		return time.Time{}, "pointer umbrella=" + row.Umbrella + " leaf=" + row.Leaf, nil
+		return logRow{subject: "pointer", fields: []logField{
+			{name: "umbrella", value: row.Umbrella},
+			{name: "leaf", value: row.Leaf},
+		}}, nil
 	}
-	return time.Time{}, "", fmt.Errorf("no log format for %s", collection)
+	return logRow{}, fmt.Errorf("no log format for %s", collection)
 }
 
 // parseInstant reads a row's timestamp, tolerating the writers' spellings.

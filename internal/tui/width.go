@@ -10,40 +10,12 @@ import (
 	"strings"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
-	"github.com/mattn/go-runewidth"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
-// widthCondition measures printable width with East Asian ambiguity resolved to
-// one column and emoji neutral, which is what a terminal does for the fleet's
-// own names.
-var widthCondition = &runewidth.Condition{EastAsianWidth: false, StrictEmojiNeutral: false}
-
-// stripANSI removes escape sequences so width is measured on what is drawn.
-func stripANSI(text string) string {
-	var out strings.Builder
-	runes := []rune(text)
-	for i := 0; i < len(runes); i++ {
-		if runes[i] == 0x1b && i+1 < len(runes) && runes[i+1] == '[' {
-			i += 2
-			for i < len(runes) && !(runes[i] >= '@' && runes[i] <= '~') {
-				i++
-			}
-			continue
-		}
-		out.WriteRune(runes[i])
-	}
-	return out.String()
-}
-
 // displayWidth is the number of columns the text occupies.
-func displayWidth(text string) int {
-	width := 0
-	clusters := graphemes.FromString(stripANSI(text))
-	for clusters.Next() {
-		width += widthCondition.StringWidth(clusters.Value())
-	}
-	return width
-}
+func displayWidth(text string) int { return textwidth.DisplayWidth(text) }
 
 // padEllipsis pads text to exactly width columns, truncating with an ellipsis
 // when it does not fit. A cell is never left short: a short cell would shift
