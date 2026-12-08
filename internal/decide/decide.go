@@ -116,7 +116,9 @@ type Decision struct {
 	// Liveness is the row the verdict was read from, absent only when there was
 	// none.
 	Liveness *records.Liveness
-	// Supervision is the row that overruled or qualified the verdict.
+	// Supervision is the supervisor row that was read, when the leaf had one. It
+	// is evidence for every verdict, not only the one it overrules: the process
+	// table is the only record a wedged agent cannot write for itself.
 	Supervision *records.Supervision
 	// Intervention is the newest `@interventions` row, absent when there was
 	// none.
@@ -168,6 +170,7 @@ func Decide(liveness *records.Liveness, supervision *records.Supervision, interv
 	}
 	decision.Verdict = liveness.Verdict
 	decision.Liveness = liveness
+	decision.Supervision = supervision
 
 	switch liveness.Verdict {
 	case records.VerdictWorking:

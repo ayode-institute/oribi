@@ -55,6 +55,26 @@ type Instance struct {
 	Model string `json:"model,omitempty"`
 	// Message is the message shape the writer recorded, not a measurement.
 	Message string `json:"message,omitempty"`
+	// Process is the supervisor's view of the instance, when one published it.
+	// It is the only record a wedged agent cannot write for itself.
+	Process *Process `json:"process,omitempty"`
+}
+
+// Process is what the process table says about one instance.
+type Process struct {
+	PID              int    `json:"pid"`
+	Alive            bool   `json:"alive"`
+	RSSBytes         int64  `json:"rssBytes,omitempty"`
+	CPUTicks         int64  `json:"cpuTicks,omitempty"`
+	OpenFiles        int    `json:"openFiles,omitempty"`
+	JournalSeq       int64  `json:"lastJournalSeq,omitempty"`
+	JournalAgeMs     int64  `json:"lastJournalAgeMs,omitempty"`
+	Agent            string `json:"agent,omitempty"`
+	Step             string `json:"step,omitempty"`
+	Instance         string `json:"instance,omitempty"`
+	Issue            string `json:"issue,omitempty"`
+	Run              string `json:"run,omitempty"`
+	SupervisingAgent string `json:"supervisingAgent,omitempty"`
 }
 
 // Live is the document `oribi live` prints.

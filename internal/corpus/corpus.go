@@ -416,6 +416,15 @@ func Write(dir string) error {
 		"turns": 2, "modelCalls": 3, "toolCalls": 4, "longestTurnMs": 210000, "longestGapMs": 9000,
 		"tokens": map[string]int64{"prompt": 97107, "completion": 1200},
 	})
+	// Klipspringer's witness for the same instance: the process table, which the
+	// agent cannot write for itself.
+	t.raw(filepath.Join(blesbokLeaf, "@supervision"), map[string]any{
+		"v": 1, "ts": stamp(0), "issue": issueString(Issues.BlesbokShape), "run": Run,
+		"host": Host, "agent": "implementer", "step": "planned-1",
+		"instance": "020552s212925Z-3027519", "pid": 3027519, "alive": true,
+		"rssBytes": 91136, "cpuTicks": 42, "lastJournalSeq": 1204,
+		"lastJournalAgeMs": 800, "openFiles": 11,
+	})
 	t.raw(filepath.Join(blesbokLeaf, "@tools"), map[string]any{
 		"v": 1, "ts": stamp(0), "srcSeq": 901,
 		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
@@ -688,9 +697,22 @@ func (t *tree) leaf(number int64, rows leaf) {
 			"inputCharsSoFar": rows.tools.inputCharsSoFar,
 		}))
 	}
-	if rows.supervision != nil {
-		// @supervision carries none of the common identity fields.
-		t.add(filepath.Join(rel, "@supervision"), map[string]any{"alive": rows.supervision.alive})
+	// A launched instance always has a supervisor witness, so a leaf with a
+	// liveness row gets one too. @supervision carries none of the common identity
+	// fields; it states the process, and the agent cannot write it for itself.
+	if rows.supervision != nil || rows.liveness != nil {
+		alive := true
+		if rows.supervision != nil {
+			alive = rows.supervision.alive
+		}
+		t.raw(filepath.Join(rel, "@supervision"), map[string]any{
+			"v": 1, "ts": stamp(0), "issue": issueString(number), "run": Run,
+			"host": Host, "agent": "implementer", "step": step,
+			"instance": fmt.Sprintf("063005s000000Z-%d", 500000+number),
+			"pid":      500000 + number, "alive": alive,
+			"rssBytes": 91136, "cpuTicks": 42, "lastJournalSeq": 1204,
+			"lastJournalAgeMs": 800, "openFiles": 11,
+		})
 	}
 	if rows.summary != nil {
 		t.add(filepath.Join(rel, "@summary"), merge(common(step), map[string]any{

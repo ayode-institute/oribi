@@ -163,7 +163,7 @@ func (m *Model) key(pressed string) bool {
 	case "down":
 		if m.DetailFocus {
 			m.DetailOffset++
-		} else if m.Selected < len(m.Rows)-1 {
+		} else if m.Selected < len(m.entries)-1 {
 			m.Selected++
 		}
 	case "page-up":
@@ -178,14 +178,32 @@ func (m *Model) key(pressed string) bool {
 	case "page-down":
 		if m.DetailFocus {
 			m.DetailOffset += 10
-		} else if m.Selected += 10; m.Selected >= len(m.Rows) {
-			m.Selected = len(m.Rows) - 1
+		} else if m.Selected += 10; m.Selected >= len(m.entries) {
+			m.Selected = len(m.entries) - 1
 			if m.Selected < 0 {
 				m.Selected = 0
 			}
 		}
 	case "tab":
+		m.fold(m.SelectedID())
+	case "left":
+		m.setOpen(m.SelectedID(), false)
+	case "right":
+		m.setOpen(m.SelectedID(), true)
+	case "focus":
 		m.DetailFocus = !m.DetailFocus
+	case "home":
+		if m.DetailFocus {
+			m.DetailOffset = 0
+		} else {
+			m.Selected = 0
+		}
+	case "end":
+		if m.DetailFocus {
+			m.DetailOffset = len(m.Details)
+		} else {
+			m.Selected = len(m.entries) - 1
+		}
 	}
 	return true
 }
@@ -216,6 +234,10 @@ func readKeys(input *os.File, output chan<- string) {
 				output <- "up"
 			case 'B':
 				output <- "down"
+			case 'C':
+				output <- "right"
+			case 'D':
+				output <- "left"
 			case '5':
 				state = 3
 			case '6':

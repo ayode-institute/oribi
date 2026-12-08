@@ -30,6 +30,7 @@ that recorded it.
 - [Install](#install)
 - [Commands](#commands)
 - [The interactive view](#the-interactive-view)
+- [The job tree](#the-job-tree)
 - [The liveness decision](#the-liveness-decision)
 - [What was done to help](#what-was-done-to-help)
 - [What a turn ended as](#what-a-turn-ended-as)
@@ -272,36 +273,36 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 22:37:13 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 00:10:38 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.1% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.2% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 90.1% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 53.9% █████████████████████████████████░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 436/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 5.2/3.8/3.3 /16 (5s) [·················································▃] | Disk unavailable          [···················································]
+Memory  [ 23.3% ██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 91.2% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 445/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 2.7/3.3/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
-stalled     20m0s   thinking    blesbok-00000003                               | agent     implementer · step-2 · 063005s000000Z-500002                
-dead        0s      thinking    blesbok-00000006                               | verdict   working (verdict-working)                                            
-working     1s      thinking    blesbok-00000007                               | model     openrouter/openai/gpt-6-luna effort=high                             
-dead        -       -           blesbok-00000008                               | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
-dead        1h0m0s  idle        blesbok-00000011                               | es=0 seq=412                                                                   
-working     2s      thinking    blesbok-00000012                               | message   turns=1 bytes=1000 parts{reasoning=1}                                
-stalled     20m0s   thinking    blesbok-00000013                               | session   ready                                                                
-stalled     20m0s   thinking    blesbok-00000014                               | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
-stalled     20m0s   thinking    blesbok-00000015                               | tried     not recorded — the leaf has no @interventions collection             
-stalled     20m0s   idle        blesbok-00000016                               | leaf      @liveness @provider @session @tools                                  
-unmeasured  -       -           blesbok-00000017                               |                                                                                
-stalled     20m0s   idle        blesbok-00000018                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-5s/column ·=no sample | ↑/↓ move · Tab (tree) · q quit                                                                                                          
+▾ Hartebeest  ayode-institute/blesbok#2                                        | agent     implementer · step-2 · 063005s000000Z-500002                
+  run 20261205T000000Z-0000000000000000                                        | verdict   working (verdict-working)                                            
+  ▾ Klipspringer  implementer · step-2                                | model     openrouter/openai/gpt-6-luna effort=high                             
+    instance 063005s000000Z-500002                                             | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
+    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  | es=0 seq=412                                                                   
+    journal seq=1204 age=0s                                                    | message   turns=1 bytes=1000 parts{reasoning=1}                                
+    Blesbok  tool_input · working · idle 5s                                    | session   ready                                                                
+      model     openrouter/openai/gpt-6-luna effort=high                       | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
+      message   turns=1 bytes=1000 parts{reasoning=1}                          | s=800                                                                          
+      session   ready                                                          | tried     not recorded — the leaf has no @interventions collection             
+      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       | leaf      @liveness @provider @session @supervision @tools                     
+      process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 jou… |                                                                                
+      tried     not recorded — the leaf has no @interventions collection       |                                                                                
+stalled     20m0s   thinking    blesbok-00000003                               |                                                                                
+▾ Hartebeest  ayode-institute/blesbok#3                                        |                                                                                
+  run 20261205T000000Z-0000000000000000                                        |                                                                                
+  ▾ Klipspringer  implementer · step-3                                |                                                                                
+    instance 063005s000000Z-500003                                             |                                                                                
+    pid 500003 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  |                                                                                
+·=no sample | ↑/↓ move · Tab fold · ←/→ · f (tree) · q quit                                                                                                     
 ```
 
 | Row | Left pane | Right pane |
@@ -312,7 +313,7 @@ stalled     20m0s   idle        blesbok-00000018                               |
 | 6 | load history | disk-busy history |
 | 7 | machine-total `Net … KB/s` band | verdict tally |
 | 8 | column headings — the title bar | `SELECTED DETAILS` |
-| 9 … | the live instances | the selected instance's record |
+| 9 … | one job per live instance, with its producer tree | the selected instance's record |
 | last | control legend | |
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
@@ -355,13 +356,51 @@ reads `Unavailable`, never `0%`.
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the selection, or scroll the details pane when it has focus |
 | `Page Up`/`Page Down` | move ten rows |
-| `Tab` | switch focus between the tree and the details pane |
+| `Tab` | fold or unfold the selected node |
+| `←` / `→` | close or open the selected node |
+| `f` | switch focus between the tree and the details pane |
 | `r` | re-read the registry now |
 | `q` | quit |
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
 the selection marker.
+
+## The job tree
+
+Each live instance is a **job line**, and under it are the three producers that
+recorded it — every level folded with `Tab`:
+
+```
+working     5s      tool_input  blesbok-00000002
+▾ Hartebeest  ayode-institute/blesbok#2
+  run 20261205T000000Z-0000000000000000
+  ▾ Klipspringer  implementer · step-2
+    instance 063005s000000Z-500002
+    pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11
+    journal seq=1204 age=0s
+    Blesbok  tool_input · working · idle 5s
+      model     openrouter/openai/gpt-6-luna effort=high
+      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0
+```
+
+Each level states what that producer recorded and nothing more:
+
+| Node | Source | Shows |
+|---|---|---|
+| Hartebeest | the leaf's identity and the supervisor's `run` | the issue the job serves, and the run |
+| Klipspringer | `@supervision` | the role and step, and the process table — the one record a wedged agent cannot write for itself |
+| Blesbok | `@liveness`, `@session`, `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
+
+**Hartebeest publishes no registry rows.** Its node says so rather than appearing
+empty, because an empty branch reads as a producer that did nothing. What that
+level can state is the issue the leaf addresses and the run the supervisor
+recorded.
+
+Only the selected instance's innermost record is read; folding it open on any
+other instance would mean reading every leaf, which is the cost this view exists
+to avoid. Everything above the fold is a summary built from the reads the tree
+already needs.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.

@@ -224,6 +224,66 @@ func TestNetworkLabelStatesItsScale(t *testing.T) {
 	}
 }
 
+// TestTreeRendersProducersAndFolds pins the job tree: the three producers nested
+// under the job line, and Tab folding the node the cursor is on.
+func TestTreeRendersProducersAndFolds(t *testing.T) {
+	now := time.Now()
+	model := &Model{
+		Root:   "/srv/registry",
+		ReadAt: now,
+		Rows: []Row{{
+			Key: "job-1", Verdict: "working", Idle: "1s", State: "thinking",
+			Children: []Node{{
+				ID: "hartebeest:job-1", Label: "Hartebeest  o/p#1", Detail: []string{"run r1"},
+				Children: []Node{{
+					ID: "klipspringer:job-1", Label: "Klipspringer  a · s",
+					Detail: []string{"pid 1 alive=true"},
+				}},
+			}},
+		}},
+	}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, now, false))
+	}
+	rows := render()
+	if !strings.Contains(rows[8], "job-1") {
+		t.Fatalf("row 9 = %q, want the job line", rows[8])
+	}
+	for index, want := range map[int]string{
+		9:  "▾ Hartebeest  o/p#1",
+		10: "run r1",
+		11: "▾ Klipspringer  a · s",
+		12: "pid 1 alive=true",
+	} {
+		if !strings.Contains(rows[index], want) {
+			t.Errorf("row %d = %q, want %q", index+1, rows[index], want)
+		}
+	}
+
+	// Tab acts on the selected line. Selecting Klipspringer and folding it hides
+	// only what is under it.
+	model.Selected = 3 // 0 job, 1 Hartebeest, 2 its detail, 3 Klipspringer
+	if got := model.SelectedID(); got != "klipspringer:job-1" {
+		t.Fatalf("SelectedID = %q", got)
+	}
+	model.fold(model.SelectedID())
+	rows = render()
+	if !strings.Contains(rows[11], "▸ Klipspringer") {
+		t.Fatalf("row 12 = %q, want the folded marker", rows[11])
+	}
+	if strings.Contains(strings.Join(rows, "\n"), "pid 1 alive=true") {
+		t.Fatal("a folded producer must hide the detail under it")
+	}
+
+	// Folding the job itself hides the whole subtree.
+	model.Selected = 0
+	model.fold(model.SelectedID())
+	rows = render()
+	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
+		t.Fatal("folding the job must hide the producers under it")
+	}
+}
+
 func TestColumnsFitThePane(t *testing.T) {
 	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
 	rendered := columns(row, 70)

@@ -67,7 +67,7 @@ const (
 // deliberately distinct from a zero reading.
 const unavailableText = "Unavailable"
 
-// Row is one live instance as the tree shows it.
+// Row is one live instance: the job line the tree is rooted at.
 type Row struct {
 	Key     string
 	Issue   string
@@ -76,6 +76,22 @@ type Row struct {
 	State   string
 	Agent   string
 	Step    string
+	// Children are the producers that recorded this job, outermost first:
+	// Hartebeest, then Klipspringer, then Blesbok.
+	Children []Node
+}
+
+// Node is one producer's contribution to a job.
+//
+// A node states what that producer recorded about the instance; Detail carries
+// the lines a producer has that are too long for one, and Children are the
+// producers below it. A node with neither is a leaf.
+type Node struct {
+	// ID is stable for the job and the producer, so a fold survives a refresh.
+	ID       string
+	Label    string
+	Detail   []string
+	Children []Node
 }
 
 // Model is the whole view state. It is a value the caller owns and the renderer
@@ -101,6 +117,131 @@ type Model struct {
 	DetailOffset int
 	// DetailFocus reports whether the right pane has the cursor.
 	DetailFocus bool
+	// Closed holds the node ids the user has folded. Everything starts open, so
+	// the tree answers the question it exists for before a key is pressed.
+	Closed map[string]bool
+	// entries is the flattened tree from the last frame, so a key acts on exactly
+	// what is on screen.
+	entries []entry
+}
+
+// entry is one visible line of the tree.
+type entry struct {
+	// id is the node a fold acts on; a detail line folds its owning producer.
+	id string
+	// key is the live instance the line belongs to.
+	key  string
+	text string
+	// job marks the root line, which is laid out in columns rather than indented.
+	job   bool
+	depth int
+}
+
+// nodeOpen reports whether a node is expanded.
+func (m *Model) nodeOpen(id string) bool { return !m.Closed[id] }
+
+// fold toggles one node.
+func (m *Model) fold(id string) {
+	if id == "" {
+		return
+	}
+	if m.Closed == nil {
+		m.Closed = map[string]bool{}
+	}
+	m.Closed[id] = !m.Closed[id]
+}
+
+// setOpen opens or closes one node.
+func (m *Model) setOpen(id string, open bool) {
+	if id == "" {
+		return
+	}
+	if m.Closed == nil {
+		m.Closed = map[string]bool{}
+	}
+	m.Closed[id] = !open
+}
+
+// flatten turns the tree into the visible lines, honouring every fold.
+func (m *Model) flatten(left int) []entry {
+	var out []entry
+	for _, row := range m.Rows {
+		out = append(out, entry{id: row.Key, key: row.Key, text: columns(row, left), job: true})
+		if !m.nodeOpen(row.Key) {
+			continue
+		}
+		out = appendNodes(out, row.Children, 1, row.Key, m)
+	}
+	return out
+}
+
+func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []entry {
+	indent := strings.Repeat("  ", depth-1)
+	for _, node := range nodes {
+		hasBody := len(node.Children) > 0 || len(node.Detail) > 0
+		open := m.nodeOpen(node.ID)
+		marker := ""
+		switch {
+		case !hasBody:
+		case open:
+			marker = "▾ "
+		default:
+			marker = "▸ "
+		}
+		out = append(out, entry{id: node.ID, key: key, depth: depth, text: indent + marker + node.Label})
+		if !open {
+			continue
+		}
+		detail := append([]string(nil), node.Detail...)
+		detail = append(detail, m.suppliedDetail(node.ID)...)
+		for _, text := range detail {
+			out = append(out, entry{id: node.ID, key: key, depth: depth + 1, text: strings.Repeat("  ", depth) + text})
+		}
+		out = appendNodes(out, node.Children, depth+1, key, m)
+	}
+	return out
+}
+
+// suppliedDetail is the record read for the selected instance, attached to that
+// instance's innermost producer node.
+//
+// The record is read for the selection only, so a node belonging to any other
+// instance has nothing to add: reading every leaf to fill a fold nobody has
+// opened is the cost this view exists to avoid.
+func (m *Model) suppliedDetail(nodeID string) []string {
+	key := m.selectedKey()
+	if key == "" || nodeID != "blesbok:"+key {
+		return nil
+	}
+	// The identity the outer nodes already state is not repeated here; what is
+	// left is what Blesbok alone recorded.
+	var detail []string
+	for _, text := range m.Details {
+		if redundantDetail(text) {
+			continue
+		}
+		detail = append(detail, text)
+	}
+	return detail
+}
+
+// redundantDetail reports whether a detail line restates something an outer node
+// already shows.
+func redundantDetail(text string) bool {
+	for _, prefix := range []string{"issue", "agent", "verdict", "leaf"} {
+		if strings.HasPrefix(strings.TrimSpace(text), prefix+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectedID returns the node a fold would act on.
+func (m *Model) SelectedID() string {
+	if m.Selected < 0 || m.Selected >= len(m.entries) {
+		return ""
+	}
+	return m.entries[m.Selected].id
 }
 
 func style(text, escape string, enabled bool) string {
@@ -317,6 +458,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	lines := m.headerBand(width, left, right, stats, sampler, now, colour)
 
 	rows := height - HeaderBandRows - 1
+	m.entries = m.flatten(left)
 	m.reconcile(rows)
 
 	var details []string
@@ -333,16 +475,16 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 
 	for index := 0; index < rows; index++ {
 		position := m.TreeOffset + index
-		tree := ""
-		if position < len(m.Rows) {
-			tree = columns(m.Rows[position], left)
-			selected := position == m.Selected
-			tree = style(line(tree, left), selectStyle, colour && selected)
-			if !selected {
-				tree = style(line(tree, left), verdictStyle(m.Rows[position].Verdict), colour)
+		tree := line("", left)
+		if position < len(m.entries) {
+			visible := m.entries[position]
+			tree = line(visible.text, left)
+			switch {
+			case position == m.Selected:
+				tree = style(tree, selectStyle, colour)
+			case visible.job:
+				tree = style(tree, verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict), colour)
 			}
-		} else {
-			tree = line("", left)
 		}
 		detail := ""
 		if m.DetailOffset+index < len(details) {
@@ -355,18 +497,18 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.DetailFocus {
 		focus = "details"
 	}
-	lines = append(lines, line("5s/column ·=no sample | ↑/↓ move · Tab ("+focus+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Tab fold · ←/→ · f ("+focus+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 
 // reconcile keeps the selection and the tree scroll inside the visible window.
 func (m *Model) reconcile(rows int) {
-	if len(m.Rows) == 0 {
+	if len(m.entries) == 0 {
 		m.Selected, m.TreeOffset = 0, 0
 		return
 	}
-	if m.Selected >= len(m.Rows) {
-		m.Selected = len(m.Rows) - 1
+	if m.Selected >= len(m.entries) {
+		m.Selected = len(m.entries) - 1
 	}
 	if m.Selected < 0 {
 		m.Selected = 0
@@ -382,12 +524,32 @@ func (m *Model) reconcile(rows int) {
 	}
 }
 
-// SelectedKey returns the key of the selected row, or "" when there is none.
-func (m *Model) SelectedKey() string {
-	if m.Selected < 0 || m.Selected >= len(m.Rows) {
-		return ""
+// SelectedKey returns the live instance the selected line belongs to, or "".
+func (m *Model) SelectedKey() string { return m.selectedKey() }
+
+// selectedKey resolves the selection against the last frame's tree, falling back
+// to the first row when there is no tree yet.
+//
+// The fallback matters on the first frame: the tree has not been flattened, so
+// the record read for the selection has nowhere to attach without it.
+func (m *Model) selectedKey() string {
+	if m.Selected >= 0 && m.Selected < len(m.entries) {
+		return m.entries[m.Selected].key
 	}
-	return m.Rows[m.Selected].Key
+	if len(m.Rows) > 0 {
+		return m.Rows[0].Key
+	}
+	return ""
+}
+
+// rowOf returns the row for a key, or a zero row when it is not found.
+func rowOf(m *Model, key string) int {
+	for index := range m.Rows {
+		if m.Rows[index].Key == key {
+			return index
+		}
+	}
+	return 0
 }
 
 // Metric renders one percentage gauge: an eight-column label, the truncated

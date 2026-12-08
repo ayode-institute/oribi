@@ -209,6 +209,19 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		}
 		instance.Message = row.Message.String()
 	}
+	if supervision := decision.Supervision; supervision != nil {
+		process := render.Process{
+			PID: supervision.PID, RSSBytes: supervision.RSSBytes, CPUTicks: supervision.CPUTicks,
+			OpenFiles: supervision.OpenFiles, JournalSeq: supervision.LastJournalSeq,
+			JournalAgeMs: supervision.LastJournalAgeMs, Agent: supervision.Agent,
+			Step: supervision.Step, Instance: supervision.Instance, Issue: supervision.Issue,
+			Run: supervision.Run,
+		}
+		if supervision.Alive != nil {
+			process.Alive = *supervision.Alive
+		}
+		instance.Process = &process
+	}
 	return instance
 }
 
@@ -340,6 +353,129 @@ func readLive(root *registry.Root) liveState {
 	return state
 }
 
+// jobTree is one job as the three producers that record it, outermost first:
+// Hartebeest plans the route, Klipspringer runs the session, Blesbok routes the
+// model calls.
+//
+// Each label states what that producer recorded. A producer with nothing to say
+// says so rather than being left blank: Hartebeest publishes no registry rows at
+// all, and an empty branch would read as a producer that did nothing.
+func jobTree(instance render.Instance, leaf *registry.Leaf) []tui.Node {
+	key := instance.Key
+
+	blesbok := tui.Node{
+		ID:    "blesbok:" + key,
+		Label: "Blesbok  " + blesbokLabel(instance),
+	}
+	klipspringer := tui.Node{
+		ID:       "klipspringer:" + key,
+		Label:    "Klipspringer  " + klipspringerLabel(instance),
+		Detail:   klipspringerDetail(instance),
+		Children: []tui.Node{blesbok},
+	}
+	hartebeest := tui.Node{
+		ID:       "hartebeest:" + key,
+		Label:    "Hartebeest  " + hartebeestLabel(instance, leaf),
+		Detail:   hartebeestDetail(instance),
+		Children: []tui.Node{klipspringer},
+	}
+	return []tui.Node{hartebeest}
+}
+
+// hartebeestLabel names the job: the canonical issue, when any producer recorded
+// one.
+func hartebeestLabel(instance render.Instance, leaf *registry.Leaf) string {
+	for _, issue := range []string{instance.Issue, processIssue(instance)} {
+		if issue != "" {
+			return issue
+		}
+	}
+	if leaf != nil {
+		return leaf.Rel
+	}
+	return "(no issue recorded)"
+}
+
+func processIssue(instance render.Instance) string {
+	if instance.Process == nil {
+		return ""
+	}
+	return instance.Process.Issue
+}
+
+// hartebeestDetail carries what the launcher recorded about the run itself.
+func hartebeestDetail(instance render.Instance) []string {
+	var detail []string
+	if instance.Process != nil && instance.Process.Run != "" {
+		detail = append(detail, "run "+instance.Process.Run)
+	}
+	if len(detail) == 0 {
+		detail = append(detail, "(Hartebeest publishes no registry rows)")
+	}
+	return detail
+}
+
+// klipspringerLabel names the session: the role and the step it serves.
+func klipspringerLabel(instance render.Instance) string {
+	agent, step := instance.Agent, instance.Step
+	if instance.Process != nil {
+		if agent == "" {
+			agent = instance.Process.Agent
+		}
+		if step == "" {
+			step = instance.Process.Step
+		}
+	}
+	switch {
+	case agent != "" && step != "":
+		return agent + " · " + step
+	case agent != "":
+		return agent
+	case step != "":
+		return step
+	}
+	return "(no session recorded)"
+}
+
+// klipspringerDetail is the process table's view: the only record a wedged agent
+// cannot write for itself.
+func klipspringerDetail(instance render.Instance) []string {
+	process := instance.Process
+	if process == nil {
+		return []string{"(no @supervision row)"}
+	}
+	detail := []string{}
+	if process.Instance != "" {
+		detail = append(detail, "instance "+process.Instance)
+	}
+	detail = append(detail, fmt.Sprintf("pid %d alive=%t rss=%s cpu=%dticks openFiles=%d",
+		process.PID, process.Alive, mebibytes(process.RSSBytes), process.CPUTicks, process.OpenFiles))
+	detail = append(detail, fmt.Sprintf("journal seq=%d age=%s",
+		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
+	return detail
+}
+
+// blesbokLabel names the gateway's state.
+func blesbokLabel(instance render.Instance) string {
+	state := instance.State
+	if state == "" {
+		state = "-"
+	}
+	idle := instance.Idle
+	if idle == "" {
+		idle = "-"
+	}
+	return state + " · " + instance.Verdict + " · idle " + idle
+}
+
+// mebibytes renders a byte count for a one-line label.
+func mebibytes(bytes int64) string {
+	if bytes <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1fMiB", float64(bytes)/(1<<20))
+}
+
 // rowsOf renders the tree rows.
 func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
@@ -348,6 +484,7 @@ func (s liveState) rowsOf() []tui.Row {
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Idle: instance.Idle, State: instance.State,
 			Agent: instance.Agent, Step: instance.Step,
+			Children: jobTree(instance, s.leaves[instance.Key]),
 		})
 	}
 	return rows
