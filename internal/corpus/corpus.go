@@ -375,17 +375,34 @@ func Write(dir string) error {
 	// terminal whose kind IS the provider's finish reason.
 	blesbokLeaf := leafRel(Issues.BlesbokShape)
 	chars := map[string]int64{"reasoning": 10963, "content": 0, "toolArgs": 5579}
+	// Three instances have worked this issue: two that ended and the one that is
+	// running now. A leaf is per issue, not per instance, so @session is the job's
+	// history — one ready row per instance, one stop row when it ended.
+	blesbokSession := func(instance, step, at string, pid int) map[string]any {
+		return map[string]any{
+			"v": 1, "ts": at, "issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+			"step": step, "instance": instance, "agent": "implementer",
+			"kind": "ready", "pid": pid, "leaf": "/srv/registry/" + blesbokLeaf,
+			"collections": []string{"provider", "liveness", "session", "summary"},
+			"liveLink":    true, "liveKey": filepath.Base(blesbokLeaf),
+			"instructionDigest": strings.Repeat("b", 64),
+			"envNames":          []string{"OPENROUTER_API_KEY"},
+			"sassabyRoot":       "/srv/sassaby",
+		}
+	}
+	t.raw(filepath.Join(blesbokLeaf, "@session"), blesbokSession("020500s000000Z-3027500", "planned-1", stamp(0), 3027500))
 	t.raw(filepath.Join(blesbokLeaf, "@session"), map[string]any{
-		"v": 1, "ts": stamp(0), "srcSeq": 2,
-		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
-		"step": "planned-1", "instance": "020552s212925Z-3027519", "agent": "implementer",
-		"kind": "ready", "pid": 3027519, "leaf": "/srv/registry/" + blesbokLeaf,
-		"collections": []string{"provider", "liveness", "session", "summary"},
-		"liveLink":    true, "liveKey": filepath.Base(blesbokLeaf),
-		"instructionDigest": strings.Repeat("b", 64),
-		"envNames":          []string{"OPENROUTER_API_KEY"},
-		"sassabyRoot":       "/srv/sassaby",
+		"v": 1, "ts": stamp(0), "issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "planned-1", "instance": "020500s000000Z-3027500", "agent": "implementer",
+		"kind": "stop", "reason": "shutdown", "exitCode": 0, "wallMs": 600000, "logFailures": 0,
 	})
+	t.raw(filepath.Join(blesbokLeaf, "@session"), blesbokSession("020510s000000Z-3027510", "implemented-1", stamp(0), 3027510))
+	t.raw(filepath.Join(blesbokLeaf, "@session"), map[string]any{
+		"v": 1, "ts": stamp(0), "issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
+		"step": "implemented-1", "instance": "020510s000000Z-3027510", "agent": "implementer",
+		"kind": "stop", "reason": "shutdown", "exitCode": 0, "wallMs": 900000, "logFailures": 0,
+	})
+	t.raw(filepath.Join(blesbokLeaf, "@session"), blesbokSession("020552s212925Z-3027519", "verified-1", stamp(0), 3027519))
 	t.raw(filepath.Join(blesbokLeaf, "@liveness"), map[string]any{
 		"v": 1, "ts": stamp(0), "srcSeq": 1204,
 		"issue": issueString(Issues.BlesbokShape), "run": Run, "host": Host,
@@ -685,6 +702,19 @@ func (t *tree) leaf(number int64, rows leaf) {
 		emit(rows.liveness.progressSeq, rows.history*10, rows.liveness.idleMs)
 	}
 	if rows.session != nil {
+		// A leaf is per issue, so a second instance on the same step appends its own
+		// ready row: the collection is the job's history, not only its present. One
+		// earlier instance that ended, then the current one.
+		if rows.liveness != nil {
+			earlier := fmt.Sprintf("063005s000000Z-%d", 400000+number)
+			t.add(filepath.Join(rel, "@session"), merge(common(step), map[string]any{
+				"kind": "ready", "instance": earlier, "pid": 400000 + number,
+			}))
+			t.add(filepath.Join(rel, "@session"), merge(common(step), map[string]any{
+				"kind": "stop", "instance": earlier, "reason": "shutdown",
+				"exitCode": 0, "wallMs": 600000, "logFailures": 0,
+			}))
+		}
 		session := map[string]any{"kind": rows.session.kind}
 		if len(rows.session.covers) > 0 {
 			session["covers"] = rows.session.covers

@@ -110,6 +110,10 @@ type Model struct {
 	// selection only, never for every row: a details pane shows one record, and
 	// reading every leaf to fill the other rows is work no one sees.
 	Details []string
+	// History is the selected job's session history: every instance that has
+	// worked this issue, newest first. It is read for the selection only, for the
+	// same reason.
+	History []string
 	// Selected is the index of the highlighted row.
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the two panes.
@@ -210,7 +214,13 @@ func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []e
 // opened is the cost this view exists to avoid.
 func (m *Model) suppliedDetail(nodeID string) []string {
 	key := m.selectedKey()
-	if key == "" || nodeID != "blesbok:"+key {
+	if key == "" {
+		return nil
+	}
+	if nodeID == "klipspringer:"+key {
+		return m.History
+	}
+	if nodeID != "blesbok:"+key {
 		return nil
 	}
 	// The identity the outer nodes already state is not repeated here; what is

@@ -281,6 +281,94 @@ func (l *Leaf) Session() (*records.Session, error) {
 	return &decoded, nil
 }
 
+// SessionSpan is one instance's span in a leaf: the ready row that started it,
+// and the stop row that ended it when one was written.
+type SessionSpan struct {
+	Instance    string
+	Agent       string
+	Step        string
+	Run         string
+	PID         int
+	StartedAt   string
+	Stopped     bool
+	StopReason  string
+	ExitCode    int
+	WallMs      int64
+	TreeKilled  string
+	LogFailures int64
+}
+
+// Sessions returns every instance that has written to this leaf, newest first,
+// bounded to limit, with the total count.
+//
+// The leaf is per issue, not per instance: each Klipspringer instance appends its
+// own `ready` row when it starts and its `stop` row when it ends, so the
+// collection is the history of everything that has worked the issue. Reading only
+// the newest row answers "what is running"; reading the collection answers "what
+// has run", which is what a job tree is for.
+func (l *Leaf) Sessions(limit int) ([]SessionSpan, int, error) {
+	rows, err := sassaby.All(filepath.Join(l.Path, "@session"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, 0, nil
+		}
+		return nil, 0, err
+	}
+	var order []string
+	spans := map[string]*SessionSpan{}
+	for _, row := range rows {
+		decoded, err := records.DecodeSession(row.Bytes)
+		if err != nil {
+			return nil, 0, err
+		}
+		// Instances are paired on the identifier the writer gives every row. Older
+		// rows may predate one field, so the fallbacks run in order of reliability.
+		key := decoded.Instance
+		if key == "" {
+			key = decoded.LiveKey
+		}
+		if key == "" && decoded.PID != 0 {
+			key = fmt.Sprintf("pid-%d", decoded.PID)
+		}
+		if key == "" {
+			continue
+		}
+		span, known := spans[key]
+		if !known {
+			span = &SessionSpan{}
+			spans[key] = span
+			order = append(order, key)
+		}
+		switch decoded.Kind {
+		case records.SessionReady:
+			if span.Instance == "" {
+				span.Instance = decoded.Instance
+				span.Agent = decoded.Agent
+				span.Step = decoded.Step
+				span.Run = decoded.Run
+				span.PID = decoded.PID
+				span.StartedAt = decoded.Timestamp()
+			}
+		case records.SessionStop:
+			span.Stopped = true
+			span.StopReason = decoded.Reason
+			span.ExitCode = decoded.ExitCode
+			span.WallMs = decoded.WallMs
+			span.TreeKilled = decoded.TreeKilled.String()
+			span.LogFailures = decoded.LogFailures
+		}
+	}
+	out := make([]SessionSpan, 0, len(order))
+	for index := len(order) - 1; index >= 0; index-- {
+		out = append(out, *spans[order[index]])
+	}
+	total := len(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
+}
+
 // Tools returns the leaf's last `@tools` row, or nil when it has none.
 func (l *Leaf) Tools() (*records.Tools, error) {
 	row, err := sassaby.Last(filepath.Join(l.Path, "@tools"))

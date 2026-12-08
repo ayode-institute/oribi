@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 00:10:38 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 00:18:00 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 23.3% ██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 91.2% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 445/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 2.7/3.3/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 24.0% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 90.5% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 444/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 4.4/3.2/3.0 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
@@ -288,20 +288,20 @@ working     5s      tool_input  blesbok-00000002                               |
     instance 063005s000000Z-500002                                             | progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0 fram
     pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  | es=0 seq=412                                                                   
     journal seq=1204 age=0s                                                    | message   turns=1 bytes=1000 parts{reasoning=1}                                
-    Blesbok  tool_input · working · idle 5s                                    | session   ready                                                                
-      model     openrouter/openai/gpt-6-luna effort=high                       | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
-      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
-      message   turns=1 bytes=1000 parts{reasoning=1}                          | s=800                                                                          
-      session   ready                                                          | tried     not recorded — the leaf has no @interventions collection             
-      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       | leaf      @liveness @provider @session @supervision @tools                     
+    step-2  implementer  063005s000000Z-500002  running               | session   ready                                                                
+    step-2  implementer  063005s000000Z-400002  stopped shutdown wal… | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
+    Blesbok  tool_input · working · idle 5s                                    | process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 journalAgeM
+      model     openrouter/openai/gpt-6-luna effort=high                       | s=800                                                                          
+      progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turn… | tried     not recorded — the leaf has no @interventions collection             
+      message   turns=1 bytes=1000 parts{reasoning=1}                          | leaf      @liveness @provider @session @supervision @tools                     
+      session   ready                                                          |                                                                                
+      tools     bash phase=input callId=call_corpus inputCharsSoFar=2216       |                                                                                
       process   pid=500002 alive=true rss=91136B cpu=42ticks openFiles=11 jou… |                                                                                
       tried     not recorded — the leaf has no @interventions collection       |                                                                                
 stalled     20m0s   thinking    blesbok-00000003                               |                                                                                
 ▾ Hartebeest  ayode-institute/blesbok#3                                        |                                                                                
   run 20261205T000000Z-0000000000000000                                        |                                                                                
   ▾ Klipspringer  implementer · step-3                                |                                                                                
-    instance 063005s000000Z-500003                                             |                                                                                
-    pid 500003 alive=true rss=0.1MiB cpu=42ticks openFiles=11                  |                                                                                
 ·=no sample | ↑/↓ move · Tab fold · ←/→ · f (tree) · q quit                                                                                                     
 ```
 
@@ -379,6 +379,8 @@ working     5s      tool_input  blesbok-00000002
     instance 063005s000000Z-500002
     pid 500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11
     journal seq=1204 age=0s
+    step-2  implementer  063005s000000Z-500002  running
+    step-2  implementer  063005s000000Z-400002  stopped shutdown wall=10m0s
     Blesbok  tool_input · working · idle 5s
       model     openrouter/openai/gpt-6-luna effort=high
       progress  reasoning=10963 content=0 toolArgs=5579 endedToolCalls=6 turns=0
@@ -391,6 +393,13 @@ Each level states what that producer recorded and nothing more:
 | Hartebeest | the leaf's identity and the supervisor's `run` | the issue the job serves, and the run |
 | Klipspringer | `@supervision` | the role and step, and the process table — the one record a wedged agent cannot write for itself |
 | Blesbok | `@liveness`, `@session`, `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
+
+The Klipspringer fold is the job's **history**, not only its present. A leaf is
+per issue, so every instance that ever worked it appended its own `ready` row, and
+a `stop` row when it ended; the list is newest first and marks the current instance
+as running. An instance with no stop row that is not the current one ended without
+recording an ending, and is reported that way rather than as stopped — that is what
+a killed process looks like.
 
 **Hartebeest publishes no registry rows.** Its node says so rather than appearing
 empty, because an empty branch reads as a producer that did nothing. What that

@@ -306,7 +306,8 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 	if state.err != nil {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {
-		model.Details = state.detailsOf(model.Rows[0].Key)
+		record := state.detailsOf(model.Rows[0].Key)
+		model.Details, model.History = record.Details, record.History
 	}
 	fmt.Println(model.Frame(160, 30, !noColour))
 	return nil
@@ -490,24 +491,75 @@ func (s liveState) rowsOf() []tui.Row {
 	return rows
 }
 
-// detailsOf renders one instance's record for the details pane. Only the
-// selected row is ever asked for.
-func (s liveState) detailsOf(key string) []string {
+// detailsOf renders the selected job's records: the innermost producer's record,
+// and the history of every instance that has worked this issue. Only the selected
+// row is ever asked for.
+func (s liveState) detailsOf(key string) tui.Record {
 	if key == "" {
-		return nil
+		return tui.Record{}
 	}
 	instance, known := s.instances[key]
 	if !known {
-		return nil
+		return tui.Record{}
 	}
 	leaf := s.leaves[key]
 	if leaf == nil {
 		if instance.Error != "" {
-			return []string{"unreadable: " + instance.Error}
+			return tui.Record{Details: []string{"unreadable: " + instance.Error}}
 		}
+		return tui.Record{}
+	}
+	return tui.Record{Details: describeLeaf(leaf, instance), History: sessionHistory(leaf, instance)}
+}
+
+// historyLimit bounds how many past instances the tree lists.
+const historyLimit = 10
+
+// sessionHistory lists every instance that has worked this issue, newest first.
+//
+// A leaf is per issue, not per instance, so @session accumulates one `ready` row
+// per instance and a `stop` row when it ended. That collection is the job's
+// history; the leaf's newest liveness row is only its present.
+func sessionHistory(leaf *registry.Leaf, instance render.Instance) []string {
+	spans, total, err := leaf.Sessions(historyLimit)
+	if err != nil {
+		return []string{"history unreadable: " + err.Error()}
+	}
+	if total == 0 {
 		return nil
 	}
-	return describeLeaf(leaf, instance)
+	lines := make([]string, 0, len(spans)+2)
+	for _, span := range spans {
+		step := span.Step
+		if step == "" {
+			step = "-"
+		}
+		text := step + "  " + valueOr(span.Agent)
+		if span.Instance != "" {
+			text += "  " + span.Instance
+		}
+		switch {
+		case span.Instance != "" && span.Instance == instance.Instance:
+			text += "  running"
+		case !span.Stopped:
+			// No stop row and not the current instance: the process left without
+			// recording an ending, which is what a kill looks like.
+			text += "  no stop row"
+		default:
+			text += "  stopped " + valueOr(span.StopReason)
+			if span.ExitCode != 0 {
+				text += fmt.Sprintf(" exit=%d", span.ExitCode)
+			}
+			if span.WallMs > 0 {
+				text += " wall=" + (time.Duration(span.WallMs) * time.Millisecond).Truncate(time.Second).String()
+			}
+		}
+		lines = append(lines, text)
+	}
+	if total > len(spans) {
+		lines = append(lines, fmt.Sprintf("… %d older", total-len(spans)))
+	}
+	return lines
 }
 
 // describeLeaf renders one instance's record for the details pane. It reads the

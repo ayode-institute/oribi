@@ -25,12 +25,20 @@ var ErrNotATerminal = errors.New("the interactive view requires a terminal on st
 // an error is reported alongside whatever could still be read.
 type Refresh func() (rows []Row, readAt time.Time, failure string)
 
-// Details reads one instance's record for the details pane.
+// Record is what the selected instance contributes to the tree.
+type Record struct {
+	// Details is the innermost producer's record.
+	Details []string
+	// History is every instance that has worked the issue, newest first.
+	History []string
+}
+
+// Details reads one instance's records for the tree.
 //
 // It is called for the SELECTION only — once when the view starts, and again
 // whenever the selection moves. Filling it for every row would read every leaf
-// for a pane that shows one of them.
-type Details func(key string) []string
+// for a tree that shows one of them.
+type Details func(key string) Record
 
 // Run owns the terminal until the user quits or the input closes.
 //
@@ -136,13 +144,14 @@ const cpuPrimeDelay = 200 * time.Millisecond
 // reloadDetails loads the selected instance's record, and clears the pane when
 // nothing is selected.
 func reloadDetails(model *Model, details Details) {
-	model.Details = nil
+	model.Details, model.History = nil, nil
 	model.DetailOffset = 0
 	if details == nil {
 		return
 	}
 	if key := model.SelectedKey(); key != "" {
-		model.Details = details(key)
+		record := details(key)
+		model.Details, model.History = record.Details, record.History
 	}
 }
 
