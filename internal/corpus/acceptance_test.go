@@ -369,7 +369,7 @@ func TestGatewayShapeIsReadAsRecorded(t *testing.T) {
 	if summary.Turns != 2 || summary.ModelCalls != 3 || summary.ToolCalls != 4 || summary.LongestTurnMs != 210000 {
 		t.Fatalf("summary = %+v", summary)
 	}
-	if summary.Tokens["prompt"] != 97107 {
+	if summary.Tokens.Counts["prompt"] != 97107 {
 		t.Fatalf("summary tokens = %+v", summary.Tokens)
 	}
 

@@ -318,8 +318,10 @@ func WriteShow(w io.Writer, document Show) {
 		// Only what the writer recorded is printed: a field it did not write is
 		// absent, not zero.
 		fmt.Fprintf(w, "summary %s\n", strings.Join(parts, " "))
-		if len(summary.Tokens) > 0 {
-			fmt.Fprintf(w, "        tokens %s\n", pairs(summary.Tokens))
+		if counts := summary.Tokens.Counts; len(counts) > 0 {
+			fmt.Fprintf(w, "        tokens %s\n", pairs(counts))
+		} else if summary.Tokens.Marker != "" {
+			fmt.Fprintf(w, "        tokens %s\n", summary.Tokens.Marker)
 		}
 	}
 	if liveness := document.Decision; liveness != nil && liveness.LogFailures > 0 {

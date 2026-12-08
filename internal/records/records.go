@@ -492,16 +492,42 @@ func DecodeTools(raw []byte) (Tools, error) {
 // members.
 type Summary struct {
 	Common
-	Turn          int64            `json:"turn,omitempty"`
-	ReqID         string           `json:"reqId,omitempty"`
-	Chars         Counts           `json:"chars"`
-	Turns         int64            `json:"turns,omitempty"`
-	ModelCalls    int64            `json:"modelCalls,omitempty"`
-	ToolCalls     int64            `json:"toolCalls,omitempty"`
-	LongestTurnMs int64            `json:"longestTurnMs,omitempty"`
-	LongestGapMs  int64            `json:"longestGapMs,omitempty"`
-	Verdict       Verdict          `json:"verdict,omitempty"`
-	Tokens        map[string]int64 `json:"tokens,omitempty"`
+	Turn          int64       `json:"turn,omitempty"`
+	ReqID         string      `json:"reqId,omitempty"`
+	Chars         Counts      `json:"chars"`
+	Turns         int64       `json:"turns,omitempty"`
+	ModelCalls    int64       `json:"modelCalls,omitempty"`
+	ToolCalls     int64       `json:"toolCalls,omitempty"`
+	LongestTurnMs int64       `json:"longestTurnMs,omitempty"`
+	LongestGapMs  int64       `json:"longestGapMs,omitempty"`
+	Verdict       Verdict     `json:"verdict,omitempty"`
+	Tokens        TokenCounts `json:"tokens"`
+}
+
+// TokenCounts are the provider's cumulative token counts, keyed by kind.
+//
+// The store may hold a redaction placeholder where the counts were. The row is
+// still readable in every other member, and calling it unreadable because one
+// field was withheld would throw away a record that is intact: the reader shows
+// the placeholder and says nothing about counts it cannot see.
+type TokenCounts struct {
+	Counts map[string]int64
+	// Marker is the placeholder that replaced the counts, when they were withheld.
+	Marker string
+}
+
+// UnmarshalJSON accepts the object the writer records or the string the store
+// leaves in its place.
+func (t *TokenCounts) UnmarshalJSON(raw []byte) error {
+	text := strings.TrimSpace(string(raw))
+	switch {
+	case text == "" || text == "null":
+		return nil
+	case strings.HasPrefix(text, `"`):
+		return json.Unmarshal(raw, &t.Marker)
+	default:
+		return json.Unmarshal(raw, &t.Counts)
+	}
 }
 
 // DecodeSummary decodes one `@summary` row.

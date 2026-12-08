@@ -345,6 +345,8 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 		`{"v":1,"ts":"2026-12-08T00:00:02Z","state":"thinking","verdict":"working","idleMs":10,"progressSeq":7}`)
 	write(t, filepath.Join(dir, "@supervision"),
 		`{"v":1,"ts":"2026-12-08T00:00:03Z","alive":true,"pid":1,"rssBytes":1024,"cpuTicks":39104}`)
+	write(t, filepath.Join(dir, "@summary"),
+		`{"v":1,"ts":"2026-12-08T00:00:04Z","turns":2,"modelCalls":5,"tokens":"[REDACTED:ce9be983]"}`)
 
 	sessions, err := leaf.Log("@session", 10)
 	if err != nil {
@@ -370,6 +372,16 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	}
 	if len(supervision) != 1 || !strings.Contains(supervision[0], "cpu=391.040s") {
 		t.Fatalf("supervision log = %v", supervision)
+	}
+
+	// A member the store withheld does not make the row unreadable: the summary is
+	// still shown, without inventing the counts it cannot see.
+	summary, err := leaf.Log("@summary", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary) != 1 || strings.Contains(summary[0], "unreadable") {
+		t.Fatalf("summary log = %v, want the row read despite a redacted member", summary)
 	}
 
 	// A collection the leaf does not have is an empty log, not an error.
