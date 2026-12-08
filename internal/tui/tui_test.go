@@ -294,6 +294,22 @@ func treeIndent(row string) int {
 // moves between the panes, and neither disturbs the other.
 // TestCursorFollowsTheFocusedPane pins that exactly one pane shows the cursor, and
 // that Tab moves it rather than adding a second one.
+// TestDetailsHeadingMarksAPendingRead pins that a pane showing an older read says
+// so, and that the plain heading carries no marker.
+func TestDetailsHeadingMarksAPendingRead(t *testing.T) {
+	model := treeModel()
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.Selected = 2 // the Klipspringer line
+
+	if got := model.detailsHeading(); got != "KLIPSPRINGER DETAILS" {
+		t.Fatalf("heading = %q", got)
+	}
+	model.RecordPending = true
+	if got := model.detailsHeading(); !strings.HasSuffix(got, "· reading…") {
+		t.Fatalf("heading = %q, want the reading marker", got)
+	}
+}
+
 func TestCursorFollowsTheFocusedPane(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha", "beta", "gamma"}}

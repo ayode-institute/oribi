@@ -126,6 +126,9 @@ type Model struct {
 	Err string
 	// Rows are the live instances.
 	Rows []Row
+	// RecordPending reports that a read for the selected job is outstanding, so the
+	// pane may be showing its previous answer.
+	RecordPending bool
 	// Records are the selected job's records, one per producer. They are loaded for
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
@@ -229,15 +232,21 @@ func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []e
 // detailsHeading names what the pane is showing, so a reader knows which level
 // the lines came from without looking back at the tree.
 func (m *Model) detailsHeading() string {
+	heading := "SELECTED DETAILS"
 	switch m.selectedProducer() {
 	case ProducerHartebeest:
-		return "HARTEBEEST DETAILS"
+		heading = "HARTEBEEST DETAILS"
 	case ProducerKlipspringer:
-		return "KLIPSPRINGER DETAILS"
+		heading = "KLIPSPRINGER DETAILS"
 	case ProducerBlesbok:
-		return "BLESBOK DETAILS"
+		heading = "BLESBOK DETAILS"
 	}
-	return "SELECTED DETAILS"
+	if m.RecordPending {
+		// The lines below may be the previous read. Saying so is the difference
+		// between a record that is a second old and one that is wrong.
+		heading += " · reading…"
+	}
+	return heading
 }
 
 // paneLines is the record the details pane shows for the selected line.

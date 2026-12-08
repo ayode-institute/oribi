@@ -365,9 +365,11 @@ reads `Unavailable`, never `0%`.
 Navigation never waits for the registry. Both reads run off the event loop: the
 periodic refresh on its own goroutine, and the selected job's record on another,
 so an arrow key moves the cursor immediately even while a read is outstanding. The
-pane shows `reading…` until the selected job's record arrives rather than leaving
-the previous job's record in place, which would describe a job the cursor has
-already left.
+pane paints the last record it read for the selected job at once, marking the
+heading `· reading…` while a fresh one is outstanding; a job that has never been
+read shows `reading…` in the pane. A pane blanked for the length of a read is
+worse than a record a second old, and the record shown is always the selected
+job's own, never the one the cursor left.
 
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks

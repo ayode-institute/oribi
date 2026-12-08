@@ -69,6 +69,9 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 	snapshots := make(chan snapshotMsg, 1)
 	records := make(chan recordMsg, 1)
 	fetching, wanted := false, ""
+	// Records already read, so returning to a job paints immediately instead of
+	// blanking the pane for the length of a read.
+	cached := map[string]Record{}
 
 	request := func() {
 		if fetching {
@@ -80,16 +83,28 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			snapshots <- snapshotMsg{rows: rows, readAt: readAt, failure: failure}
 		}()
 	}
-	// wantRecord asks for the selected job's records unless that read is already in
-	// flight, and shows a placeholder meanwhile so the pane never describes a job
-	// the cursor has already left.
+	// wantRecord asks for the selected job's records and paints the best answer
+	// available until they arrive.
+	//
+	// The last record read for this job is shown at once, with the pane's heading
+	// marked as reading: a pane blanked for the length of a read is worse than a
+	// record a few seconds old, and the cached record is the right job's either way.
+	// The placeholder is only for a job that has never been read.
 	wantRecord := func() {
 		key := model.SelectedKey()
-		if details == nil || key == "" || key == wanted {
+		if details == nil || key == "" {
+			return
+		}
+		if record, known := cached[key]; known {
+			model.Records = record
+		} else {
+			model.Records = pendingRecord()
+		}
+		if key == wanted {
 			return
 		}
 		wanted = key
-		model.Records = pendingRecord()
+		model.RecordPending = true
 		go func(key string) { records <- recordMsg{key: key, record: details(key)} }(key)
 	}
 
@@ -124,9 +139,13 @@ func Run(model *Model, refresh Refresh, details Details, interval time.Duration,
 			model.Rows, model.ReadAt, model.Err = msg.rows, msg.readAt, msg.failure
 			wantRecord()
 		case msg := <-records:
-			wanted = ""
+			cached[msg.key] = msg.record
+			if msg.key == wanted {
+				wanted = ""
+			}
 			if msg.key == model.SelectedKey() {
 				model.Records = msg.record
+				model.RecordPending = false
 			}
 		case <-refreshTicker.C:
 			request()
