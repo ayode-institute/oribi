@@ -386,6 +386,10 @@ type SessionSpan struct {
 	WallMs      int64
 	TreeKilled  string
 	LogFailures int64
+	// Storage is the ready row's storage geometry. It names the run's log
+	// directory, which is where the per-instance telemetry lives; a legacy row
+	// without it has no history log to read.
+	Storage *records.Storage
 }
 
 // Sessions returns every instance that has written to this leaf, newest first,
@@ -438,6 +442,7 @@ func (l *Leaf) Sessions(limit int) ([]SessionSpan, int, error) {
 				span.Run = decoded.Run
 				span.PID = decoded.PID
 				span.StartedAt = decoded.Timestamp()
+				span.Storage = decoded.Storage
 			}
 		case records.SessionStop:
 			span.Stopped = true
@@ -702,6 +707,11 @@ func (l *Leaf) LastIntervention() (*records.InterventionLog, bool, error) {
 func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 	if collection == "" {
 		return nil, nil
+	}
+	if strings.HasPrefix(collection, "history/") {
+		name := strings.TrimPrefix(collection, "history/")
+		name = strings.TrimSuffix(strings.TrimSuffix(name, ".log"), ".md")
+		return l.historyLog(name, limit)
 	}
 	if strings.HasPrefix(collection, "local/") {
 		return l.logLocal(collection, limit)
