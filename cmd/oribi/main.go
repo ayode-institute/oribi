@@ -696,9 +696,9 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	if instance.LogFailures > 0 {
 		lines = append(lines, fmt.Sprintf("lost      logFailures=%d — the record itself is incomplete", instance.LogFailures))
 	}
-	if collections, err := leaf.Collections(); err == nil && len(collections) > 0 {
-		lines = append(lines, "leaf      "+strings.Join(collections, " "))
-	}
+	// The leaf's collections are not repeated here: the log strip above the record
+	// is that list, and it is the one a reader can act on. Printing them again also
+	// reused the "leaf" label for something that is not the leaf's address.
 	return lines
 }
 
