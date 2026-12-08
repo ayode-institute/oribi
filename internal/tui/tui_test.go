@@ -839,7 +839,7 @@ func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
 func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{
-		Whole:        []string{"whole record"},
+		Whole:        []string{"blesbok record", "hartebeest record", "klipspringer record"},
 		Hartebeest:   []string{"hartebeest record"},
 		Klipspringer: []string{"klipspringer record"},
 		Blesbok:      []string{"blesbok record"},
@@ -847,21 +847,27 @@ func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 	render := func() string {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
-	if rows := split(render()); !strings.Contains(rows[9], "whole record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
+	if rows := split(render()); !strings.Contains(rows[9], "blesbok record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
 		t.Fatalf("the job line must show the whole record: %q / %q", rows[7], rows[9])
 	}
+	// Every view leads with the gateway status block; the selected producer's own
+	// record follows it. The status is the job's, so it is not repeated in the
+	// producer slice.
 	for index, want := range map[int]struct{ heading, line string }{
 		1: {"HARTEBEEST DETAILS", "hartebeest record"},
 		2: {"KLIPSPRINGER DETAILS", "klipspringer record"},
-		3: {"BLESBOK DETAILS", "blesbok record"},
+		3: {"BLESBOK DETAILS", ""},
 	} {
 		model.Selected = index
 		rows := split(render())
 		if !strings.Contains(rows[7], want.heading) {
 			t.Errorf("row 8 heading = %q, want %q", rows[7], want.heading)
 		}
-		if !strings.Contains(rows[9], want.line) {
-			t.Errorf("row 10 = %q, want %q", rows[9], want.line)
+		if !strings.Contains(rows[9], "blesbok record") {
+			t.Errorf("row 10 = %q, want the gateway status first", rows[9])
+		}
+		if want.line != "" && !strings.Contains(rows[10], want.line) {
+			t.Errorf("row 11 = %q, want %q", rows[10], want.line)
 		}
 	}
 }

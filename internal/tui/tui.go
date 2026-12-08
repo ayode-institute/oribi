@@ -479,21 +479,33 @@ func (m *Model) detailsHeading() string {
 
 // paneLines is the record the details pane shows for the selected line.
 //
-// Selecting a producer shows that producer's record; selecting the job line shows
-// all three, because the job is the whole of them.
+// The verdict and state belong to the job, not to one producer, so every view
+// leads with the gateway's status block. The selected producer's own record
+// follows; selecting the job line shows all three, because the job is the whole
+// of them.
 func (m *Model) paneLines() []string {
 	if len(m.Rows) == 0 {
 		return nil
 	}
 	switch m.selectedProducer() {
 	case ProducerHartebeest:
-		return m.Records.Hartebeest
+		return afterStatus(m.Records.Blesbok, m.Records.Hartebeest)
 	case ProducerKlipspringer:
-		return m.Records.Klipspringer
+		return afterStatus(m.Records.Blesbok, m.Records.Klipspringer)
 	case ProducerBlesbok:
 		return m.Records.Blesbok
 	}
 	return m.Records.Whole
+}
+
+// afterStatus leads one producer's record with the gateway status block, which
+// is the status of the job they all serve. The producer's record is not altered:
+// the returned slice is its own, so appending cannot overwrite either input.
+func afterStatus(status, record []string) []string {
+	lines := make([]string, 0, len(status)+len(record))
+	lines = append(lines, status...)
+	lines = append(lines, record...)
+	return lines
 }
 
 // selectedProducer names the level of the selected line, or "" for the job line.

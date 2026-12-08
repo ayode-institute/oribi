@@ -548,10 +548,23 @@ Klipspringer because Klipspringer is what launched and supervises it. Selecting 
 line shows **that producer's record** in the pane, and the pane's title bar names
 which one it is. Selecting the job line shows all three.
 
+Every producer view leads with the **gateway status block** — verdict, state,
+session, ended, tools, turn, summary and tried — because that status belongs to
+the job, not to one producer. The selected producer's own record follows it. The
+Blesbok line is the status block alone.
+
 With the Klipspringer line selected, the pane reads:
 
 ```
 KLIPSPRINGER DETAILS
+verdict   working (verdict-working)
+state     tool_input · idle 5s
+session   ready liveKey=blesbok-00000002
+model     vercel/anthropic/claude-sonnet-4.5 effort=high
+tools     shell phase=end callId=call-1 inputCharsSoFar=0
+turn      final-answer — terminal{kind:done, source:gateway}
+summary   turns=2 modelCalls=2 toolCalls=1 longestTurnMs=900 longestGapMs=1400
+tried     nothing — the collection exists and holds no help attempt
 role      reviewer
 step      implemented-1
 instance  000315s703402Z-251317-reviewer
@@ -568,7 +581,8 @@ The process line is the supervisor's own sample, in the units a reader can use:
 USER_HZ, so 11532 ticks read as `115.320s` — and `openFiles` is a descriptor
 count. A field the row omits shows `-`, never zero.
 
-Each level states what that producer recorded and nothing more:
+Each level states what that producer recorded, after the job's gateway status,
+and nothing more:
 
 | Node | Source | Shows |
 |---|---|---|
