@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -58,7 +59,8 @@ var legacyMarkers = map[string]bool{
 
 // Root is an opened registry root.
 type Root struct {
-	path string
+	path   string
+	finish *finishCache
 }
 
 // Open validates path and returns the root.
@@ -84,7 +86,7 @@ func Open(path string) (*Root, error) {
 	if err := checkRoot(cleaned); err != nil {
 		return nil, err
 	}
-	return &Root{path: cleaned}, nil
+	return &Root{path: cleaned, finish: &finishCache{}}, nil
 }
 
 // checkRoot decides whether path is a registry root.
@@ -224,6 +226,9 @@ func exists(path string) bool {
 
 // Leaf is one issue's leaf directory.
 type Leaf struct {
+	// finish caches the collection's last finish row. It belongs to the root, so it
+	// outlives the leaf values a refresh recreates.
+	finish *finishCache
 	// Path is the absolute path of the leaf.
 	Path string
 	// Rel is the leaf path relative to the root, which is what index and pointer
@@ -401,6 +406,51 @@ func (l *Leaf) Summary() (*records.Summary, error) {
 	return &decoded, nil
 }
 
+// finishCache remembers each leaf's last finish row, keyed by the collection's
+// record count.
+//
+// A move of the cursor re-reads the selected job's record, and the scan that finds
+// the finish row walks back up to finishScanBudget rows through the mount. The
+// count is appended to on every write, so an unchanged count is proof that the
+// cached answer still describes the collection.
+type finishCache struct {
+	mu      sync.Mutex
+	entries map[string]finishEntry
+}
+
+type finishEntry struct {
+	count  int64
+	finish *records.Provider
+}
+
+// lookup returns the cached finish row for a count, and whether it is known. A
+// known nil is the answer "this collection has no finish row at this count".
+func (c *finishCache) lookup(path string, count int64) (*records.Provider, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, known := c.entries[path]
+	if !known || entry.count != count {
+		return nil, false
+	}
+	return entry.finish, true
+}
+
+// store files the answer for a count.
+func (c *finishCache) store(path string, count int64, finish *records.Provider) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]finishEntry{}
+	}
+	c.entries[path] = finishEntry{count: count, finish: finish}
+}
+
 // finishScanBudget bounds how far back a selector scan looks for a finish row.
 // A turn writes one finish row and then deltas for the next, so the newest
 // finish is always within a handful of rows; the budget exists so a pathological
@@ -420,11 +470,25 @@ const finishScanBudget = 64
 func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
 	path := filepath.Join(l.Path, "@provider")
 	if sassaby.SelectorsServed(path) {
-		finish, found, err := lastFinishBySelector(path)
+		total, err := sassaby.Count(path)
+		if err != nil {
+			if errors.Is(err, sassaby.ErrNoRecord) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		// The count changes on every append, so a matching count proves the cached
+		// answer is still the current one. That turns a 64-row walk on every cursor
+		// move into one cheap read, without ever reporting a stale turn.
+		if finish, known := l.finish.lookup(path, total); known {
+			return finish, nil
+		}
+		finish, found, err := lastFinishBySelector(path, total)
 		if err != nil {
 			return nil, err
 		}
 		if found {
+			l.finish.store(path, total, finish)
 			return finish, nil
 		}
 	}
@@ -446,19 +510,15 @@ func (l *Leaf) LastProviderFinish() (*records.Provider, error) {
 			finished = &candidate
 		}
 	}
+	if total, err := sassaby.Count(path); err == nil {
+		l.finish.store(path, total, finished)
+	}
 	return finished, nil
 }
 
 // lastFinishBySelector walks back from the newest row until it finds a finish
 // row, or exhausts the budget.
-func lastFinishBySelector(path string) (*records.Provider, bool, error) {
-	total, err := sassaby.Count(path)
-	if err != nil {
-		if errors.Is(err, sassaby.ErrNoRecord) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
+func lastFinishBySelector(path string, total int64) (*records.Provider, bool, error) {
 	for index := total - 1; index >= 0 && index >= total-finishScanBudget; index-- {
 		row, err := sassaby.At(path, index)
 		if err != nil {
@@ -574,7 +634,7 @@ func (r *Root) leafAt(rel string, followPointer bool) (*Leaf, bool, error) {
 		return nil, false, err
 	}
 
-	leaf := &Leaf{Path: abs, Rel: rel}
+	leaf := &Leaf{Path: abs, Rel: rel, finish: r.finish}
 	live := exists(filepath.Join(abs, "@liveness"))
 	pointerPresent := exists(filepath.Join(abs, "@pointer"))
 	if live {

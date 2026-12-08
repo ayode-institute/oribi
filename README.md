@@ -444,7 +444,14 @@ path can wrap, and not in the tree, where it reads like an address it is not.
 
 Only the selected instance's innermost record is read; folding it open on any
 other instance would mean reading every leaf, which is the cost this view exists
-to avoid. Everything above the fold is a summary built from the reads the tree
+to avoid.
+
+Finding a job's last turn means walking back through `@provider` from the newest
+row, because a mid-turn instance writes deltas after its last `finish` — up to 64
+rows on a mount. That answer is cached per job and keyed by the collection's
+record count: the count is appended to on every write, so an unchanged count is
+proof the cached turn is still current, and moving the cursor back to a job costs
+one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
 already needs.
 
 The details pane shows the same rows the console view prints, in the same order,

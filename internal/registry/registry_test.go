@@ -267,3 +267,66 @@ func TestLastProviderFinishBudgetIsBounded(t *testing.T) {
 		t.Fatal("an out-of-budget scan must fall back to the whole file, and report why it could not read it")
 	}
 }
+
+// TestLastProviderFinishIsCachedUntilTheCountChanges pins the cache: the walk runs
+// once per record count, and a changed count forces a fresh answer.
+func TestLastProviderFinishIsCachedUntilTheCountChanges(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leafDir := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	finish := func(reqID string) string {
+		return `{"v":1,"kind":"finish","reqId":"` + reqID + `",` +
+			`"chars":{"reasoning":0,"content":0,"toolArgs":0},` +
+			`"terminal":{"kind":"stop","source":"upstream"}}`
+	}
+	write(t, filepath.Join(leafDir, "@provider._count"), "3")
+	write(t, filepath.Join(leafDir, "@provider[2]"), finish("first"))
+
+	opened, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, found, err := opened.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+
+	got, err := leaf.LastProviderFinish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ReqID != "first" {
+		t.Fatalf("first read = %+v", got)
+	}
+
+	// Rewrite the row in place, leaving the count alone: the cached answer stands,
+	// which is what proves the row was not read again.
+	write(t, filepath.Join(leafDir, "@provider[2]"), finish("rewritten"))
+	again, err := leaf.LastProviderFinish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again == nil || again.ReqID != "first" {
+		t.Fatalf("a cache hit must not re-read the collection: got %+v", again)
+	}
+
+	// An append moves the count, and the next read answers from the new row.
+	write(t, filepath.Join(leafDir, "@provider._count"), "4")
+	write(t, filepath.Join(leafDir, "@provider[3]"), finish("second"))
+	fresh, err := leaf.LastProviderFinish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh == nil || fresh.ReqID != "second" {
+		t.Fatalf("a changed count must invalidate the cache: got %+v", fresh)
+	}
+}
