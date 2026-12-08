@@ -106,11 +106,13 @@ func wrapWords(text string, width int) []string {
 }
 
 // wrappedLine is one rendered line of the details pane, with the label of the
-// source line it came from, so a change is attributed to a section rather than to
-// a screen row.
+// source line it came from and the source line itself, so a change is attributed
+// to a section rather than to a screen row and a wrapped line can still be read
+// as the line it belongs to.
 type wrappedLine struct {
-	text  string
-	label string
+	text   string
+	label  string
+	source string
 }
 
 // labelOf is the section a detail line belongs to: its first word. An indented
@@ -142,18 +144,18 @@ func wrapLabelled(details []string, width int) []wrappedLine {
 			cluster := clusters.Value()
 			clusterWidth := displayWidth(cluster)
 			if columns+clusterWidth > width && columns > 0 {
-				lines = append(lines, wrappedLine{text: current.String(), label: label})
+				lines = append(lines, wrappedLine{text: current.String(), label: label, source: text})
 				current.Reset()
 				columns = 0
 			}
 			if clusterWidth > width {
-				lines = append(lines, wrappedLine{text: "…", label: label})
+				lines = append(lines, wrappedLine{text: "…", label: label, source: text})
 				continue
 			}
 			current.WriteString(cluster)
 			columns += clusterWidth
 		}
-		lines = append(lines, wrappedLine{text: current.String(), label: label})
+		lines = append(lines, wrappedLine{text: current.String(), label: label, source: text})
 	}
 	return lines
 }

@@ -343,6 +343,32 @@ func (l *Leaf) Session() (*records.Session, error) {
 	return &decoded, nil
 }
 
+// ReadySession returns the newest `@session` row that carries a storage block.
+//
+// Ready rows name the run the leaf is serving; the newest row may be a stop or
+// an intervention with no paths on it. This is the reference a reader follows to
+// the run directory, so it walks back to the newest row that recorded one rather
+// than assuming the last row did.
+func (l *Leaf) ReadySession() (*records.Session, error) {
+	rows, err := sassaby.All(filepath.Join(l.Path, "@session"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	for index := len(rows) - 1; index >= 0; index-- {
+		decoded, err := records.DecodeSession(rows[index].Bytes)
+		if err != nil {
+			return nil, err
+		}
+		if decoded.Storage != nil {
+			return &decoded, nil
+		}
+	}
+	return nil, nil
+}
+
 // SessionSpan is one instance's span in a leaf: the ready row that started it,
 // and the stop row that ended it when one was written.
 type SessionSpan struct {

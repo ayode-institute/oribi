@@ -336,6 +336,30 @@ func TestLastProviderFinishIsCachedUntilTheCountChanges(t *testing.T) {
 	}
 }
 
+// TestReadySessionWalksBackToTheNewestStorageRow pins the reference a reader
+// follows to a run directory: the newest row with a storage block, not the last
+// row, which may be a stop or an intervention that carries no paths.
+func TestReadySessionWalksBackToTheNewestStorageRow(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	body := strings.Join([]string{
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","kind":"ready","instance":"old","agent":"a","step":"s","storage":{"runDir":"/run/old"}}`,
+		`{"v":1,"ts":"2026-12-08T00:00:02Z","kind":"ready","instance":"new","agent":"a","step":"s","storage":{"runDir":"/run/new","logDir":"/run/new"}}`,
+		`{"v":1,"ts":"2026-12-08T00:00:03Z","kind":"stop","instance":"new","reason":"shutdown"}`,
+		`{"_metadata":{"fileVersion":"` + zeros() + `"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "@session"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := leaf.ReadySession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == nil || session.Instance != "new" || session.Storage == nil || session.Storage.RunDir != "/run/new" {
+		t.Fatalf("ReadySession = %+v", session)
+	}
+}
+
 // TestLogReadsOneChosenCollection pins the log reader: the collection is named by
 // the caller, ordered oldest first, bounded, and empty when the collection has no
 // rows.

@@ -430,6 +430,14 @@ of the section it continues; and a label the reader does not know is reported as
 having no description rather than given a plausible one. The column does not
 scroll: it always starts at the top of the pane.
 
+A line that names a role carries one more paragraph: the purpose the agents
+configuration records for that role. The `role` line names it directly; each
+`history` span names the agent that served the past instance. The purpose comes
+from the configuration the run's planning receipt records, so it is the purpose
+of the configuration the run was planned with. A run that recorded no
+configuration, or a configuration that carries no `description`, shows the
+field's gloss alone.
+
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
 screen renders exactly one line, `Unable to render with screen width < 143

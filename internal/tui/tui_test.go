@@ -1099,6 +1099,76 @@ func TestDescriptionWrapsAtWordBoundaries(t *testing.T) {
 	}
 }
 
+// TestDescriptionShowsARolesPurpose pins the role line: below the field's own
+// gloss, the description column carries the purpose the agents configuration
+// records for the role named on the line.
+func TestDescriptionShowsARolesPurpose(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole:            []string{"role      plan-reviewer", "step      plan-reviewed-2"},
+		RoleDescriptions: map[string]string{"plan-reviewer": "Judges whether one plan is feasible, bounded and decidable."},
+	}
+	model.Focus = FocusDetails
+	model.DetailCursor = 1 // the role line
+	got := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(got, "The agent role the Klipspringer") {
+		t.Fatalf("role gloss missing: %q", got)
+	}
+	if !strings.Contains(got, "Judges whether one plan is feasible") {
+		t.Fatalf("role purpose missing: %q", got)
+	}
+}
+
+// TestDescriptionShowsTheRolesPurposeForAHistorySpan pins the history rows: a
+// span names the agent that served it, and the purpose of that agent follows the
+// section's own gloss. The span's header names no agent, so it carries none.
+func TestDescriptionShowsTheRolesPurposeForAHistorySpan(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          plan-reviewed-2  plan-reviewer  151234s027049Z-1915328-plan-reviewer  running",
+		},
+		RoleDescriptions: map[string]string{"plan-reviewer": "Judges whether one plan is feasible."},
+	}
+	model.Focus = FocusDetails
+	render := func() string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	}
+
+	model.DetailCursor = 1 // the history header
+	if got := render(); strings.Contains(got, "Judges whether one plan is feasible.") {
+		t.Fatal("the history header was given a role purpose it does not name")
+	}
+	model.DetailCursor = 2 // the span
+	got := render()
+	if !strings.Contains(got, "The instances that have worked this") {
+		t.Fatalf("history gloss missing: %q", got)
+	}
+	if !strings.Contains(got, "Judges whether one plan is feasible.") {
+		t.Fatalf("history span purpose missing: %q", got)
+	}
+}
+
+// A span wider than the column wraps; the purpose belongs to the span, so a
+// cursor on a wrapped fragment must still find the agent the source line names.
+func TestDescriptionReadsTheRolesPurposeThroughAWrappedSpan(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          planned-2  planner  150840s460853Z-1912418-planner  stopped shutdown wall=9m48s",
+		},
+		RoleDescriptions: map[string]string{"planner": "Produces the reviewable plan for exactly one issue."},
+	}
+	model.Focus = FocusDetails
+	model.DetailCursor = 3 // the second fragment of the wrapped span
+	got := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(got, "Produces the reviewable plan for") {
+		t.Fatalf("wrapped span purpose missing: %q", got)
+	}
+}
+
 // TestLogHeadingIsAPaneTitleBar pins the log pane's heading in the same band as
 // the top headings: black on cyan, the full width of the pane, so the right side
 // reads as two panes rather than one long list.

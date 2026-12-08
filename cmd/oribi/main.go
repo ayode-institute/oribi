@@ -12,6 +12,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
+	"github.com/ayode-institute/oribi/internal/roles"
 	"github.com/ayode-institute/oribi/internal/tui"
 	"github.com/ayode-institute/oribi/internal/verify"
 )
@@ -552,7 +554,45 @@ func (s liveState) recordsOf(key string) tui.Record {
 	whole = append(whole, klipspringer...)
 	whole = append(whole, blesbok...)
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
-		Blesbok: blesbok, Collections: collections}
+		Blesbok: blesbok, Collections: collections, RoleDescriptions: roleDescriptions(leaf)}
+}
+
+// roleDescriptions reads the purpose the run's agents configuration records for
+// each role.
+//
+// The run's session names the run directory it wrote, and the planning receipt
+// beside it names the configuration the run was planned with. That is the
+// configuration whose roles the record names; a leaf that recorded no run, or a
+// configuration that cannot be read, carries no purposes rather than invented
+// ones. The registry itself does not carry a role's purpose, so this is the one
+// reference the description column reads from outside the leaf.
+func roleDescriptions(leaf *registry.Leaf) map[string]string {
+	if leaf == nil {
+		return nil
+	}
+	session, err := leaf.ReadySession()
+	if err != nil || session == nil || session.Storage == nil {
+		return nil
+	}
+	runDir := session.Storage.RunDir
+	if runDir == "" {
+		runDir = session.Storage.LogDir
+	}
+	if runDir == "" {
+		return nil
+	}
+	var receipt struct {
+		ConfigPath string `json:"configPath"`
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, "planning.json"))
+	if err != nil || json.Unmarshal(raw, &receipt) != nil || strings.TrimSpace(receipt.ConfigPath) == "" {
+		return nil
+	}
+	purposes, err := roles.Read(receipt.ConfigPath)
+	if err != nil {
+		return nil
+	}
+	return purposes
 }
 
 // historyLimit bounds how many past instances the history lists.

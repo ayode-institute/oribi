@@ -150,6 +150,11 @@ type Record struct {
 	Blesbok      []string
 	// Collections are the leaf's collections, which the log pane's selector lists.
 	Collections []string
+	// RoleDescriptions is each role's recorded purpose, keyed by role name, read
+	// from the agents configuration the run recorded. It is reference text for the
+	// description column: absent when the run recorded no configuration, or the
+	// configuration carries no purpose for that role.
+	RoleDescriptions map[string]string
 }
 
 // Row is one live instance: the job line the tree is rooted at.
@@ -501,10 +506,47 @@ func descriptionAt(description []string, row, width int) string {
 // value happens to be, so it cannot be read as a second conclusion.
 func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 	text := logStripDescription
+	label := ""
 	if m.DetailCursor > 0 {
-		text = detailDescription(m.detailLabel(details))
+		label = m.detailLabel(details)
+		text = detailDescription(label)
 	}
-	return wrapWords(text, width)
+	lines := wrapWords(text, width)
+	// A line about a role carries the purpose the run's agents configuration
+	// records for it, below the field's own gloss.
+	if role := m.selectedRole(details, label); role != "" {
+		if purpose := strings.TrimSpace(m.Records.RoleDescriptions[role]); purpose != "" {
+			lines = append(lines, "")
+			lines = append(lines, wrapWords(purpose, width)...)
+		}
+	}
+	return lines
+}
+
+// selectedRole names the role the selected line is about: the value of a `role`
+// line, or the agent a history span records. Any other line names none.
+func (m *Model) selectedRole(details []wrappedLine, label string) string {
+	at := m.DetailCursor - 1
+	if at < 0 || at >= len(details) {
+		return ""
+	}
+	source := details[at].source
+	switch {
+	case label == "role":
+		if !strings.HasPrefix(source, "role ") {
+			return ""
+		}
+		return strings.TrimSpace(strings.TrimPrefix(source, "role"))
+	case label == "history" && strings.HasPrefix(source, " "):
+		// A span is step, agent, instance and status separated by two spaces; the
+		// agent is the second field. An indented line that names no span has one
+		// field and therefore no role.
+		fields := strings.Split(strings.TrimSpace(source), "  ")
+		if len(fields) >= 2 {
+			return strings.TrimSpace(fields[1])
+		}
+	}
+	return ""
 }
 
 // detailLabel names the field the details cursor is on. An indented continuation
