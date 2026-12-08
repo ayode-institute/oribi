@@ -54,6 +54,7 @@ const (
 	indexDirectory      = "_index"
 	liveDirectory       = "_live"
 	suspensionDirectory = "_suspended"
+	succeededDirectory  = "_succeeded"
 )
 
 // legacyMarkers are directory names only the retired publication format uses.
@@ -1166,6 +1167,13 @@ func (r *Root) LiveLinks() ([]Live, error) {
 // absence means the root is not a registry.
 func (r *Root) SuspendedLinks() ([]Live, error) {
 	return r.linksIn(suspensionDirectory, true)
+}
+
+// SucceededLinks enumerates `_succeeded`, the completed-route index the run
+// writer maintains beside `_live`. Like `_suspended`, its absence is an empty
+// set: a registry whose runs have not finished yet has no directory.
+func (r *Root) SucceededLinks() ([]Live, error) {
+	return r.linksIn(succeededDirectory, true)
 }
 
 func (r *Root) linksIn(directory string, optional bool) ([]Live, error) {

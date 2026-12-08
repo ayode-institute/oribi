@@ -130,14 +130,32 @@ func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
 		instance.Issue != "proj#1" || instance.Reason != "route execution refused" {
 		t.Fatalf("instance = %+v", instance)
 	}
+	// The writer parks the machine's negative terminal there too; a non-terminal
+	// completion means the run resumed, so the index entry is stale.
+	terminal, parked := suspendedInstance("proj-00000001", &records.RouteState{
+		Common: records.Common{Issue: "proj#1"}, To: "abandoned",
+		Outcome: records.RouteCompleted, Terminal: true,
+	})
+	if !parked || terminal.Verdict != render.SuspendedVerdict || terminal.State != "abandoned" {
+		t.Fatalf("an abandoned terminal was not parked: %+v %t", terminal, parked)
+	}
 	for name, stale := range map[string]*records.RouteState{
-		"no row":    nil,
-		"completed": {Outcome: records.RouteCompleted},
-		"terminal":  {Outcome: records.RouteStopped, Terminal: true},
+		"no row":  nil,
+		"resumed": {Outcome: records.RouteCompleted},
 	} {
 		if _, parked := suspendedInstance("proj-00000001", stale); parked {
-			t.Fatalf("%s: an index entry without a stopped, non-terminal row was parked", name)
+			t.Fatalf("%s: a stale index entry was parked", name)
 		}
+	}
+	done, ok := succeededInstance("proj-00000001", &records.RouteState{
+		Common: records.Common{Issue: "proj#1"}, To: "delivered",
+		Outcome: records.RouteCompleted, Terminal: true,
+	})
+	if !ok || done.Verdict != render.SucceededVerdict || done.State != "delivered" {
+		t.Fatalf("a completed terminal was not succeeded: %+v %t", done, ok)
+	}
+	if _, ok := succeededInstance("proj-00000001", &records.RouteState{Outcome: records.RouteCompleted}); ok {
+		t.Fatal("a non-terminal completion was reported as succeeded")
 	}
 }
 
@@ -152,6 +170,9 @@ func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "_suspended"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(root, "_succeeded"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stopped := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
 	writeState(t, stopped, `{"v":1,"seq":7,"ts":"2026-12-08T15:59:11Z","issue":"proj#1","run":"r","host":"h","step":"plan-reviewed-2","agent":"plan-reviewer","instance":"inst-2","from":"plan-reviewed","to":"plan-reviewed","outcome":"stopped","reason":"budget exhausted","terminal":false}`)
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
@@ -162,6 +183,11 @@ func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
 	if err := os.Symlink("../proj/00/00/00/02/proj-00000002", filepath.Join(root, "_suspended", "proj-00000002")); err != nil {
 		t.Fatal(err)
 	}
+	finished := filepath.Join(root, "proj", "00", "00", "00", "03", "proj-00000003")
+	writeState(t, finished, `{"v":1,"seq":9,"ts":"2026-12-08T16:45:30Z","issue":"proj#3","run":"r","host":"h","step":"delivered-1","agent":"deliverer","instance":"inst-3","from":"delivered","to":"delivered","outcome":"completed","reason":"state is terminal","terminal":true}`)
+	if err := os.Symlink("../proj/00/00/00/03/proj-00000003", filepath.Join(root, "_succeeded", "proj-00000003")); err != nil {
+		t.Fatal(err)
+	}
 	opened, err := registry.Open(root)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +196,7 @@ func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Suspended != 1 || len(document.Instances) != 1 {
+	if document.Suspended != 1 || document.Succeeded != 1 || len(document.Instances) != 2 {
 		t.Fatalf("document = %+v", document)
 	}
 	instance := document.Instances[0]
@@ -181,6 +207,15 @@ func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
 	}
 	if leaves["proj-00000001"] == nil {
 		t.Fatal("the parked leaf was not retained for the details pane")
+	}
+	var succeeded *render.Instance
+	for index := range document.Instances {
+		if document.Instances[index].Key == "proj-00000003" {
+			succeeded = &document.Instances[index]
+		}
+	}
+	if succeeded == nil || succeeded.Verdict != render.SucceededVerdict || succeeded.State != "delivered" {
+		t.Fatalf("succeeded instance = %+v", succeeded)
 	}
 }
 

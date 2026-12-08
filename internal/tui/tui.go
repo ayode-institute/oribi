@@ -58,11 +58,8 @@ const (
 	yellowStyle = "\x1b[33m"
 	redStyle    = "\x1b[31m"
 	cyanStyle   = "\x1b[36m"
-	// suspendedStyle marks a route parked for the operator. It is the one status
-	// that is neither a running verdict nor a failure.
-	suspendedStyle = "\x1b[35m"
-	boldStyle      = "\x1b[1m"
-	selectStyle    = "\x1b[7m"
+	boldStyle   = "\x1b[1m"
+	selectStyle = "\x1b[7m"
 	// titleBarStyle is black on cyan: the pane title bar is one bar with one
 	// colour, not two cells that happen to be inverted.
 	titleBarStyle = "\x1b[30;46m"
@@ -349,8 +346,11 @@ type entry struct {
 	// measured against: folding a node must not read as the node changing.
 	content string
 	// job marks the root line, which is laid out in columns rather than indented.
-	job   bool
-	depth int
+	job bool
+	// status is the high-level status glyph on the root line: live, succeeded or
+	// suspended. A producer line leaves it empty and carries its width as blanks.
+	status string
+	depth  int
 	// producer is the level this line belongs to; empty on the job line, which
 	// shows the whole record.
 	producer string
@@ -359,6 +359,11 @@ type entry struct {
 // markerWidth is the room a fold marker takes on every tree line, so the columns
 // beneath a job line up with it.
 const markerWidth = 2
+
+// statusWidth is the leading status column: the glyph and one space. It is on
+// the root line only; a producer line leaves the column blank so the tree stays
+// aligned.
+const statusWidth = 2
 
 // foldMarker is the open or closed marker, and treeBlankMarker holds its place on a
 // line that cannot be folded.
@@ -408,8 +413,9 @@ func (m *Model) flatten(left int) []entry {
 		if len(row.Children) > 0 {
 			marker = foldMarker(m.nodeOpen(row.Key))
 		}
-		content := columns(row, left-markerWidth)
-		out = append(out, entry{id: row.Key, key: row.Key, text: marker + content, content: content, job: true})
+		content := columns(row, left-statusWidth-markerWidth)
+		out = append(out, entry{id: row.Key, key: row.Key, status: statusGlyph(row.Verdict),
+			text: marker + content, content: content, job: true})
 		if !m.nodeOpen(row.Key) {
 			continue
 		}
@@ -932,11 +938,40 @@ func verdictStyle(verdict string) string {
 	case "stalled":
 		return yellowStyle
 	case "suspended":
-		return suspendedStyle
+		return yellowStyle
+	case "succeeded":
+		return greenStyle
 	case "dead":
 		return redStyle
 	case "unmeasured":
 		return cyanStyle
+	default:
+		return ""
+	}
+}
+
+// statusGlyph is the high-level status of a root line: live, finished well, or
+// finished needing attention. The glyph is the column's text; its colour is
+// statusStyle, independent of the instance's liveness verdict.
+func statusGlyph(verdict string) string {
+	switch verdict {
+	case "suspended":
+		return "⚠"
+	case "succeeded":
+		return "✔"
+	default:
+		return "▶"
+	}
+}
+
+// statusStyle colours the status glyph: a completion is green, a parked route is
+// yellow, and a live route keeps the terminal's own colour.
+func statusStyle(status string) string {
+	switch status {
+	case "⚠":
+		return yellowStyle
+	case "✔":
+		return greenStyle
 	default:
 		return ""
 	}
@@ -1007,15 +1042,21 @@ func (m *Model) tally() string {
 	if len(m.Rows) == 0 {
 		return "no live instances"
 	}
-	order := []string{"working", "stalled", "suspended", "dead", "unmeasured"}
 	counts := map[string]int{}
 	for _, row := range m.Rows {
 		counts[row.Verdict]++
 	}
-	// A suspended route is not live; it is parked for the operator.
-	live := len(m.Rows) - counts["suspended"]
+	// A finished route — succeeded or suspended — is not live; it stays on the
+	// board until the operator acknowledges it.
+	live := len(m.Rows) - counts["suspended"] - counts["succeeded"]
 	parts := []string{fmt.Sprintf("%d live", live)}
-	for _, verdict := range order {
+	if counts["succeeded"] > 0 {
+		parts = append(parts, fmt.Sprintf("%d succeeded", counts["succeeded"]))
+	}
+	if counts["suspended"] > 0 {
+		parts = append(parts, fmt.Sprintf("%d suspended", counts["suspended"]))
+	}
+	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured"} {
 		if counts[verdict] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdict))
 		}
@@ -1104,7 +1145,7 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 		// fixed scale, so a column's height is a rate.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
 		titleBarRow([]string{
-			strings.Repeat(" ", markerWidth) + columnHeading(left-markerWidth),
+			line("ST", statusWidth) + strings.Repeat(" ", markerWidth) + columnHeading(left-statusWidth-markerWidth),
 			line(m.detailsHeading(), detailLeft),
 			line("LINE DESCRIPTION", detailRight),
 		}, colour),
@@ -1213,19 +1254,23 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		tree := line("", left)
 		if position < len(m.entries) {
 			visible := m.entries[position]
-			tree = line(visible.text, left)
+			prefix := line(visible.status, statusWidth)
+			rest := line(visible.text, left-statusWidth)
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
 			case position == m.Selected && m.Focus == FocusTree:
-				tree = style(tree, selectStyle, colour)
+				// One surface: the status cell is inside the inverse row too.
+				tree = style(prefix+rest, selectStyle, colour)
 			case visible.job && m.Focus == FocusTree:
 				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
 				if m.marks.tree[visible.id] {
 					escape = boldStyle + escape
 				}
-				tree = style(tree, escape, colour)
+				tree = style(prefix, statusStyle(visible.status), colour) + style(rest, escape, colour)
 			case m.marks.tree[visible.id]:
-				tree = style(tree, boldStyle, colour)
+				tree = style(prefix, statusStyle(visible.status), colour) + style(rest, boldStyle, colour)
+			default:
+				tree = style(prefix, statusStyle(visible.status), colour) + rest
 			}
 		}
 

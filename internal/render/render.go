@@ -82,17 +82,23 @@ type Process struct {
 	SupervisingAgent string `json:"supervisingAgent,omitempty"`
 }
 
-// SuspendedVerdict is the board status of a route whose newest @state row is a
-// stop and whose suspension index entry is still present. It is a status about
-// the route, not a liveness verdict from a writer's row: the route is parked at
-// a state, waiting for the operator, rather than running.
+// SuspendedVerdict is the board status of a route that left the live set without
+// finishing: it stopped, or reached the machine's negative terminal. It is a
+// status about the route, not a liveness verdict from a writer's row: the route
+// is parked, waiting for the operator, rather than running.
 const SuspendedVerdict = "suspended"
+
+// SucceededVerdict is the board status of a route that reached a terminal it did
+// not fail into. Like SuspendedVerdict it is the finished index's status, not a
+// liveness verdict; the terminal state itself is in the row's state field.
+const SucceededVerdict = "succeeded"
 
 // Live is the document `oribi live` prints.
 type Live struct {
 	Root      string     `json:"root"`
 	ReadAt    string     `json:"readAt"`
 	Links     int        `json:"links"`
+	Succeeded int        `json:"succeeded"`
 	Suspended int        `json:"suspended"`
 	Instances []Instance `json:"instances"`
 }
@@ -189,9 +195,9 @@ func WriteJSON(w io.Writer, document any) error {
 
 // WriteLive prints the default fleet view: one line per live instance.
 func WriteLive(w io.Writer, document Live) {
-	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d suspended\n", document.Root, document.ReadAt, document.Links, document.Suspended)
+	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended\n", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended)
 	if len(document.Instances) == 0 {
-		fmt.Fprintln(w, "no live or suspended instances")
+		fmt.Fprintln(w, "no live or finished instances")
 		return
 	}
 	fmt.Fprintf(w, "%-42s %-9s %-8s %-11s %s\n", "KEY", "VERDICT", "IDLE", "STATE", "AGENT/STEP")

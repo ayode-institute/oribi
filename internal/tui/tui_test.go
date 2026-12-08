@@ -298,21 +298,21 @@ func TestJobLineIsAFoldContainer(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	rows := render()
-	if !strings.HasPrefix(rows[7], "  VERDICT") {
-		t.Fatalf("row 8 = %q, want the heading indented by the marker gutter", rows[7])
+	if !strings.HasPrefix(rows[7], "ST  VERDICT") {
+		t.Fatalf("row 8 = %q, want the status and marker gutters in the heading", rows[7])
 	}
-	if !strings.HasPrefix(rows[8], "▾ ") {
-		t.Fatalf("row 9 = %q, want the job line marked as an open container", rows[8])
+	if !strings.HasPrefix(rows[8], "▶ ▾ ") {
+		t.Fatalf("row 9 = %q, want the job line marked live and open", rows[8])
 	}
-	if strings.TrimPrefix(rows[8], "▾ ")[:7] != "working" {
+	if got := strings.TrimPrefix(strings.TrimPrefix(rows[8], "▶ "), "▾ "); got[:7] != "working" {
 		t.Fatalf("row 9 = %q, want the verdict under the VERDICT heading", rows[8])
 	}
 
 	model.Selected = 0
 	model.key("toggle")
 	rows = render()
-	if !strings.HasPrefix(rows[8], "▸ ") {
-		t.Fatalf("row 9 = %q, want the job line marked closed", rows[8])
+	if !strings.HasPrefix(rows[8], "▶ ▸ ") {
+		t.Fatalf("row 9 = %q, want the job line marked live and closed", rows[8])
 	}
 	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
 		t.Fatal("folding the job must hide the producers under it")
@@ -341,8 +341,9 @@ func TestFoldingIsNotAChange(t *testing.T) {
 	}
 }
 
-// TestProducersIndentUnderTheirOwner pins the nesting: the job at the left edge,
-// and each producer one level further in than the line that owns it.
+// TestProducersIndentUnderTheirOwner pins the nesting: the job at the left edge
+// of the tree, and each producer one level further in than the line that owns it.
+// The leading status column is part of the offset.
 func TestProducersIndentUnderTheirOwner(t *testing.T) {
 	rows := split(treeModel().Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	for _, tc := range []struct {
@@ -350,12 +351,17 @@ func TestProducersIndentUnderTheirOwner(t *testing.T) {
 		text string
 		want int
 	}{
-		{8, "▾", 0},        // the job line
-		{9, "▾", 2},        // Hartebeest, under the job
-		{10, "▾", 4},       // Klipspringer, under Hartebeest
-		{11, "Blesbok", 8}, // Blesbok, under Klipspringer
+		{8, "▾", statusWidth},            // the job line, after the status glyph
+		{9, "▾", statusWidth + 2},        // Hartebeest, under the job
+		{10, "▾", statusWidth + 4},       // Klipspringer, under Hartebeest
+		{11, "Blesbok", statusWidth + 8}, // Blesbok, under Klipspringer
 	} {
-		if got := strings.Index(rows[tc.row], tc.text); got != tc.want {
+		index := strings.Index(rows[tc.row], tc.text)
+		if index < 0 {
+			t.Errorf("row %d has no %q", tc.row+1, tc.text)
+			continue
+		}
+		if got := displayWidth(rows[tc.row][:index]); got != tc.want {
 			t.Errorf("row %d: %q starts at column %d, want %d", tc.row+1, tc.text, got, tc.want)
 		}
 	}
@@ -1258,13 +1264,21 @@ func TestColumnsFitThePane(t *testing.T) {
 
 // A suspended route is parked, not live: the header tally counts it apart and
 // the tree colours it with its own style.
-func TestSuspendedRoutesAreCountedApartFromLive(t *testing.T) {
+func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 	model := treeModel()
-	model.Rows = append(model.Rows, Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", State: "plan-reviewed"})
-	if got := model.tally(); !strings.Contains(got, "1 live") || !strings.Contains(got, "1 suspended") {
-		t.Fatalf("tally = %q", got)
+	model.Rows = append(model.Rows,
+		Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", State: "plan-reviewed"},
+		Row{Key: "done-00000001", Verdict: "succeeded", Idle: "-", State: "delivered"})
+	tally := model.tally()
+	for _, want := range []string{"1 live", "1 succeeded", "1 suspended"} {
+		if !strings.Contains(tally, want) {
+			t.Fatalf("tally = %q, want %q", tally, want)
+		}
 	}
-	if verdictStyle("suspended") != suspendedStyle {
-		t.Fatal("a suspended route does not carry its own style")
+	if verdictStyle("suspended") != yellowStyle || verdictStyle("succeeded") != greenStyle {
+		t.Fatal("the finished statuses do not carry their specified colours")
+	}
+	if statusGlyph("working") != "▶" || statusGlyph("succeeded") != "✔" || statusGlyph("suspended") != "⚠" {
+		t.Fatal("the status column glyphs do not match the contract")
 	}
 }

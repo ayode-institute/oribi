@@ -72,7 +72,8 @@ every agent that ever worked on it, regardless of host or date.
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
-<root>/_suspended/<key>   a relative symlink to a leaf whose newest route row is a stop
+<root>/_suspended/<key>   a relative symlink to a leaf whose route stopped or ended abandoned
+<root>/_succeeded/<key>   a relative symlink to a leaf whose route reached a successful terminal
 ```
 
 The address is a pure function of one issue string:
@@ -216,29 +217,32 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 `oribi live --mode=tui --root DIR` are the same command.
 
 ```
-root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 suspended
+root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 1 suspended
 KEY                                        VERDICT   IDLE     STATE       AGENT/STEP
 example-project-00004979       working   5s       tool_input  implementer/implemented-1
 example-project-00005002       stalled   20m0s    thinking    merge-reviewer/reviewed-1
-example-project-00004117       suspended -        plan-reviewed plan-reviewer/plan-reviewed-6
+example-project-00004117       suspended -        abandoned   archivist/abandoned-2
+example-project-00005011       succeeded -        delivered   deliverer/delivered-1
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
 ```
 
-The enumeration is `ls _live` plus `ls _suspended` for parked routes: the links
-**are** the enumeration, so no index is read, no path is computed and no tree is
-walked. A refresh is one bounded read per live leaf — `state/liveness.json` and
-`state/supervision.json` when they exist, otherwise the last legacy
-`@liveness`/`@supervision` row — which is the cheapest read the state offers.
+The enumeration is `ls _live`, plus `ls _suspended` and `ls _succeeded` for
+routes that have left the live set: the links **are** the enumeration, so no
+index is read, no path is computed and no tree is walked. A refresh is one
+bounded read per listed leaf — `state/liveness.json` and
+`state/supervision.json` for a live instance, the newest `@state` row for a
+finished one — which is the cheapest read the state offers.
 
-A leaf whose run stopped is not live and has no claim, but the operator still
-owes it a decision. The run writer parks it with a link in `_suspended`;
-`oribi live` lists those entries as **suspended** and reads the leaf's newest
-`@state` row to name the route state, agent and reason. The index is enumeration
-only: a link whose newest row is not a stop (the run resumed, or the route
-reached a terminal) is ignored, so a stale marker cannot invent a suspension,
-and a live claim for the same leaf always wins.
+**No issue drops off the board.** A leaf that leaves `_live` is moved to exactly
+one finished index by the run writer: a stop, or the machine's negative terminal
+`abandoned`, goes to `_suspended` (attention); every other terminal goes to
+`_succeeded` (a completion awaiting acknowledgement). The index says which
+bucket, and the leaf's newest `@state` row supplies the route state, agent and
+reason; a live claim for the same leaf always wins. A resume or a new run clears
+both marks — the operator acting on the issue is the acknowledgement — and
+removing the link acknowledges a finished route without starting new work.
 
 A refusal is printed in full, never folded into a column.
 
@@ -380,35 +384,35 @@ instance's record beside them. The record pane is itself split: the record line
 by line on the left, and a static description of the selected line on the right.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 15:13:48 UTC                                                                                           
+ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:12:16 UTC                                                                                           
 CPU     [warming up                                                          ] | /       [ 39.1% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 18.4% ███████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.5% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 90.9% █████████████████████████████████████████████████|█████|░░░░░] | /tmp    [ 54.6% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 364/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
-Load 3.8/3.8/4.7 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 24.4% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.6% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 88.7% █████████████████████████████████████████████████|████░|░░░░░] | /tmp    [ 54.6% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 367/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
+Load 2.1/1.9/1.8 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured                        
-  VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                       | LINE DESCRIPTION                      
-▾ working     5s      tool_input  blesbok-00000002                             | LOGS  [@liveness]  @provider           | The leaf's collections. With this pane
-  ▾ Hartebeest  ayode-institute/blesbok#2                                      | issue     ayode-institute/blesbok#2    | focused, Left and Right choose the    
-    ▾ Klipspringer  implementer · step-2                              | leaf      blesbok/00/00/00/02/blesbok- | collection the log pane below shows;  
-        Blesbok  tool_input · working · idle 5s                                | 00000002                               | the chosen one is marked.             
-▾ stalled     20m0s   thinking    blesbok-00000003                             | role      implementer         |                                       
-  ▾ Hartebeest  ayode-institute/blesbok#3                                      | step      step-2                       |                                       
-    ▾ Klipspringer  implementer · step-3                              | instance  063005s000000Z-500002        |                                       
-        Blesbok  thinking · stalled · idle 20m0s                               | pid       500002 alive=true rss=0.1MiB |                                       
-▾ dead        0s      thinking    blesbok-00000006                             |  cpu=0.420s openFiles=11               |                                       
-  ▾ Hartebeest  ayode-institute/blesbok#6                                      | journal   seq=1204 age=0s              |                                       
-    ▾ Klipspringer  implementer · step-6                              | opencode  ses_corpus                   |                                       
-        Blesbok  thinking · dead · idle 0s                                     | evidence  corpus-host/20261205/000000s |                                       
-▾ working     1s      thinking    blesbok-00000007                             | 000000Z-500000-implementer    |                                       
-  ▾ Hartebeest  ayode-institute/blesbok#7                                      | ── LOGS · @liveness ───────────────────────────────────────────────────────────
-    ▾ Klipspringer  implementer · step-7                              | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
-        Blesbok  thinking · working · idle 1s                                  |                                                                                
-▾ unmeasured  -       -           blesbok-00000008                             |                                                                                
-  ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                           |                                                                                
-    ▾ Klipspringer  (no session recorded)                                      |                                                                                
-        Blesbok  - · unmeasured · idle -                                       |                                                                                
-▾ dead        1h0m0s  idle        blesbok-00000011                             |                                                                                
+ST  VERDICT     IDLE    STATE       KEY                                        | SELECTED DETAILS                       | LINE DESCRIPTION                      
+▶ ▾ working     5s      tool_input  blesbok-00000002                           | LOGS  [@liveness]  @provider           | The leaf's collections. With this pane
+    ▾ Hartebeest  ayode-institute/blesbok#2                                    | issue     ayode-institute/blesbok#2    | focused, Left and Right choose the    
+      ▾ Klipspringer  implementer · step-2                            | leaf      blesbok/00/00/00/02/blesbok- | collection the log pane below shows;  
+          Blesbok  tool_input · working · idle 5s                              | 00000002                               | the chosen one is marked.             
+▶ ▾ stalled     20m0s   thinking    blesbok-00000003                           | role      implementer         |                                       
+    ▾ Hartebeest  ayode-institute/blesbok#3                                    | step      step-2                       |                                       
+      ▾ Klipspringer  implementer · step-3                            | instance  063005s000000Z-500002        |                                       
+          Blesbok  thinking · stalled · idle 20m0s                             | pid       500002 alive=true rss=0.1MiB |                                       
+▶ ▾ dead        0s      thinking    blesbok-00000006                           |  cpu=0.420s openFiles=11               |                                       
+    ▾ Hartebeest  ayode-institute/blesbok#6                                    | journal   seq=1204 age=0s              |                                       
+      ▾ Klipspringer  implementer · step-6                            | opencode  ses_corpus                   |                                       
+          Blesbok  thinking · dead · idle 0s                                   | evidence  corpus-host/20261205/000000s |                                       
+▶ ▾ working     1s      thinking    blesbok-00000007                           | 000000Z-500000-implementer    |                                       
+    ▾ Hartebeest  ayode-institute/blesbok#7                                    | ── LOGS · @liveness ───────────────────────────────────────────────────────────
+      ▾ Klipspringer  implementer · step-7                            | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
+          Blesbok  thinking · working · idle 1s                                |                                                                                
+▶ ▾ unmeasured  -       -           blesbok-00000008                           |                                                                                
+    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                         |                                                                                
+      ▾ Klipspringer  (no session recorded)                                    |                                                                                
+          Blesbok  - · unmeasured · idle -                                     |                                                                                
+▶ ▾ dead        1h0m0s  idle        blesbok-00000011                           |                                                                                
 ·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab (tree) · q quit                                                                      
 ```
 
@@ -420,7 +424,7 @@ Net KB/s unavailable      [··························�
 | 6 | load history | disk-busy history |
 | 7 | machine-total `Net … KB/s` band | verdict tally |
 | 8 | column headings — the title bar | `SELECTED DETAILS` \| `LINE DESCRIPTION` |
-| 9 … | one job per live instance, with its producer tree | the selected instance's records on the left and the description of the selected line on the right; the log strip is the pane's first row, above the chosen log |
+| 9 … | one job per live or finished instance, with its status glyph and producer tree | the selected instance's records on the left and the description of the selected line on the right; the log strip is the pane's first row, above the chosen log |
 | last | control legend | |
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
@@ -429,6 +433,13 @@ colour. Like the selection marker it is an SGR attribute, so `--no-color`
 renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
+
+The left pane's first column is the high-level status: `▶` for a live instance,
+`✔` in green for a route that finished successfully, and `⚠` in yellow for one
+that stopped or ended abandoned and needs the operator. Producer lines leave the
+column blank, so the tree stays aligned. A finished route leaves the board only
+when the operator acknowledges it — a resume or a new run clears the mark, as
+does removing the link.
 
 The records pane is split **vertically**. The left half is the record, line by
 line, with the cursor; the right half is a **static description** of the line the
