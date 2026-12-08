@@ -273,36 +273,36 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 02:54:54 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 03:03:36 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 25.3% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 430/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 3.7/3.3/3.0 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 25.0% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.4% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 82.2% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 428/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
+Load 2.9/2.8/2.9 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
-▾ working     5s      tool_input  blesbok-00000002                             | issue     ayode-institute/blesbok#2                                            
-  ▾ Hartebeest  ayode-institute/blesbok#2                                      | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
-    ▾ Klipspringer  implementer · step-2                              | role      implementer                                                 
-        Blesbok  tool_input · working · idle 5s                                | step      step-2                                                               
-▾ stalled     20m0s   thinking    blesbok-00000003                             | instance  063005s000000Z-500002                                                
-  ▾ Hartebeest  ayode-institute/blesbok#3                                      | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
-    ▾ Klipspringer  implementer · step-3                              | journal   seq=1204 age=0s                                                      
-        Blesbok  thinking · stalled · idle 20m0s                               | opencode  ses_corpus                                                           
-▾ dead        0s      thinking    blesbok-00000006                             | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
-  ▾ Hartebeest  ayode-institute/blesbok#6                                      | history   2 instance(s), newest first                                          
-    ▾ Klipspringer  implementer · step-6                              |           step-2  implementer  063005s000000Z-500002  running         
-        Blesbok  thinking · dead · idle 0s                                     |           step-2  implementer  063005s000000Z-400002  stopped shutdown
-▾ working     1s      thinking    blesbok-00000007                             |  wall=10m0s                                                                    
-                                                                               | ── LOGS · @liveness ───────────────────────────────────────────────────────────
-                                                                               | [@liveness] @provider  @session  @supervision  @tools                          
-                                                                               | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-                                                                               |                                                                                
-·=no sample | ↑/↓ move · Space fold · ←/→ · Tab (tree) · q quit                                                                                                 
+▾ working     5s      tool_input  blesbok-00000002                             | LOGS  [@liveness]  @provider  @session  @supervision  @tools                   
+  ▾ Hartebeest  ayode-institute/blesbok#2                                      | issue     ayode-institute/blesbok#2                                            
+    ▾ Klipspringer  implementer · step-2                              | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
+        Blesbok  tool_input · working · idle 5s                                | role      implementer                                                 
+▾ stalled     20m0s   thinking    blesbok-00000003                             | step      step-2                                                               
+  ▾ Hartebeest  ayode-institute/blesbok#3                                      | instance  063005s000000Z-500002                                                
+    ▾ Klipspringer  implementer · step-3                              | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
+        Blesbok  thinking · stalled · idle 20m0s                               | journal   seq=1204 age=0s                                                      
+▾ dead        0s      thinking    blesbok-00000006                             | opencode  ses_corpus                                                           
+  ▾ Hartebeest  ayode-institute/blesbok#6                                      | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
+    ▾ Klipspringer  implementer · step-6                              | history   2 instance(s), newest first                                          
+        Blesbok  thinking · dead · idle 0s                                     |           step-2  implementer  063005s000000Z-500002  running         
+▾ working     1s      thinking    blesbok-00000007                             |           step-2  implementer  063005s000000Z-400002  stopped shutdown
+  ▾ Hartebeest  ayode-institute/blesbok#7                                      | ── LOGS · @liveness ───────────────────────────────────────────────────────────
+    ▾ Klipspringer  implementer · step-7                              | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
+        Blesbok  thinking · working · idle 1s                                  |                                                                                
+▾ dead        -       -           blesbok-00000008                             |                                                                                
+  ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                           |                                                                                
+    ▾ Klipspringer  (no session recorded)                                      |                                                                                
+        Blesbok  - · dead · idle -                                             |                                                                                
+▾ dead        1h0m0s  idle        blesbok-00000011                             |                                                                                
+·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab (tree) · q quit                                                                           
 ```
 
 | Row | Left pane | Right pane |
@@ -313,7 +313,7 @@ Net KB/s unavailable      [··························�
 | 6 | load history | disk-busy history |
 | 7 | machine-total `Net … KB/s` band | verdict tally |
 | 8 | column headings — the title bar | `SELECTED DETAILS` |
-| 9 … | one job per live instance, with its producer tree | the selected instance's record, split above that producer's log |
+| 9 … | one job per live instance, with its producer tree | the selected instance's records, whose first row is the log strip, above the chosen log |
 | last | control legend | |
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
@@ -358,8 +358,8 @@ reads `Unavailable`, never `0%`.
 | `Page Up`/`Page Down` | move ten rows |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node |
-| `←` / `→` | close or open the selected node; in the log pane, choose the collection |
-| `Tab` (or `f`) | move the cursor between the tree, the record and the log |
+| `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
+| `Tab` (or `f`) | move the cursor between the tree, the records and the log |
 | `r` | re-read the registry now |
 | `q` | quit |
 
@@ -472,27 +472,40 @@ proof the cached turn is still current, and moving the cursor back to a job cost
 one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
 already needs.
 
-**The log pane.** The right side is split horizontally: the record on top, one
+**The log pane.** The right side is split horizontally: the records on top, one
 collection of the selected job's leaf below it.
 
-Which collection is chosen **explicitly**, not inferred from the tree. The pane's
-first row lists the leaf's collections with the current one marked, and `←`/`→`
-move along them while the log pane has focus:
+Which collection is chosen **explicitly**, not inferred from the tree. The records
+pane's first row is the log strip: the leaf's collections with the current one
+marked. `Tab` to that pane and the cursor lands on the strip, where `←`/`→` choose
+among the names; `↑`/`↓` move between the strip and the record's own lines.
 
 ```
+LOGS  [@liveness]  @provider  @session  @supervision  @tools
+issue     ayode-institute/blesbok#2
+leaf      blesbok/00/00/00/02/blesbok-00000002
+...
 ── LOGS · @liveness ─────────────────────────────────────────────────────────────
-[@liveness]  @provider  @session  @supervision  @tools
 00:00:05 liveness tool_input verdict=working idleMs=5000 progress=412
 00:00:00 session ready 063005s000000Z-500002
 ```
 
-The heading names the pane and the collection it is showing; the selector beneath
-it lists what can be shown.
+The heading names the pane and the collection it is showing, in the same
+black-on-cyan band as every other pane heading, so the right side reads as two
+panes rather than one long list.
+
+**The choice is a name, not a position.** Picking `@liveness` and then moving
+through the tree keeps showing `@liveness`, job after job, as long as that leaf
+publishes it; only a leaf that does not falls back, and only to a collection it
+does have. The log therefore no longer follows the tree line — selecting
+Klipspringer or Blesbok changes the record above, not the log below.
 
 Rows are shown **newest first**, like a history, and `↑`/`↓` scroll back through the
-older ones. The selected collection carries the inverse of the cursor while the log
-pane has focus, and the brackets mark it whether or not it does. The list is the leaf's own — `@interventions`, `@liveness`, `@provider`,
-`@session`, `@supervision`, `@tools`, whichever the writers produced.
+older ones. The chosen collection carries the inverse of the cursor while the strip
+has it, and the brackets mark it whether or not it does. The list is the leaf's own
+— `@interventions`, `@liveness`, `@provider`, `@session`, `@supervision`, `@tools`,
+whichever the writers produced. A collection with no rows says `(no rows)`, which
+is distinct from a read still in flight.
 
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.

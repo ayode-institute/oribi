@@ -308,10 +308,10 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {
 		model.Records = state.recordsOf(model.Rows[0].Key)
-		model.LogCollections = model.Records.Collections
-		if len(model.LogCollections) > 0 {
-			model.LogIndex = 0
-			model.Log = state.logsOf(model.Rows[0].Key, model.LogCollections[0])
+		model.LogNames = model.Records.Collections
+		if len(model.LogNames) > 0 {
+			model.LogName = model.LogNames[0]
+			model.Log = state.logsOf(model.Rows[0].Key, model.LogName)
 		}
 	}
 	fmt.Println(model.Frame(160, 30, !noColour))

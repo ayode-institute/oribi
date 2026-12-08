@@ -28,9 +28,9 @@ type Refresh func() (rows []Row, readAt time.Time, failure string)
 
 // Logs reads one collection of the selected instance.
 //
-// The collection is chosen in the log pane, not inferred from the selected line:
-// a reader asking for @liveness is asking about that collection, and a merge of
-// several would report an order no writer produced.
+// The collection is chosen in the records pane, not inferred from the selected
+// line: a reader asking for @liveness is asking about that collection, and a merge
+// of several would report an order no writer produced.
 type Logs func(key, collection string) []string
 
 // Details reads one instance's records for the pane.
@@ -106,15 +106,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 	// pane that has never held anything, which is startup.
 	wantLog := func() {
 		key := model.SelectedKey()
-		if logs == nil || key == "" {
-			model.Log = nil
+		if logs == nil || key == "" || model.LogName == "" {
+			model.Log, model.LogPending = nil, false
 			return
 		}
-		collection := model.SelectedCollection()
-		if collection == "" {
-			model.Log = nil
-			return
-		}
+		collection := model.LogName
 		id := key + "\x00" + collection
 		if lines, known := logCached[id]; known {
 			model.Log = lines
@@ -185,7 +181,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			if msg.id == logWanted {
 				logWanted = ""
 			}
-			if msg.id == model.SelectedKey()+"\x00"+model.SelectedCollection() {
+			if msg.id == model.SelectedKey()+"\x00"+model.LogName {
 				model.Log = msg.lines
 				model.LogPending = false
 			}
@@ -198,14 +194,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				model.Records, model.RecordKey = msg.record, msg.key
 				model.RecordAt = time.Now()
 				model.RecordPending = false
-				// The leaf's collections are the log pane's selector; keep the choice
-				// inside the new set rather than resetting it on every read.
-				model.LogCollections = msg.record.Collections
-				if model.LogIndex >= len(model.LogCollections) {
-					model.LogIndex = len(model.LogCollections) - 1
-				}
-				if model.LogIndex < 0 {
-					model.LogIndex = 0
+				// The leaf's collections are the log strip's own list. The chosen log
+				// is held by name, so a reader who picked @liveness keeps @liveness
+				// from one job to the next; only a leaf that does not publish it falls
+				// back, and only to a collection this leaf actually has.
+				if model.adoptLogNames(msg.record.Collections) {
+					model.Log, model.LogOffset = nil, 0
 				}
 				wantLog()
 			}
@@ -222,7 +216,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
-			wasKey, wasCollection := model.SelectedKey(), model.SelectedCollection()
+			wasKey, wasLog := model.SelectedKey(), model.LogName
 			if !model.key(key) {
 				return nil
 			}
@@ -230,8 +224,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			case key == "refresh":
 				request()
 			case model.SelectedKey() != wasKey:
+				// Another job is another set of rows, so the log scroll starts over
+				// rather than pointing into a list that is no longer on screen.
+				model.LogOffset = 0
 				wantRecord()
-			case model.SelectedCollection() != wasCollection:
+				wantLog()
+			case model.LogName != wasLog:
 				// A different collection is a different log of the same instance.
 				model.Log = nil
 				wantLog()
@@ -343,32 +341,26 @@ func (m *Model) key(pressed string) bool {
 				}
 			}
 		}
-	case "left":
-		if m.Focus == FocusLogs {
-			// In the log pane the arrows choose which log, because that is the only
-			// list there is to move along.
-			if m.LogIndex > 0 {
-				m.LogIndex--
-				m.LogOffset = 0
-			}
-			return true
+	case "left", "right":
+		delta := 1
+		if pressed == "left" {
+			delta = -1
 		}
-		m.setOpen(m.SelectedID(), false)
-	case "right":
-		if m.Focus == FocusLogs {
-			if m.LogIndex < len(m.LogCollections)-1 {
-				m.LogIndex++
-				m.LogOffset = 0
-			}
-			return true
+		switch {
+		case m.Focus == FocusDetails && m.DetailCursor == 0:
+			// The records pane's first row is the log strip: there the arrows run
+			// along the collections, because that is the list to choose from.
+			m.moveLogChoice(delta)
+		case m.Focus == FocusTree:
+			m.setOpen(m.SelectedID(), delta > 0)
 		}
-		m.setOpen(m.SelectedID(), true)
 	case "toggle":
 		m.fold(m.SelectedID())
 	case "home":
 		switch m.Focus {
 		case FocusDetails:
-			m.moveDetailCursor(-len(m.paneLines()))
+			// The strip is the pane's first row, so Home is where the log is chosen.
+			m.setDetailCursor(0)
 		case FocusLogs:
 			m.LogOffset = 0
 		default:
@@ -377,7 +369,7 @@ func (m *Model) key(pressed string) bool {
 	case "end":
 		switch m.Focus {
 		case FocusDetails:
-			m.moveDetailCursor(len(m.paneLines()))
+			m.setDetailCursor(len(m.paneLines()))
 		case FocusLogs:
 			m.LogOffset = len(m.Log) - 1
 			if m.LogOffset < 0 {

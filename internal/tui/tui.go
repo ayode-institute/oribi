@@ -67,6 +67,10 @@ const (
 // deliberately distinct from a zero reading.
 const unavailableText = "Unavailable"
 
+// noRowsText is what the log pane says when the chosen collection has no rows. It
+// is not a placeholder for a read: a read leaves the previous rows alone.
+const noRowsText = "(no rows)"
+
 // Focus values name the pane holding the cursor.
 const (
 	FocusTree = iota
@@ -74,15 +78,58 @@ const (
 	FocusLogs
 )
 
-// SelectedCollection is the log the pane is showing.
-func (m *Model) SelectedCollection() string { return m.selectedCollection() }
+// SelectedLog is the collection the log pane is showing.
+func (m *Model) SelectedLog() string { return m.LogName }
 
-// selectedCollection is the log the pane is showing.
-func (m *Model) selectedCollection() string {
-	if m.LogIndex < 0 || m.LogIndex >= len(m.LogCollections) {
-		return ""
+// logNameIndex is where the chosen log sits in the leaf's collections, or -1 when
+// this leaf does not publish it.
+func (m *Model) logNameIndex() int {
+	for index, name := range m.LogNames {
+		if name == m.LogName {
+			return index
+		}
 	}
-	return m.LogCollections[m.LogIndex]
+	return -1
+}
+
+// adoptLogNames records the collections the leaf publishes and keeps the chosen
+// log when this leaf has it. It reports whether the log being shown changed, which
+// is true only when the reader's choice was not available here.
+func (m *Model) adoptLogNames(names []string) bool {
+	m.LogNames = names
+	if m.logNameIndex() >= 0 {
+		return false
+	}
+	m.LogName = ""
+	if len(names) > 0 {
+		m.LogName = names[0]
+	}
+	return true
+}
+
+// moveLogChoice moves the chosen log along the leaf's collections.
+//
+// The choice is a name, not a position: it is the name that travels with the
+// reader from job to job, and the position is only where that name happens to sit
+// in this leaf's list.
+func (m *Model) moveLogChoice(delta int) {
+	if len(m.LogNames) == 0 {
+		return
+	}
+	at := m.logNameIndex()
+	if at < 0 {
+		at = 0
+	} else {
+		at += delta
+	}
+	if at < 0 {
+		at = 0
+	}
+	if at >= len(m.LogNames) {
+		at = len(m.LogNames) - 1
+	}
+	m.LogName = m.LogNames[at]
+	m.LogOffset = 0
 }
 
 // Producer names one level of the job tree.
@@ -171,12 +218,13 @@ type Model struct {
 	// paneRows is how many body rows the last frame had, so a cursor move can keep
 	// itself visible without a render.
 	paneRows int
-	// Focus is the pane holding the cursor: the tree, the record, or the log.
+	// Focus is the pane holding the cursor: the tree, the records, or the log.
 	Focus int
-	// LogCollections are the leaf's collections, which the log pane's selector
-	// lists; LogIndex chooses one.
-	LogCollections []string
-	LogIndex       int
+	// LogNames are the collections the selected leaf has, which the records
+	// pane's first row lists. LogName is the chosen one, held by name so moving
+	// through the tree does not change which log is being read.
+	LogNames []string
+	LogName  string
 	// Log is the chosen collection's rows, oldest first; the pane draws it newest
 	// first.
 	Log        []string
@@ -441,43 +489,73 @@ func (m *Model) focusName() string {
 	return "tree"
 }
 
-// logHeading is the log pane's title bar: the pane and the collection it shows, as
-// a rule the width of the pane, so the record above and the log below read as two
-// panes rather than one.
-func (m *Model) logHeading(width int) string {
-	label := " LOGS "
-	if collection := m.selectedCollection(); collection != "" {
-		label = " LOGS · " + collection + " "
+// bar renders a line as a pane title bar: black on cyan, the same band the column
+// headings use, so a title reads as a title and not as coloured text.
+func bar(text string, width int, colour bool) string {
+	fitted := line(text, width)
+	if !colour {
+		return fitted
 	}
-	if m.LogPending && len(m.Log) == 0 {
-		label += "reading… "
-	}
-	fill := width - displayWidth(label) - 2
-	if fill < 0 {
-		fill = 0
-	}
-	return "──" + label + strings.Repeat("─", fill)
+	return titleBarStyle + fitted + resetStyle
 }
 
-// logSelector lists the leaf's collections and marks the one being shown.
-//
-// The mark is textual rather than inverse so it survives --no-color, and so it does
-// not compete with the cursor when the log pane has focus.
-func (m *Model) logSelector(width int, colour bool) string {
-	var out strings.Builder
-	used := 0
-	for index, name := range m.LogCollections {
-		text := " " + name + " "
-		if index == m.LogIndex {
-			text = "[" + name + "]"
+// logStrip is the records pane's first row: the leaf's collections, with the one
+// being shown marked. Moving the cursor along this row changes the log, so the log
+// is chosen here rather than below, and does not follow the tree line.
+func (m *Model) logStrip(width int, colour bool) string {
+	const label = "LOGS "
+	chosen := m.logNameIndex()
+	entries := make([]string, len(m.LogNames))
+	for index, name := range m.LogNames {
+		if index == chosen {
+			entries[index] = " [" + name + "] "
+		} else {
+			entries[index] = " " + name + " "
 		}
+	}
+	// Window the strip so the chosen name stays on screen: a leaf with many
+	// collections must not push the selection out of view, and the window must not
+	// move while the cursor stays on one name.
+	// The ellipsis that marks the hidden names costs two cells, and the chosen one
+	// must fit after it, or windowing would hide the very entry it exists to show.
+	const ellipsis = "… "
+	first := 0
+	if chosen >= 0 {
+		for first < chosen && displayWidth(label)+displayWidth(ellipsis)+displayWidth(strings.Join(entries[first:chosen+1], "")) > width {
+			first++
+		}
+	}
+	var out strings.Builder
+	used := displayWidth(label)
+	out.WriteString(label)
+	if len(entries) == 0 {
+		// A leaf that publishes nothing still takes the cursor here: a pane with
+		// focus must always show where the cursor is, or a reader cannot tell the
+		// empty strip from an unfocused one.
+		out.WriteString("(none)")
+		used += displayWidth("(none)")
+		if used < width {
+			out.WriteString(strings.Repeat(" ", width-used))
+		}
+		if m.Focus == FocusDetails && m.DetailCursor == 0 {
+			return style(out.String(), selectStyle, colour)
+		}
+		return out.String()
+	}
+	hidden := first > 0
+	if hidden {
+		out.WriteString(ellipsis)
+		used += displayWidth(ellipsis)
+	}
+	for index := first; index < len(entries); index++ {
+		text := entries[index]
 		textWidth := displayWidth(text)
 		if used+textWidth > width {
 			break
 		}
 		// Inverse is the cursor, and only the focused pane shows one. The brackets
-		// carry the selection when the pane does not have it, and without colour.
-		if index == m.LogIndex && m.Focus == FocusLogs {
+		// carry the selection when the cursor is elsewhere, and without colour.
+		if index == chosen && m.Focus == FocusDetails && m.DetailCursor == 0 {
 			out.WriteString(style(text, selectStyle, colour))
 		} else {
 			out.WriteString(text)
@@ -490,17 +568,34 @@ func (m *Model) logSelector(width int, colour bool) string {
 	return out.String()
 }
 
+// logHeading is the log pane's title bar: the pane and the collection it shows,
+// drawn in the same band as every other pane heading.
+func (m *Model) logHeading(width int) string {
+	label := " LOGS · nothing published "
+	if m.LogName != "" {
+		label = " LOGS · " + m.LogName + " "
+	}
+	if m.LogPending && len(m.Log) == 0 {
+		label += "reading… "
+	}
+	fill := width - displayWidth(label) - 2
+	if fill < 0 {
+		fill = 0
+	}
+	return "──" + label + strings.Repeat("─", fill)
+}
+
 // SelectedProducer names the level of the selected line, or "" for the job line.
 func (m *Model) SelectedProducer() string { return m.selectedProducer() }
 
 // moveDetailCursor moves the pane's cursor by delta and scrolls to keep it
 // visible, so the highlight never leaves the screen while the pane has focus.
+//
+// The cursor runs over the pane's own first row — the log strip — as well as the
+// record's lines: the strip is a list to be chosen from, so it takes the cursor
+// like any other row.
 func (m *Model) moveDetailCursor(delta int) {
-	total := len(m.paneLines())
-	if total == 0 {
-		m.DetailCursor, m.DetailOffset = 0, 0
-		return
-	}
+	total := len(m.paneLines()) + 1
 	m.DetailCursor += delta
 	if m.DetailCursor < 0 {
 		m.DetailCursor = 0
@@ -508,17 +603,24 @@ func (m *Model) moveDetailCursor(delta int) {
 	if m.DetailCursor >= total {
 		m.DetailCursor = total - 1
 	}
+	line := m.DetailCursor - 1 // the record line the cursor is on; -1 is the strip
 	rows := m.paneRows
 	if rows <= 0 {
 		rows = 1
 	}
-	if m.DetailCursor < m.DetailOffset {
-		m.DetailOffset = m.DetailCursor
+	if line < m.DetailOffset {
+		m.DetailOffset = line
 	}
-	if m.DetailCursor >= m.DetailOffset+rows {
-		m.DetailOffset = m.DetailCursor - rows + 1
+	if m.DetailOffset < 0 {
+		m.DetailOffset = 0
+	}
+	if line >= m.DetailOffset+rows {
+		m.DetailOffset = line - rows + 1
 	}
 }
+
+// setDetailCursor places the pane's cursor and scrolls to keep it visible.
+func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor) }
 
 // SelectedID returns the node a fold would act on.
 func (m *Model) SelectedID() string {
@@ -742,16 +844,15 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	lines := m.headerBand(width, left, right, stats, sampler, now, colour)
 
 	rows := height - HeaderBandRows - 1
-	// The right side is split: the record on top, the log below it. The log gets a
-	// third of the body, never fewer than three rows, and always leaves at least one
-	// record row plus the log's own heading.
+	// The right side is split: the records on top, the log below it. The log gets a
+	// third of the body, never fewer than its heading and one line, and leaves the
+	// records enough for their own first row — the log strip — plus a line.
 	logRows := rows / 3
-	if logRows < 3 {
-		logRows = 3
+	if logRows < 2 {
+		logRows = 2
 	}
-	// The log pane needs its heading, its selector and at least one line.
-	if logRows > rows-2 {
-		logRows = rows - 2
+	if logRows > rows-3 {
+		logRows = rows - 3
 	}
 	if logRows < 0 {
 		logRows = 0
@@ -760,13 +861,21 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if logRows > 0 {
 		detailRows--
 	}
+	if detailRows < 1 {
+		detailRows = 1
+	}
 	m.entries = m.flatten(left)
-	m.paneRows = detailRows
+	// The records pane's first row is the log strip, so its record lines have one
+	// row fewer than the pane.
+	m.paneRows = detailRows - 1
+	if m.paneRows < 1 {
+		m.paneRows = 1
+	}
 	m.reconcile(rows)
 
 	details := wrapLabelled(m.paneLines(), right)
 	m.trackChanges(details)
-	maxDetail := len(details) - rows
+	maxDetail := len(details) - m.paneRows
 	if maxDetail < 0 {
 		maxDetail = 0
 	}
@@ -774,21 +883,24 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		m.DetailOffset = maxDetail
 	}
 
-	if m.DetailCursor >= len(details) {
-		m.DetailCursor = len(details) - 1
+	// A log that shrank under the scroll position leaves the pane on the last row
+	// rather than on blank space.
+	if m.LogOffset >= len(m.Log) {
+		m.LogOffset = len(m.Log) - 1
+	}
+	if m.LogOffset < 0 {
+		m.LogOffset = 0
+	}
+	// The cursor runs over the strip as well as the record's lines.
+	if m.DetailCursor > len(details) {
+		m.DetailCursor = len(details)
 	}
 	if m.DetailCursor < 0 {
 		m.DetailCursor = 0
 	}
 	for index := 0; index < rows; index++ {
-		if index == detailRows && logRows > 0 {
-			lines = append(lines, line("", left)+" | "+style(line(m.logHeading(right), right), cyanStyle, colour))
-			continue
-		}
-		if index == detailRows+1 && logRows > 1 {
-			lines = append(lines, line("", left)+" | "+m.logSelector(right, colour))
-			continue
-		}
+		// The tree spans the whole left column, whatever the right side is doing:
+		// the log pane's rows must not blank the tree beside them.
 		position := m.TreeOffset + index
 		tree := line("", left)
 		if position < len(m.entries) {
@@ -808,33 +920,46 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				tree = style(tree, boldStyle, colour)
 			}
 		}
-		// Fit first, then style: line() sanitises control characters, which would
-		// strip an escape sequence that was applied before it.
-		if index > detailRows+1 && logRows > 0 {
+
+		var detail string
+		switch {
+		case logRows > 0 && index == detailRows:
+			// The log pane's title bar, in the same black-on-cyan band as every
+			// other pane heading.
+			detail = bar(m.logHeading(right), right, colour)
+		case logRows > 0 && index > detailRows:
 			// Newest first, like a history: the newest row is the top of the log pane.
-			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 2)
+			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 1)
 			text := ""
 			if logIndex >= 0 && logIndex < len(m.Log) {
 				text = m.Log[logIndex]
+			} else if index == detailRows+1 && len(m.Log) == 0 && !m.LogPending && m.LogName != "" {
+				text = noRowsText
 			}
-			lines = append(lines, line("", left)+" | "+line(text, right))
-			continue
-		}
-		detail := line("", right)
-		at := m.DetailOffset + index
-		if at < len(details) {
-			detail = line(details[at].text, right)
-			switch {
-			case m.Focus == FocusDetails && at == m.DetailCursor:
-				detail = style(detail, selectStyle, colour)
-			case m.marks.detail[details[at].label]:
-				detail = style(detail, boldStyle, colour)
+			detail = line(text, right)
+		case index == 0:
+			// The records pane's first row is the log strip: the leaf's
+			// collections, with the chosen one marked.
+			detail = m.logStrip(right, colour)
+		default:
+			// Fit first, then style: line() sanitises control characters, which
+			// would strip an escape sequence applied before it.
+			detail = line("", right)
+			at := m.DetailOffset + index - 1
+			if at < len(details) {
+				detail = line(details[at].text, right)
+				switch {
+				case m.Focus == FocusDetails && at == m.DetailCursor-1:
+					detail = style(detail, selectStyle, colour)
+				case m.marks.detail[details[at].label]:
+					detail = style(detail, boldStyle, colour)
+				}
 			}
 		}
 		lines = append(lines, tree+" | "+detail)
 	}
 
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ · Tab ("+m.focusName()+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab ("+m.focusName()+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

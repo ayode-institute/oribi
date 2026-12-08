@@ -361,12 +361,57 @@ func TestProducersIndentUnderTheirOwner(t *testing.T) {
 	}
 }
 
-// TestLogSelectorShowsTheCursor pins that the selected collection is inverse only
-// while the log pane holds the cursor, and bracketed either way.
-func TestLogSelectorShowsTheCursor(t *testing.T) {
+// TestLogStripChoosesTheLog pins that the log is chosen on the records pane's
+// first row: Left and Right run along it, and the choice is held by name.
+func TestLogStripChoosesTheLog(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.LogNames = []string{"@interventions", "@liveness", "@provider"}
+	model.LogName = "@liveness"
+	model.Focus = FocusDetails
+
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(rows[8], "LOGS  ") || !strings.Contains(rows[8], "[@liveness]") {
+		t.Fatalf("row 9 = %q, want the log strip as the pane's first row", rows[8])
+	}
+
+	model.key("right")
+	if got := model.SelectedLog(); got != "@provider" {
+		t.Fatalf("log = %q, want @provider", got)
+	}
+	model.key("left")
+	model.key("left")
+	if got := model.SelectedLog(); got != "@interventions" {
+		t.Fatalf("log = %q, want @interventions", got)
+	}
+	model.key("left")
+	if got := model.SelectedLog(); got != "@interventions" {
+		t.Fatalf("log = %q, the first collection is the end of the row", got)
+	}
+
+	// Down leaves the strip for the record, and the choice stays with the reader.
+	model.key("down")
+	if model.DetailCursor != 1 {
+		t.Fatalf("cursor = %d, want the first record line", model.DetailCursor)
+	}
+	model.key("right")
+	if got := model.SelectedLog(); got != "@interventions" {
+		t.Fatalf("log = %q, the arrows choose only on the strip", got)
+	}
+	// Home brings the cursor back to the strip, where the log is chosen.
+	model.key("home")
+	if model.DetailCursor != 0 {
+		t.Fatalf("cursor = %d, want the strip after Home", model.DetailCursor)
+	}
+}
+
+// TestLogStripShowsTheCursor pins that the chosen collection is inverse only while
+// the strip holds the cursor, and bracketed either way.
+func TestLogStripShowsTheCursor(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
-	model.LogCollections = []string{"@liveness", "@provider"}
+	model.LogNames = []string{"@liveness", "@provider"}
+	model.LogName = "@liveness"
 	model.Log = []string{"one"}
 	render := func() []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
@@ -381,23 +426,72 @@ func TestLogSelectorShowsTheCursor(t *testing.T) {
 		t.Fatalf("the tree cursor must be the only inverse line, got %d", inverse)
 	}
 
-	model.Focus = FocusLogs
+	model.Focus = FocusDetails
 	rows = render()
-	var selectorRow string
+	var strip string
 	for _, row := range rows {
 		if strings.Contains(row, "[@liveness]") {
-			selectorRow = row
+			strip = row
 		}
 	}
-	if !strings.Contains(selectorRow, selectStyle) {
-		t.Fatalf("selector row = %q, want the cursor on the selected collection", selectorRow)
+	if !strings.Contains(strip, selectStyle) {
+		t.Fatalf("strip = %q, want the cursor on the chosen collection", strip)
 	}
 	inverse = 0
 	for _, row := range rows[HeaderBandRows:] {
 		inverse += strings.Count(row, selectStyle)
 	}
 	if inverse != 1 {
-		t.Fatalf("the log cursor must be the only inverse line, got %d", inverse)
+		t.Fatalf("the pane cursor must be the only inverse line, got %d", inverse)
+	}
+}
+
+// TestLogChoiceIsHeldByName pins that the choice travels with the reader between
+// jobs, and falls back only when a leaf does not publish that collection.
+func TestLogChoiceIsHeldByName(t *testing.T) {
+	model := treeModel()
+	model.LogName = "@liveness"
+
+	if model.adoptLogNames([]string{"@interventions", "@liveness", "@tools"}) {
+		t.Fatal("a leaf that publishes the chosen log must not change it")
+	}
+	if got := model.SelectedLog(); got != "@liveness" {
+		t.Fatalf("log = %q, want @liveness", got)
+	}
+
+	if !model.adoptLogNames([]string{"@interventions", "@tools"}) {
+		t.Fatal("a leaf without the chosen log must report the change")
+	}
+	if got := model.SelectedLog(); got != "@interventions" {
+		t.Fatalf("log = %q, want the leaf's first collection", got)
+	}
+
+	if !model.adoptLogNames(nil) || model.SelectedLog() != "" {
+		t.Fatalf("a leaf publishing nothing must clear the choice, got %q", model.SelectedLog())
+	}
+}
+
+// TestLogStripWindowsToTheChosenName pins that a strip wider than its pane keeps
+// the chosen collection on screen, and still fills the pane exactly.
+func TestLogStripWindowsToTheChosenName(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{
+		"@interventions", "@liveness", "@pointer", "@provider",
+		"@session", "@summary", "@supervision", "@tools",
+	}
+	model.LogName = "@tools"
+	model.Focus = FocusDetails
+	rows := split(model.Render(MinimumWidth, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(rows[8], "[@tools]") {
+		t.Fatalf("row 9 = %q, want the chosen collection on screen", rows[8])
+	}
+	halves := strings.SplitN(rows[8], " | ", 2)
+	if len(halves) != 2 {
+		t.Fatalf("row 9 = %q, want the two panes", rows[8])
+	}
+	if got, want := displayWidth(halves[1]), MinimumWidth-treeWidth(MinimumWidth)-3; got != want {
+		t.Fatalf("the strip is %d cells, want the pane's %d", got, want)
 	}
 }
 
@@ -490,22 +584,28 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 		t.Fatalf("row 9 = %q, want the tree cursor", rows[8])
 	}
 
-	model.key("tab") // move to the details pane
+	model.key("tab") // move to the records pane; the cursor lands on the log strip
 	rows = render()
 	if got := cursors(rows); got != 1 {
 		t.Fatalf("the pane must take over the cursor, not add a second: got %d", got)
 	}
-	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "alpha") {
-		t.Fatalf("row 9 = %q, want the pane cursor on the first line", rows[8])
+	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "LOGS") {
+		t.Fatalf("row 9 = %q, want the pane cursor on the log strip", rows[8])
 	}
 
 	model.key("down")
 	rows = render()
-	if !strings.Contains(rows[9], "beta") || !strings.Contains(rows[9], selectStyle) {
-		t.Fatalf("row 10 = %q, want the pane cursor on the second line", rows[9])
+	if !strings.Contains(rows[9], "alpha") || !strings.Contains(rows[9], selectStyle) {
+		t.Fatalf("row 10 = %q, want the pane cursor on the first record line", rows[9])
 	}
-	if strings.Contains(rows[8], "alpha") && strings.Contains(rows[8], selectStyle) {
+	if strings.Contains(rows[8], selectStyle) {
 		t.Fatal("only the cursor line may be inverse")
+	}
+
+	model.key("down")
+	rows = render()
+	if !strings.Contains(rows[10], "beta") || !strings.Contains(rows[10], selectStyle) {
+		t.Fatalf("row 11 = %q, want the pane cursor on the second record line", rows[10])
 	}
 
 	// Tab cycles tree → details → logs → tree.
@@ -555,8 +655,8 @@ func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 	render := func() string {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
-	if rows := split(render()); !strings.Contains(rows[8], "whole record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
-		t.Fatalf("the job line must show the whole record: %q / %q", rows[7], rows[8])
+	if rows := split(render()); !strings.Contains(rows[9], "whole record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
+		t.Fatalf("the job line must show the whole record: %q / %q", rows[7], rows[9])
 	}
 	for index, want := range map[int]struct{ heading, line string }{
 		1: {"HARTEBEEST DETAILS", "hartebeest record"},
@@ -568,8 +668,8 @@ func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 		if !strings.Contains(rows[7], want.heading) {
 			t.Errorf("row 8 heading = %q, want %q", rows[7], want.heading)
 		}
-		if !strings.Contains(rows[8], want.line) {
-			t.Errorf("row 9 = %q, want %q", rows[8], want.line)
+		if !strings.Contains(rows[9], want.line) {
+			t.Errorf("row 10 = %q, want %q", rows[9], want.line)
 		}
 	}
 }
@@ -648,78 +748,136 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
 	model.RecordAt = base.Add(2 * time.Second)
 	rows := render()
-	if !strings.Contains(rows[8], boldStyle) || !strings.Contains(rows[8], "reasoning=2") {
-		t.Fatalf("row 9 = %q, want the changed section bold", rows[8])
+	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(rows[9], "reasoning=2") {
+		t.Fatalf("row 10 = %q, want the changed section bold", rows[9])
 	}
-	if strings.Contains(rows[9], boldStyle) {
-		t.Fatalf("row 10 = %q, the unchanged section must stay plain", rows[9])
+	if strings.Contains(rows[10], boldStyle) {
+		t.Fatalf("row 11 = %q, the unchanged section must stay plain", rows[10])
 	}
 
 	// The registry refreshing must not disturb the pane's marks.
 	model.ReadAt = base.Add(3 * time.Second)
-	if rows := render(); !strings.Contains(rows[8], boldStyle) {
+	if rows := render(); !strings.Contains(rows[9], boldStyle) {
 		t.Fatal("a registry read must not clear the pane's marks")
 	}
 
 	// The pane's next read finds it unchanged, so the mark clears.
 	model.RecordAt = base.Add(4 * time.Second)
 	rows = render()
-	if strings.Contains(rows[8], boldStyle) {
-		t.Fatalf("row 9 = %q, the mark must clear at the pane's next read", rows[8])
+	if strings.Contains(rows[9], boldStyle) {
+		t.Fatalf("row 10 = %q, the mark must clear at the pane's next read", rows[9])
 	}
 }
 
-// TestRightPaneSplitsIntoDetailsAndLog pins the horizontal split: one rule
-// heading, the record above it, and the log bottom aligned beneath it.
+// TestRightPaneSplitsIntoDetailsAndLog pins the horizontal split: the log strip on
+// the records pane's first row, the record under it, and the log in its own pane
+// beneath them, newest first.
 func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
-	model.LogCollections = []string{"@liveness", "@provider"}
-	model.LogIndex = 0
+	model.LogNames = []string{"@liveness", "@provider"}
+	model.LogName = "@liveness"
 	model.Log = []string{"one", "two", "three"} // oldest first
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	heading, selector := -1, -1
+	if !strings.Contains(rows[8], "LOGS  [@liveness]") || !strings.Contains(rows[8], "@provider") {
+		t.Fatalf("row 9 = %q, want the log strip above the record", rows[8])
+	}
+	if !strings.Contains(rows[9], "alpha") {
+		t.Fatalf("row 10 = %q, want the record under the strip", rows[9])
+	}
+
+	heading := -1
 	for index, row := range rows {
-		switch {
-		case strings.Contains(row, "── LOGS · @liveness "):
+		if strings.Contains(row, "── LOGS · @liveness ") {
 			heading = index
-		case strings.Contains(row, "[@liveness]"):
-			selector = index
 		}
 	}
 	if heading < 0 {
 		t.Fatal("the log pane has no heading rule")
 	}
-	if selector != heading+1 {
-		t.Fatalf("the selector is at row %d, want it directly under the heading at row %d", selector+1, heading+1)
-	}
-	if !strings.Contains(rows[selector], "@provider") {
-		t.Fatalf("selector row = %q", rows[selector])
-	}
-	if !strings.Contains(rows[8], "alpha") {
-		t.Fatalf("row 9 = %q, want the record above the log", rows[8])
-	}
 	// Newest first, like a history: the newest row is the top of the log pane.
-	if !strings.Contains(rows[selector+1], "three") {
-		t.Fatalf("row %d = %q, want the newest log line first", selector+2, rows[selector+1])
+	if !strings.Contains(rows[heading+1], "three") {
+		t.Fatalf("row %d = %q, want the newest log line first", heading+2, rows[heading+1])
+	}
+	if !strings.Contains(rows[heading+2], "two") {
+		t.Fatalf("row %d = %q, want the next newest beneath it", heading+3, rows[heading+2])
+	}
+}
+
+// TestLogHeadingIsAPaneTitleBar pins the log pane's heading in the same band as
+// the top headings: black on cyan, the full width of the pane, so the right side
+// reads as two panes rather than one long list.
+func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+
+	var heading string
+	for _, row := range rows {
+		if strings.Contains(row, "LOGS · @liveness") {
+			heading = row
+		}
+	}
+	if heading == "" {
+		t.Fatal("the log pane has no heading")
+	}
+	halves := strings.SplitN(heading, " | ", 2)
+	if len(halves) != 2 {
+		t.Fatalf("heading = %q, want the two panes", heading)
+	}
+	right := halves[1]
+	if !strings.HasPrefix(right, titleBarStyle) || !strings.HasSuffix(right, resetStyle) {
+		t.Fatalf("heading = %q, want the black-on-cyan band", right)
+	}
+	plain := strings.TrimSuffix(strings.TrimPrefix(right, titleBarStyle), resetStyle)
+	if got, want := displayWidth(plain), 160-treeWidth(160)-3; got != want {
+		t.Fatalf("the title bar is %d cells, want the pane's %d", got, want)
 	}
 }
 
 // TestLogPaneSurvivesTheMinimumHeight pins that the split does not consume the
-// record pane at the smallest supported screen.
+// record pane at the smallest supported screen: the strip, a record line, the log
+// heading and a log line all fit.
 func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
-	model.LogCollections = []string{"@liveness"}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
 	model.Log = []string{"one"}
 	rows := split(model.Render(160, MinimumHeight, sampleStats(), &hostSampler{}, time.Now(), false))
 	joined := strings.Join(rows, "\n")
-	if !strings.Contains(joined, "@liveness") {
-		t.Fatal("the log pane must still render at the minimum height")
+	if !strings.Contains(joined, "[@liveness]") {
+		t.Fatal("the log strip must still render at the minimum height")
 	}
 	if !strings.Contains(joined, "alpha") {
 		t.Fatal("the record pane must keep at least one row at the minimum height")
+	}
+	if !strings.Contains(joined, "── LOGS · @liveness ") || !strings.Contains(joined, "one") {
+		t.Fatal("the log pane must keep its heading and a line at the minimum height")
+	}
+}
+
+// TestLogPaneSaysWhenACollectionIsEmpty pins that an empty answer is reported as
+// empty: a loaded log with no rows must not look like a read in flight.
+func TestLogPaneSaysWhenACollectionIsEmpty(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"@interventions"}
+	model.LogName = "@interventions"
+	model.Log = nil
+	model.LogPending = false
+	joined := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(joined, "(no rows)") {
+		t.Fatal("an empty collection must say so")
+	}
+
+	model.LogPending = true
+	joined = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if strings.Contains(joined, "(no rows)") {
+		t.Fatal("a read in flight must not be reported as an empty collection")
 	}
 }
 
