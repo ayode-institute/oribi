@@ -273,30 +273,30 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 02:50:00 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 02:54:54 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.6% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Memory  [ 25.3% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
 Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.2% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
 Processes 430/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 1.9/2.9/2.9 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
+Load 3.7/3.3/3.0 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
   VERDICT     IDLE    STATE       KEY                                          | SELECTED DETAILS                                                               
 ▾ working     5s      tool_input  blesbok-00000002                             | issue     ayode-institute/blesbok#2                                            
-▾ Hartebeest  ayode-institute/blesbok#2                                        | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
-  ▾ Klipspringer  implementer · step-2                                | role      implementer                                                 
-      Blesbok  tool_input · working · idle 5s                                  | step      step-2                                                               
+  ▾ Hartebeest  ayode-institute/blesbok#2                                      | leaf      blesbok/00/00/00/02/blesbok-00000002                                 
+    ▾ Klipspringer  implementer · step-2                              | role      implementer                                                 
+        Blesbok  tool_input · working · idle 5s                                | step      step-2                                                               
 ▾ stalled     20m0s   thinking    blesbok-00000003                             | instance  063005s000000Z-500002                                                
-▾ Hartebeest  ayode-institute/blesbok#3                                        | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
-  ▾ Klipspringer  implementer · step-3                                | journal   seq=1204 age=0s                                                      
-      Blesbok  thinking · stalled · idle 20m0s                                 | opencode  ses_corpus                                                           
+  ▾ Hartebeest  ayode-institute/blesbok#3                                      | pid       500002 alive=true rss=0.1MiB cpu=42ticks openFiles=11                
+    ▾ Klipspringer  implementer · step-3                              | journal   seq=1204 age=0s                                                      
+        Blesbok  thinking · stalled · idle 20m0s                               | opencode  ses_corpus                                                           
 ▾ dead        0s      thinking    blesbok-00000006                             | evidence  corpus-host/20261205/000000s000000Z-500000-implementer      
-▾ Hartebeest  ayode-institute/blesbok#6                                        | history   2 instance(s), newest first                                          
-  ▾ Klipspringer  implementer · step-6                                |           step-2  implementer  063005s000000Z-500002  running         
-      Blesbok  thinking · dead · idle 0s                                       |           step-2  implementer  063005s000000Z-400002  stopped shutdown
+  ▾ Hartebeest  ayode-institute/blesbok#6                                      | history   2 instance(s), newest first                                          
+    ▾ Klipspringer  implementer · step-6                              |           step-2  implementer  063005s000000Z-500002  running         
+        Blesbok  thinking · dead · idle 0s                                     |           step-2  implementer  063005s000000Z-400002  stopped shutdown
 ▾ working     1s      thinking    blesbok-00000007                             |  wall=10m0s                                                                    
+                                                                               | ── LOGS · @liveness ───────────────────────────────────────────────────────────
                                                                                | [@liveness] @provider  @session  @supervision  @tools                          
                                                                                | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
-                                                                               |                                                                                
                                                                                |                                                                                
                                                                                |                                                                                
                                                                                |                                                                                
@@ -397,10 +397,10 @@ Each live instance is a **job line**, and under it are the three producers that
 recorded it — every level foldable with `Space`:
 
 ```
-working     5s      tool_input  blesbok-00000002
-▾ Hartebeest  ayode-institute/blesbok#2
-  ▾ Klipspringer  implementer · step-2
-    Blesbok  tool_input · working · idle 5s
+▾ working     5s      tool_input  blesbok-00000002
+  ▾ Hartebeest  ayode-institute/blesbok#2
+    ▾ Klipspringer  implementer · step-2
+        Blesbok  tool_input · working · idle 5s
 ```
 
 The job line is itself a **container**: it carries its own fold marker and `Space`
@@ -480,13 +480,18 @@ first row lists the leaf's collections with the current one marked, and `←`/`�
 move along them while the log pane has focus:
 
 ```
+── LOGS · @liveness ─────────────────────────────────────────────────────────────
 [@liveness]  @provider  @session  @supervision  @tools
 00:00:05 liveness tool_input verdict=working idleMs=5000 progress=412
 00:00:00 session ready 063005s000000Z-500002
 ```
 
+The heading names the pane and the collection it is showing; the selector beneath
+it lists what can be shown.
+
 Rows are shown **newest first**, like a history, and `↑`/`↓` scroll back through the
-older ones. The list is the leaf's own — `@interventions`, `@liveness`, `@provider`,
+older ones. The selected collection carries the inverse of the cursor while the log
+pane has focus, and the brackets mark it whether or not it does. The list is the leaf's own — `@interventions`, `@liveness`, `@provider`,
 `@session`, `@supervision`, `@tools`, whichever the writers produced.
 
 The details pane shows the same rows the console view prints, in the same order,

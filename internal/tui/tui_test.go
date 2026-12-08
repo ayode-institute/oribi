@@ -341,6 +341,66 @@ func TestFoldingIsNotAChange(t *testing.T) {
 	}
 }
 
+// TestProducersIndentUnderTheirOwner pins the nesting: the job at the left edge,
+// and each producer one level further in than the line that owns it.
+func TestProducersIndentUnderTheirOwner(t *testing.T) {
+	rows := split(treeModel().Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	for _, tc := range []struct {
+		row  int
+		text string
+		want int
+	}{
+		{8, "▾", 0},        // the job line
+		{9, "▾", 2},        // Hartebeest, under the job
+		{10, "▾", 4},       // Klipspringer, under Hartebeest
+		{11, "Blesbok", 8}, // Blesbok, under Klipspringer
+	} {
+		if got := strings.Index(rows[tc.row], tc.text); got != tc.want {
+			t.Errorf("row %d: %q starts at column %d, want %d", tc.row+1, tc.text, got, tc.want)
+		}
+	}
+}
+
+// TestLogSelectorShowsTheCursor pins that the selected collection is inverse only
+// while the log pane holds the cursor, and bracketed either way.
+func TestLogSelectorShowsTheCursor(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogCollections = []string{"@liveness", "@provider"}
+	model.Log = []string{"one"}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+
+	rows := render()
+	inverse := 0
+	for _, row := range rows[HeaderBandRows:] {
+		inverse += strings.Count(row, selectStyle)
+	}
+	if inverse != 1 {
+		t.Fatalf("the tree cursor must be the only inverse line, got %d", inverse)
+	}
+
+	model.Focus = FocusLogs
+	rows = render()
+	var selectorRow string
+	for _, row := range rows {
+		if strings.Contains(row, "[@liveness]") {
+			selectorRow = row
+		}
+	}
+	if !strings.Contains(selectorRow, selectStyle) {
+		t.Fatalf("selector row = %q, want the cursor on the selected collection", selectorRow)
+	}
+	inverse = 0
+	for _, row := range rows[HeaderBandRows:] {
+		inverse += strings.Count(row, selectStyle)
+	}
+	if inverse != 1 {
+		t.Fatalf("the log cursor must be the only inverse line, got %d", inverse)
+	}
+}
+
 // TestReadKeysDecodesEveryBinding pins the decoder against the legend.
 //
 // A key the handler knows but the decoder never emits is invisible to the user:
@@ -619,19 +679,22 @@ func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 	model.Log = []string{"one", "two", "three"} // oldest first
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	selector, seen := -1, 0
+	heading, selector := -1, -1
 	for index, row := range rows {
-		if strings.Contains(row, "@liveness") {
-			selector, seen = index, seen+1
+		switch {
+		case strings.Contains(row, "── LOGS · @liveness "):
+			heading = index
+		case strings.Contains(row, "[@liveness]"):
+			selector = index
 		}
 	}
-	if seen != 1 {
-		t.Fatalf("the collection selector appears %d times, want once", seen)
+	if heading < 0 {
+		t.Fatal("the log pane has no heading rule")
 	}
-	if selector <= HeaderBandRows {
-		t.Fatalf("the selector is at row %d, inside the header band", selector+1)
+	if selector != heading+1 {
+		t.Fatalf("the selector is at row %d, want it directly under the heading at row %d", selector+1, heading+1)
 	}
-	if !strings.Contains(rows[selector], "[@liveness]") || !strings.Contains(rows[selector], "@provider") {
+	if !strings.Contains(rows[selector], "@provider") {
 		t.Fatalf("selector row = %q", rows[selector])
 	}
 	if !strings.Contains(rows[8], "alpha") {

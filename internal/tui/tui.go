@@ -355,7 +355,9 @@ func (m *Model) flatten(left int) []entry {
 }
 
 func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []entry {
-	indent := strings.Repeat("  ", depth-1)
+	// A node sits one level below its owner: depth 1 is the first producer under the
+	// job line, and its marker starts where the job's label does.
+	indent := strings.Repeat("  ", depth)
 	for _, node := range nodes {
 		hasBody := len(node.Children) > 0
 		open := m.nodeOpen(node.ID)
@@ -439,6 +441,24 @@ func (m *Model) focusName() string {
 	return "tree"
 }
 
+// logHeading is the log pane's title bar: the pane and the collection it shows, as
+// a rule the width of the pane, so the record above and the log below read as two
+// panes rather than one.
+func (m *Model) logHeading(width int) string {
+	label := " LOGS "
+	if collection := m.selectedCollection(); collection != "" {
+		label = " LOGS · " + collection + " "
+	}
+	if m.LogPending && len(m.Log) == 0 {
+		label += "reading… "
+	}
+	fill := width - displayWidth(label) - 2
+	if fill < 0 {
+		fill = 0
+	}
+	return "──" + label + strings.Repeat("─", fill)
+}
+
 // logSelector lists the leaf's collections and marks the one being shown.
 //
 // The mark is textual rather than inverse so it survives --no-color, and so it does
@@ -455,8 +475,10 @@ func (m *Model) logSelector(width int, colour bool) string {
 		if used+textWidth > width {
 			break
 		}
-		if index == m.LogIndex {
-			out.WriteString(style(text, boldStyle, colour))
+		// Inverse is the cursor, and only the focused pane shows one. The brackets
+		// carry the selection when the pane does not have it, and without colour.
+		if index == m.LogIndex && m.Focus == FocusLogs {
+			out.WriteString(style(text, selectStyle, colour))
 		} else {
 			out.WriteString(text)
 		}
@@ -727,6 +749,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if logRows < 3 {
 		logRows = 3
 	}
+	// The log pane needs its heading, its selector and at least one line.
 	if logRows > rows-2 {
 		logRows = rows - 2
 	}
@@ -759,6 +782,10 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	for index := 0; index < rows; index++ {
 		if index == detailRows && logRows > 0 {
+			lines = append(lines, line("", left)+" | "+style(line(m.logHeading(right), right), cyanStyle, colour))
+			continue
+		}
+		if index == detailRows+1 && logRows > 1 {
 			lines = append(lines, line("", left)+" | "+m.logSelector(right, colour))
 			continue
 		}
@@ -783,9 +810,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		}
 		// Fit first, then style: line() sanitises control characters, which would
 		// strip an escape sequence that was applied before it.
-		if index > detailRows && logRows > 0 {
+		if index > detailRows+1 && logRows > 0 {
 			// Newest first, like a history: the newest row is the top of the log pane.
-			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 1)
+			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 2)
 			text := ""
 			if logIndex >= 0 && logIndex < len(m.Log) {
 				text = m.Log[logIndex]
