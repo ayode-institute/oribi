@@ -594,12 +594,13 @@ func (m *Model) selectedRole(details []wrappedLine, label string) string {
 		}
 		return strings.TrimSpace(strings.TrimPrefix(source, "role"))
 	case label == "history" && strings.HasPrefix(source, " "):
-		// A span is step, agent, instance and status separated by two spaces; the
-		// agent is the second field. An indented line that names no span has one
-		// field and therefore no role.
-		fields := strings.Split(strings.TrimSpace(source), "  ")
+		// A span is step, agent, instance and status. The columns are padded, so
+		// the gap between two fields is often more than the two spaces the writer
+		// placed there; split on any run of whitespace rather than a fixed pair.
+		// An indented line that names no span has one field and therefore no role.
+		fields := strings.Fields(source)
 		if len(fields) >= 2 {
-			return strings.TrimSpace(fields[1])
+			return fields[1]
 		}
 	}
 	return ""

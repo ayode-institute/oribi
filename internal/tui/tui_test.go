@@ -1394,3 +1394,18 @@ func TestScrollThumbMapsTheWindow(t *testing.T) {
 		t.Fatalf("the last page's thumb ends at %d, want 12", start+size)
 	}
 }
+
+// The history's columns are padded, so the gap between a step and a short agent
+// name is wider than the two spaces the writer placed there. The role is still
+// the row's second field.
+func TestDescriptionReadsAPaddedHistorySpan(t *testing.T) {
+	model := &Model{DetailCursor: 3}
+	details := []wrappedLine{
+		{label: "history", source: "history   2 instance(s), newest first"},
+		{source: "          feature-reviewed-3  reviewer  170047s922637Z-2154100-reviewer  stopped shutdown wall=23m25s"},
+		{source: "          planned-1        planner        180230s103752Z-2234278-planner        stopped shutdown wall= 3m11s"},
+	}
+	if got := model.selectedRole(details, "history"); got != "planner" {
+		t.Fatalf("selectedRole = %q, want the padded row's agent", got)
+	}
+}
