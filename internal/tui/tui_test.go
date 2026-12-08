@@ -639,10 +639,24 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 	if !strings.Contains(rows[cursor], "00:00:10") {
 		t.Fatalf("row %d = %q, want the newest line", cursor+1, rows[cursor])
 	}
-	// The line keeps its jq colours.
-	if !strings.Contains(rows[cursor], jqKey+"liveness"+resetStyle) ||
-		!strings.Contains(rows[cursor], jqString+"thinking"+resetStyle) {
-		t.Fatalf("row %d = %q, want the palette under the cursor", cursor+1, rows[cursor])
+	// The cursor is one surface: plain inverse across the whole line, with no
+	// palette inside it, so the highlight reads as a bar rather than as ragged
+	// colours.
+	halves := strings.SplitN(rows[cursor], " | ", 2)
+	if len(halves) != 2 {
+		t.Fatalf("row %d = %q, want the two panes", cursor+1, rows[cursor])
+	}
+	right := halves[1]
+	if !strings.HasPrefix(right, selectStyle) || !strings.HasSuffix(right, resetStyle) {
+		t.Fatalf("row %d = %q, want the whole line inverse", cursor+1, rows[cursor])
+	}
+	if count := strings.Count(right, selectStyle); count != 1 {
+		t.Fatalf("row %d = %q, want one inverse span, got %d", cursor+1, rows[cursor], count)
+	}
+	for _, escape := range []string{jqKey, jqString, jqNull} {
+		if strings.Contains(right, escape) {
+			t.Fatalf("row %d = %q, the cursor must not carry %q", cursor+1, rows[cursor], escape)
+		}
 	}
 
 	model.key("down")
@@ -652,6 +666,11 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 	}
 	if strings.Contains(rows[cursor], selectStyle) {
 		t.Fatal("only the cursor line may be inverse")
+	}
+	// The line it left gets its palette back: the plain inverse is the cursor's, not
+	// the row's.
+	if !strings.Contains(rows[cursor], jqKey+"liveness"+resetStyle) {
+		t.Fatalf("row %d = %q, want the palette back on the unselected line", cursor+1, rows[cursor])
 	}
 
 	model.key("up")

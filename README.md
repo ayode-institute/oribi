@@ -531,6 +531,11 @@ numbers and booleans in the terminal's default colour, and the pane's `-` marker
 the bright black jq gives `null`. A row the reader could not decode is shown in
 yellow — a message about the row, not a value it recorded.
 
+The line under the cursor is the exception: it is **plain inverse across its whole
+width**, with no palette inside it. Colours within an inverse line break the
+highlight into ragged patches and make the cursor hard to follow; one surface reads
+as a selection.
+
 The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
 — `@interventions`, `@liveness`, `@pointer`, `@provider`, `@session`, `@summary`,

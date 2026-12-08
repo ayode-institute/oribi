@@ -602,16 +602,6 @@ func isClock(field string) bool {
 	return true
 }
 
-// inverse marks a line as the cursor, keeping the mark across the resets inside
-// it: a coloured field ends with a reset, which would otherwise cancel the
-// selection after the first word.
-func inverse(text string, colour bool) string {
-	if !colour {
-		return text
-	}
-	return selectStyle + strings.ReplaceAll(text, resetStyle, resetStyle+selectStyle) + resetStyle
-}
-
 // bar renders a line as a pane title bar: black on cyan, the same band the column
 // headings use, so a title reads as a title and not as coloured text.
 func bar(text string, width int, colour bool) string {
@@ -1102,15 +1092,17 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			} else if index == detailRows+1 && len(m.Log) == 0 && !m.LogPending && m.LogName != "" {
 				text = noRowsText
 			}
-			if text == noRowsText {
+			switch {
+			case len(m.Log) > 0 && m.Focus == FocusLogs &&
+				m.LogOffset+(index-detailRows-1) == m.LogCursor:
+				// The cursor is one surface: the line drops the jq palette, because
+				// colours inside an inverse line made the highlight look ragged
+				// rather than selected.
+				detail = style(line(text, right), selectStyle, colour)
+			case text == noRowsText:
 				detail = line(text, right)
-			} else {
+			default:
 				detail = logLine(text, right, colour)
-				// Inverse is the cursor, and only the focused pane shows one.
-				if len(m.Log) > 0 && m.Focus == FocusLogs &&
-					m.LogOffset+(index-detailRows-1) == m.LogCursor {
-					detail = inverse(detail, colour)
-				}
 			}
 		case index == 0:
 			// The records pane's first row is the log strip: the leaf's
