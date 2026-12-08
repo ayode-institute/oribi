@@ -110,6 +110,7 @@ func rawTokenUsage(rawDir string) rawUsage {
 	type attemptUsage struct {
 		input, cached, output, reasoning int64
 		provider, model                  string
+		cost                             *float64
 		known                            bool
 	}
 	files, _ := filepath.Glob(filepath.Join(rawDir, "journal", "*.jsonl"))
@@ -163,6 +164,9 @@ func rawTokenUsage(rawDir string) rawUsage {
 			if model, ok := knownString(attempt, "model"); ok {
 				row.model = model
 			}
+			if cost, ok := attempt["costUSD"].(float64); ok {
+				row.cost = &cost
+			}
 		}
 		_ = handle.Close()
 	}
@@ -177,6 +181,10 @@ func rawTokenUsage(rawDir string) rawUsage {
 		total.cached += row.cached
 		total.output += row.output
 		total.reasoning += row.reasoning
+		if row.cost != nil {
+			estimated += *row.cost
+			continue
+		}
 		price, ok := catalogPrice(row.provider, row.model)
 		if !ok {
 			allPriced = false
