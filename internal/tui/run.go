@@ -9,6 +9,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -269,7 +270,7 @@ func (m *Model) key(pressed string) bool {
 
 // readKeys decodes the escape sequences this view understands. Anything else is
 // ignored rather than guessed at.
-func readKeys(input *os.File, output chan<- string) {
+func readKeys(input io.Reader, output chan<- string) {
 	defer close(output)
 	buffer := make([]byte, 1)
 	state := 0
@@ -297,18 +298,31 @@ func readKeys(input *os.File, output chan<- string) {
 				output <- "right"
 			case 'D':
 				output <- "left"
+			case 'H':
+				output <- "home"
+			case 'F':
+				output <- "end"
+			case '1':
+				state = 5
 			case '5':
 				state = 3
+			case '4':
+				state = 6
 			case '6':
 				state = 4
 			}
 			continue
-		case 3, 4: // saw ESC [ 5 / 6
+		case 3, 4, 5, 6: // saw ESC [ 1 / 5 / 4 / 6
 			if b == '~' {
-				if state == 3 {
+				switch state {
+				case 3:
 					output <- "page-up"
-				} else {
+				case 4:
 					output <- "page-down"
+				case 5:
+					output <- "home"
+				case 6:
+					output <- "end"
 				}
 			}
 			state = 0
@@ -327,6 +341,10 @@ func readKeys(input *os.File, output chan<- string) {
 			output <- "refresh"
 		case '\t':
 			output <- "tab"
+		case ' ':
+			output <- "toggle"
+		case 'f', 'F':
+			output <- "focus"
 		}
 	}
 }

@@ -356,6 +356,7 @@ reads `Unavailable`, never `0%`.
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the tree selection, or the pane's cursor when the pane has focus |
 | `Page Up`/`Page Down` | move ten rows |
+| `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node |
 | `←` / `→` | close or open the selected node |
 | `Tab` (or `f`) | move between the tree and the details pane, and with it the cursor |

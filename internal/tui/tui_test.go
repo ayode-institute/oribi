@@ -290,6 +290,45 @@ func treeIndent(row string) int {
 
 // TestPaneFollowsTheSelectedProducer pins that selecting a producer shows that
 // producer's record, and the job line shows all three.
+// TestReadKeysDecodesEveryBinding pins the decoder against the legend.
+//
+// A key the handler knows but the decoder never emits is invisible to the user:
+// that is how Space and f stopped working while the legend still advertised them,
+// and no test could see it because the tests drove the handler directly.
+func TestReadKeysDecodesEveryBinding(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"space", " ", "toggle"},
+		{"tab", "\t", "tab"},
+		{"f", "f", "focus"},
+		{"F", "F", "focus"},
+		{"q", "q", "quit"},
+		{"j", "j", "down"},
+		{"k", "k", "up"},
+		{"r", "r", "refresh"},
+		{"arrow up", "\x1b[A", "up"},
+		{"arrow down", "\x1b[B", "down"},
+		{"arrow right", "\x1b[C", "right"},
+		{"arrow left", "\x1b[D", "left"},
+		{"page up", "\x1b[5~", "page-up"},
+		{"page down", "\x1b[6~", "page-down"},
+		{"home", "\x1b[H", "home"},
+		{"end", "\x1b[F", "end"},
+		{"home vt", "\x1b[1~", "home"},
+		{"end vt", "\x1b[4~", "end"},
+	} {
+		keys := make(chan string, 4)
+		go readKeys(strings.NewReader(tc.input), keys)
+		select {
+		case got := <-keys:
+			if got != tc.want {
+				t.Errorf("%s: decoded %q, want %q", tc.name, got, tc.want)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("%s: produced no key at all", tc.name)
+		}
+	}
+}
+
 // TestSpaceFoldsAndTabMovesPanes pins the key split: Space acts on the tree, Tab
 // moves between the panes, and neither disturbs the other.
 // TestCursorFollowsTheFocusedPane pins that exactly one pane shows the cursor, and
