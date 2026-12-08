@@ -85,6 +85,12 @@ func (m *Model) SelectedLog() string { return m.LogName }
 
 // logNameIndex is where the chosen log sits in the leaf's collections, or -1 when
 // this leaf does not publish it.
+// logTopDown reports whether the chosen log is a report read in file order
+// rather than a history read newest first. Markdown is the report form.
+func (m *Model) logTopDown() bool {
+	return strings.HasSuffix(m.LogName, ".md")
+}
+
 func (m *Model) logNameIndex() int {
 	for index, name := range m.LogNames {
 		if name == m.LogName {
@@ -955,8 +961,9 @@ func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor
 
 // moveLogCursor moves the log pane's line cursor and scrolls to keep it visible.
 //
-// The coordinate is counted back from the newest row, because that is how the
-// pane draws: up moves toward the newest line, down toward the oldest.
+// For a history the coordinate is counted back from the newest row; for a
+// markdown report it is the file's own line order, header first. In both, down
+// moves toward older or later lines and up toward newer or earlier ones.
 func (m *Model) moveLogCursor(delta int) {
 	if len(m.Log) == 0 {
 		m.LogCursor, m.LogOffset = 0, 0
@@ -1380,8 +1387,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			// other pane heading.
 			detail = bar(m.logHeading(right), right, colour)
 		case logRows > 0 && index > detailRows:
-			// Newest first, like a history: the newest row is the top of the log pane.
+			// A markdown log is a report: it reads top-to-bottom, header first.
+			// Every other log is a history: the newest row is the top of the pane.
 			logIndex := len(m.Log) - 1 - m.LogOffset - (index - detailRows - 1)
+			if m.logTopDown() {
+				logIndex = m.LogOffset + (index - detailRows - 1)
+			}
 			text := ""
 			if logIndex >= 0 && logIndex < len(m.Log) {
 				text = m.Log[logIndex]

@@ -1432,3 +1432,43 @@ func TestDescriptionExplainsWhyASuspendedJobIsParked(t *testing.T) {
 		t.Fatal("a running job must not carry a suspension reason")
 	}
 }
+
+// A markdown log is a report, not a history. It reads from the top: the header
+// first, then the body, and the cursor starts on the header.
+func TestMarkdownLogDrawsTopDown(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha"}}
+	model.LogNames = []string{"local/archivist.md"}
+	model.LogName = "local/archivist.md"
+	model.Log = []string{"===== header =====", "# Archive record", "finding F2 remains open"}
+	render := func(colour bool) []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+	}
+	rows := render(false)
+	heading := -1
+	for index, row := range rows {
+		if strings.Contains(row, "── LOGS · local/archivist.md ") {
+			heading = index
+		}
+	}
+	if heading < 0 {
+		t.Fatal("the report heading is missing")
+	}
+	if !strings.Contains(rows[heading+1], "===== header =====") {
+		t.Fatalf("row %d = %q, want the header at the top", heading+2, rows[heading+1])
+	}
+	if !strings.Contains(rows[heading+2], "# Archive record") {
+		t.Fatalf("row %d = %q, want the report body beneath it", heading+3, rows[heading+2])
+	}
+	model.Focus = FocusLogs
+	rows = render(true)
+	cursor := -1
+	for index, row := range rows {
+		if strings.Contains(row, selectStyle) && strings.Contains(row, "===== header =====") {
+			cursor = index
+		}
+	}
+	if cursor < 0 {
+		t.Fatal("the report cursor must start on the header")
+	}
+}

@@ -668,9 +668,11 @@ even though they live outside the registry. They render through the same field
 formatter as the legacy collections, so the two cannot state different units.
 
 When the archivist has recorded this issue, the strip also lists
-`local/archivist.log`. It is read whole rather than as a one-row snapshot: the
-file is the archivist's comments, one section per archive record, so a suspended
-or abandoned job carries the record of why it stopped.
+`local/archivist.md`. It is read whole rather than as a one-row snapshot: the
+file is the archivist's report, one section per archive record, so a suspended
+or abandoned job carries the record of why it stopped. A markdown log is drawn
+**top-to-bottom** — header first, then the report — unlike the histories above
+it, and its cursor starts on the header.
 
 **The choice is a name, not a position.** Picking `@state` and then moving
 through the tree keeps showing `@state`, job after job, as long as that leaf
@@ -714,7 +716,7 @@ has it, and the brackets mark it whether or not it does. The list is the leaf's 
 — `@interventions`, `@pointer`, `@session`, `@state`, and the legacy
 `@liveness`, `@provider`, `@summary`, `@supervision`, `@tools`, whichever the
 writers produced, followed by `local/liveness.json`, `local/supervision.json` and
-`local/archivist.log` when the local state directory resolves and the file exists. A collection with no rows says
+`local/archivist.md` when the local state directory resolves and the file exists. A collection with no rows says
 `(no rows)`, which is distinct from a read still in flight.
 
 Units are the details pane's, so the two cannot disagree: memory in MiB, CPU as

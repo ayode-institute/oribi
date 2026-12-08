@@ -232,21 +232,21 @@ func TestLocalArchivistLogIsListedAndReadable(t *testing.T) {
 		`{"v":1,"ts":"2026-12-08T00:00:00Z","kind":"ready","issue":"o/proj#7"}`)
 	leaf := openIssue(t, registryRoot, 7)
 	stateDir := filepath.Join(issueDir(storage, "7"), "state")
-	writePlain(t, filepath.Join(stateDir, "archivist.log"),
+	writePlain(t, filepath.Join(stateDir, "archivist.md"),
 		"===== 2026-12-08T20:34:27Z route=run-1 step=abandoned-1 sha256=abc =====\n"+
 			"# Archive record: issue #4117\n"+
 			"F2 remains blocked on operator/delivery substrate.")
 	names := leaf.LocalLogNames()
 	found := false
 	for _, name := range names {
-		if name == "local/archivist.log" {
+		if name == "local/archivist.md" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("LocalLogNames = %v, want local/archivist.log", names)
+		t.Fatalf("LocalLogNames = %v, want local/archivist.md", names)
 	}
-	lines, err := leaf.Log("local/archivist.log", 1)
+	lines, err := leaf.Log("local/archivist.md", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

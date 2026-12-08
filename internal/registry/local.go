@@ -249,7 +249,7 @@ func (l *Leaf) LocalLogNames() []string {
 		return nil
 	}
 	var names []string
-	for _, name := range []string{"liveness.json", "supervision.json", "archivist.log"} {
+	for _, name := range []string{"liveness.json", "supervision.json", "archivist.md"} {
 		if info, err := os.Stat(filepath.Join(stateDir, name)); err == nil && !info.IsDir() {
 			names = append(names, "local/"+name)
 		}
@@ -277,7 +277,7 @@ func (l *Leaf) logLocal(collection string, limit int) ([]string, error) {
 		subject = "@liveness"
 	case "supervision.json":
 		subject = "@supervision"
-	case "archivist.log":
+	case "archivist.md":
 		// The archivist log is the record itself, not a snapshot with one row.
 		// It is returned whole so the pane can scroll the comments; the limit
 		// governs the formatted snapshots, not the archive.
