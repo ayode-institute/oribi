@@ -821,7 +821,46 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 			}
 		}
 	}
+	if line := convergenceLine(leaf); line != "" {
+		lines = append(lines, line)
+	}
 	return lines
+}
+
+// convergenceLine counts the feature-review → fixing rounds in the current run.
+// Two rounds are already a loop worth seeing: the review has sent the same work
+// back once and accepted it in neither pass. The latest decision is included so
+// the reader knows whether the route is revising or blocked.
+func convergenceLine(leaf *registry.Leaf) string {
+	if leaf == nil {
+		return ""
+	}
+	states, total, err := leaf.RouteStates(50)
+	if err != nil || total == 0 {
+		return ""
+	}
+	run := states[0].Run
+	rounds := 0
+	latest := ""
+	for _, row := range states {
+		if row.Run != run {
+			break
+		}
+		if row.From == "feature-reviewed" && row.To == "fixing" {
+			rounds++
+			if latest == "" {
+				latest = row.Decision
+			}
+		}
+	}
+	if rounds < 2 {
+		return ""
+	}
+	line := fmt.Sprintf("cycle     %d fix/review rounds", rounds)
+	if latest != "" {
+		line += " · latest " + latest
+	}
+	return line
 }
 
 // klipspringerRecord is the session: the role it served, the process table, and

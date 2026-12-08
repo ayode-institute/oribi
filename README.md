@@ -632,7 +632,10 @@ stop row; a running one says `running`.
 and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level
 then carries only the issue the job serves, and the producers that recorded it
 hang beneath it. Hartebeest's run id — `<date>T<time>Z-<16 hex>` — is carried by
-every `@state` row as `run`, so the history names the run that produced it.
+every `@state` row as `run`, so the history names the run that produced it. The
+record also counts the current run's feature-review → fixing rounds as `cycle`
+with the newest review decision; two rounds are shown while the run is still
+developing, so a review loop is visible before the visit bound stops it.
 
 **Two kinds of identifier are in play, and only one of them is an address.** The
 registry is issue-addressed — `<root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8d>/`

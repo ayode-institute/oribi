@@ -850,6 +850,7 @@ var detailDescriptions = map[string]string{
 	"leaf":        "The registry leaf this job's rows live in, relative to the root.",
 	"route":       "The newest @state row: its run, the states it moved between, the outcome and the row's sequence.",
 	"result":      "The decision and reason the newest @state row recorded.",
+	"cycle":       "The number of feature-review to fixing rounds in the current run; two or more means the review has sent the work back without accepting it.",
 	"terminal":    "Whether the newest @state row marks the route's terminal state.",
 	"role":        "The agent role the Klipspringer session served.",
 	"step":        "The route step the Klipspringer session served.",
