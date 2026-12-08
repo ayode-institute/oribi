@@ -31,8 +31,10 @@ const Project = "blesbok"
 // Host is the corpus's host name.
 const Host = "corpus-host"
 
-// Run is the corpus's run identifier.
-const Run = "20261205T000000Z-0000000000000000"
+// Run is the corpus's run key, in the shape a supervisor records:
+// <host>/<date>/<HHMMSSsffffffZ>-<pid>-<role>. It names the klipspringer run
+// directory, which is what @supervision.run carries.
+const Run = "corpus-host/20261205/000000s000000Z-500000-implementer"
 
 // Duration is the round-trip time the corpus's stalled turn has been idle,
 // chosen to be exactly the contract's default window.

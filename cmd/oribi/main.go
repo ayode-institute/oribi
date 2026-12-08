@@ -404,16 +404,14 @@ func processIssue(instance render.Instance) string {
 	return instance.Process.Issue
 }
 
-// hartebeestDetail carries what the launcher recorded about the run itself.
+// hartebeestDetail states the absence that level has.
+//
+// Hartebeest publishes no registry rows, and its own route id — <date>T<time>Z-<16
+// hex> under its --state-root — appears in no collection here. The run key the
+// supervisor records is Klipspringer's, so printing it at this level would name one
+// producer's directory as another's route.
 func hartebeestDetail(instance render.Instance) []string {
-	var detail []string
-	if instance.Process != nil && instance.Process.Run != "" {
-		detail = append(detail, "run "+instance.Process.Run)
-	}
-	if len(detail) == 0 {
-		detail = append(detail, "(Hartebeest publishes no registry rows)")
-	}
-	return detail
+	return []string{"(Hartebeest publishes no registry rows)"}
 }
 
 // klipspringerLabel names the session: the role and the step it serves.
@@ -446,6 +444,9 @@ func klipspringerDetail(instance render.Instance) []string {
 		return []string{"(no @supervision row)"}
 	}
 	detail := []string{}
+	if process.Run != "" {
+		detail = append(detail, "run     "+process.Run)
+	}
 	if process.Instance != "" {
 		detail = append(detail, "instance "+process.Instance)
 	}

@@ -62,17 +62,19 @@ type Instance struct {
 
 // Process is what the process table says about one instance.
 type Process struct {
-	PID              int    `json:"pid"`
-	Alive            bool   `json:"alive"`
-	RSSBytes         int64  `json:"rssBytes,omitempty"`
-	CPUTicks         int64  `json:"cpuTicks,omitempty"`
-	OpenFiles        int    `json:"openFiles,omitempty"`
-	JournalSeq       int64  `json:"lastJournalSeq,omitempty"`
-	JournalAgeMs     int64  `json:"lastJournalAgeMs,omitempty"`
-	Agent            string `json:"agent,omitempty"`
-	Step             string `json:"step,omitempty"`
-	Instance         string `json:"instance,omitempty"`
-	Issue            string `json:"issue,omitempty"`
+	PID          int    `json:"pid"`
+	Alive        bool   `json:"alive"`
+	RSSBytes     int64  `json:"rssBytes,omitempty"`
+	CPUTicks     int64  `json:"cpuTicks,omitempty"`
+	OpenFiles    int    `json:"openFiles,omitempty"`
+	JournalSeq   int64  `json:"lastJournalSeq,omitempty"`
+	JournalAgeMs int64  `json:"lastJournalAgeMs,omitempty"`
+	Agent        string `json:"agent,omitempty"`
+	Step         string `json:"step,omitempty"`
+	Instance     string `json:"instance,omitempty"`
+	Issue        string `json:"issue,omitempty"`
+	// Run is the supervisor's run key: <host>/<date>/<time>-<pid>-<role>, which
+	// names Klipspringer's own run directory. It is not Hartebeest's route id.
 	Run              string `json:"run,omitempty"`
 	SupervisingAgent string `json:"supervisingAgent,omitempty"`
 }
