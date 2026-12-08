@@ -201,6 +201,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				if model.adoptLogNames(msg.record.Collections) {
 					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 				}
+				// The cursor may already sit on a history row after a job change;
+				// point the log at that row's instance before requesting it.
+				if model.adoptHistoryLog() {
+					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
+				}
 				wantLog()
 			}
 		case <-refreshTicker.C:
@@ -219,6 +224,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			if !model.key(key) {
 				return nil
+			}
+			// A history row is also a log selection: moving the details cursor
+			// onto one shows that instance's telemetry, not the leaf's newest.
+			if model.adoptHistoryLog() {
+				model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 			}
 			switch {
 			case key == "refresh":

@@ -240,6 +240,10 @@ type Model struct {
 	// and the page keys live in that coordinate, not in source lines: one record
 	// line can wrap to several rows.
 	detailLines int
+	// details is the wrapped record the last frame drew. A selection change
+	// resolves the line's source through it, so a history row can name the
+	// instance whose log the pane should read without re-reading the leaf.
+	details []wrappedLine
 	// Focus is the pane holding the cursor: the tree, the records, or the log.
 	Focus int
 	// LogNames are the collections the selected leaf has, which the records
@@ -595,6 +599,46 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 		}
 	}
 	return lines
+}
+
+// selectedHistoryInstance names the instance a selected history span records.
+// The span is step, agent, instance and status; the third field is the instance
+// whose own log the pane can read. The header and a non-history line name none.
+func (m *Model) selectedHistoryInstance() string {
+	at := m.DetailCursor - 1
+	if at < 0 || at >= len(m.details) {
+		return ""
+	}
+	line := m.details[at]
+	if !strings.HasPrefix(line.source, " ") || m.detailLabel(m.details) != "history" {
+		return ""
+	}
+	fields := strings.Fields(line.source)
+	if len(fields) < 3 {
+		return ""
+	}
+	return fields[2]
+}
+
+// adoptHistoryLog points the log pane at the selected history instance's log.
+// It reports whether the chosen log changed, so the caller can request it. A
+// leaf that did not publish that instance's log keeps its current choice.
+func (m *Model) adoptHistoryLog() bool {
+	instance := m.selectedHistoryInstance()
+	if instance == "" {
+		return false
+	}
+	name := "history/" + instance + ".log"
+	if name == m.LogName {
+		return false
+	}
+	for _, candidate := range m.LogNames {
+		if candidate == name {
+			m.LogName = name
+			return true
+		}
+	}
+	return false
 }
 
 // selectedRole names the role the selected line is about: the value of a `role`
@@ -1309,6 +1353,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		recordWidth = detailLeft - 1
 		details = wrapLabelled(m.paneLines(), recordWidth)
 	}
+	m.details = details
 	m.detailLines = len(details)
 	m.trackChanges(details)
 	maxDetail := len(details) - m.paneRows

@@ -1472,3 +1472,31 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 		t.Fatal("the report cursor must start on the header")
 	}
 }
+
+// Selecting a history row is selecting that instance's log. The header names
+// no instance, so it leaves the current log alone.
+func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
+	model := treeModel()
+	instance := "202309s795644Z-2639607-fixer"
+	model.Records = Record{Whole: []string{
+		"history   1 instance(s), newest first",
+		"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
+	}}
+	model.LogNames = []string{"@interventions", "history/" + instance + ".log"}
+	model.LogName = "@interventions"
+	model.DetailCursor = 2
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !model.adoptHistoryLog() {
+		t.Fatal("selecting the history row did not select its log")
+	}
+	if model.LogName != "history/"+instance+".log" {
+		t.Fatalf("LogName = %q", model.LogName)
+	}
+	// The header has no instance: keep the reader's current choice.
+	model.LogName = "@interventions"
+	model.DetailCursor = 1
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if model.adoptHistoryLog() || model.LogName != "@interventions" {
+		t.Fatalf("the header changed the log to %q", model.LogName)
+	}
+}

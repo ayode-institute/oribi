@@ -611,9 +611,11 @@ truncating it, and a scrollbar appears at its right edge when the list overflows
 
 Each history row also carries its own **log**. Select `history/<instance>.log` in
 the LOGS strip to read that instance's telemetry, filtered by its instance id:
-its identity banner, tool calls, turn summaries and the step's launch log. It is
-the agent's log, not the archivist's report, so the pane keeps its newest-first
-order. A legacy instance whose ready row records no storage has no log to read.
+its identity banner, tool calls, turn summaries and the step's launch log. Moving
+the details cursor onto a history row selects that row's log, so the pane follows
+the history as the cursor moves. It is the agent's log, not the archivist's
+report, so the pane keeps its newest-first order. A legacy instance whose ready
+row records no storage has no log to read.
 
 **Hartebeest writes `@state`**, so that level carries the current route state
 and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level
