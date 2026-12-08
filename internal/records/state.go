@@ -43,6 +43,12 @@ func (o RouteOutcome) Known() bool {
 // RouteState is one `@state` row: an append-only route-state transition written
 // by Hartebeest after the local journal commit.
 //
+// The collection is history for one issue, not one run: an issue can be re-run,
+// so a leaf may hold several runs, each with its own route. `Seq` is globally
+// monotonic per issue leaf, `Run` names the Hartebeest run, and `From`/`To` chain
+// only within a run. A terminal row ends its run's history; a later run may start
+// at any route state.
+//
 // `from` and `to` are route states. They are NOT the liveness `state`/`verdict`
 // vocabulary; the two are kept apart on purpose, because a route can move to a
 // new state while the process is stalled, and a process can be working on a

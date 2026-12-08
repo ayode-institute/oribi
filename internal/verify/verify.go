@@ -533,58 +533,76 @@ func within(path, parent string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// checkStateSequence applies the `@state` history rules: sequence increases,
-// each visit starts where the previous one ended, and nothing follows a terminal
-// row.
+// checkStateSequence applies the `@state` history rules: sequence increases
+// globally per issue leaf, each visit starts where the previous visit IN THE SAME
+// RUN ended, and no row for a run follows that run's terminal row.
+//
+// A leaf is per issue, and an issue can be re-run. A new run may start at any
+// route state after the previous run ended, and its sequence continues the
+// leaf's global counter rather than restarting.
 func checkStateSequence(leaf *registry.Leaf, rows map[string][]json.RawMessage) []Finding {
 	rawRows := rows["@state"]
 	if len(rawRows) == 0 {
 		return []Finding{{Invariant: InvStateSequence, Status: Indeterminate, Leaf: leaf.Rel,
 			Detail: "the new leaf has no @state rows yet; the route history was not measured"}}
 	}
-	var problems []string
-	var previous *records.RouteState
-	terminalAt := -1
+	var sequenceProblems, terminalProblems []string
+	var maxSeq uint64
+	seqKnown := false
+	lastByRun := map[string]records.RouteState{}
+	terminalAt := map[string]int{}
 	for index, raw := range rawRows {
 		row, err := records.DecodeRouteState(raw)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("@state[%d]: %v", index, err))
+			sequenceProblems = append(sequenceProblems, fmt.Sprintf("@state[%d]: %v", index, err))
 			continue
 		}
-		if previous != nil {
-			if row.Seq <= previous.Seq {
-				problems = append(problems, fmt.Sprintf("@state[%d].seq %d did not increase past %d", index, row.Seq, previous.Seq))
-			} else if row.Seq != previous.Seq+1 {
-				problems = append(problems, fmt.Sprintf("@state[%d].seq jumped from %d to %d; reconcile the missing rows from the journal", index, previous.Seq, row.Seq))
-			}
-			if row.From != previous.To {
-				problems = append(problems, fmt.Sprintf("@state[%d] starts at %q but @state[%d] ended at %q", index, row.From, index-1, previous.To))
-			}
+		if seqKnown && row.Seq <= maxSeq {
+			sequenceProblems = append(sequenceProblems, fmt.Sprintf("@state[%d].seq %d did not increase past %d", index, row.Seq, maxSeq))
 		}
-		if terminalAt >= 0 {
-			problems = append(problems, fmt.Sprintf("@state[%d] follows the terminal row at @state[%d]", index, terminalAt))
+		// Gaps are allowed: a new run continues the leaf's global counter after
+		// the previous run ended, so the next seq need not be contiguous.
+		if !seqKnown || row.Seq > maxSeq {
+			maxSeq = row.Seq
+		}
+		seqKnown = true
+
+		run := row.Run
+		if previous, seen := lastByRun[run]; seen && row.From != previous.To {
+			sequenceProblems = append(sequenceProblems, fmt.Sprintf(
+				"run %q: @state[%d] starts at %q but the previous row for that run ended at %q",
+				run, index, row.From, previous.To))
+		}
+		if at, terminated := terminalAt[run]; terminated {
+			terminalProblems = append(terminalProblems, fmt.Sprintf(
+				"run %q: @state[%d] follows that run's terminal row at @state[%d]",
+				run, index, at))
 		}
 		if row.Terminal {
-			terminalAt = index
+			terminalAt[run] = index
 		}
-		candidate := row
-		previous = &candidate
+		lastByRun[run] = row
 	}
-	status, detail := Pass, fmt.Sprintf("%d transition(s); seq increases and each visit starts where the previous ended", len(rawRows))
-	if len(problems) > 0 {
-		status, detail = Fail, strings.Join(problems, "; ")
-	}
-	sequence := Finding{Invariant: InvStateSequence, Status: status, Leaf: leaf.Rel, Detail: detail}
 
-	terminalStatus, terminalDetail := Pass, "no row follows a terminal row"
-	if terminalAt >= 0 && terminalAt != len(rawRows)-1 {
-		terminalStatus = Fail
-		terminalDetail = fmt.Sprintf("the terminal row is @state[%d], but %d row(s) follow it", terminalAt, len(rawRows)-1-terminalAt)
-	} else if terminalAt >= 0 {
-		terminalDetail = fmt.Sprintf("@state[%d] is terminal and is the last row", terminalAt)
+	status, detail := Pass, fmt.Sprintf(
+		"%d transition(s) across %d run(s); seq increases and each run's visits are continuous",
+		len(rawRows), len(lastByRun))
+	if len(sequenceProblems) > 0 {
+		status, detail = Fail, strings.Join(sequenceProblems, "; ")
 	}
-	terminal := Finding{Invariant: InvStateTerminal, Status: terminalStatus, Leaf: leaf.Rel, Detail: terminalDetail}
-	return []Finding{sequence, terminal}
+
+	terminalStatus, terminalDetail := Pass, "no terminal row recorded; no run continued past an ending"
+	if len(terminalAt) > 0 {
+		terminalDetail = fmt.Sprintf("%d run(s) reached a terminal row; no row for a run follows it", len(terminalAt))
+	}
+	if len(terminalProblems) > 0 {
+		terminalStatus = Fail
+		terminalDetail = strings.Join(terminalProblems, "; ")
+	}
+	return []Finding{
+		{Invariant: InvStateSequence, Status: status, Leaf: leaf.Rel, Detail: detail},
+		{Invariant: InvStateTerminal, Status: terminalStatus, Leaf: leaf.Rel, Detail: terminalDetail},
+	}
 }
 
 // checkInterventions applies the rules a recorded attempt must keep.

@@ -573,8 +573,8 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 		if route, err := leaf.LastRouteState(); err != nil {
 			lines = append(lines, "route     unreadable: "+err.Error())
 		} else if route != nil {
-			lines = append(lines, fmt.Sprintf("route     %s → %s · %s · seq=%d",
-				valueOr(route.From), valueOr(route.To), valueOr(string(route.Outcome)), route.Seq))
+			lines = append(lines, fmt.Sprintf("route     run=%s %s → %s · %s · seq=%d",
+				valueOr(route.Run), valueOr(route.From), valueOr(route.To), valueOr(string(route.Outcome)), route.Seq))
 			if route.Decision != "" || route.Reason != "" {
 				lines = append(lines, "result    "+valueOr(route.Decision)+" "+valueOr(route.Reason))
 			}

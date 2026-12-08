@@ -66,7 +66,7 @@ every agent that ever worked on it, regardless of host or date.
 ```
 <root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8 digits>/
         @session              ready/bound/stop identity, with storage references
-        @state                append-only route-state transition history
+        @state                append-only route history for the issue (one or more runs)
         @interventions        wake/start/stop/adopt attempts — delivered or not
         @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
@@ -92,7 +92,9 @@ legacy fallback, and `verify` accepts their collections rather than failing
 them; only a **new** leaf is required to keep the three-collection shape. The
 current liveness and supervision records are the local snapshots
 `state/liveness.json` and `state/supervision.json`; the last `@state` row is the
-current route state and result.
+current route state and result. That collection is history for the **issue**, not
+for one run: an issue can be re-run, and each run's rows chain only within that
+run while `seq` stays monotonic across the leaf.
 
 For a leaf, the local state directory resolves from `@session.storage.stateDir`
 when the writer recorded it, and otherwise from `--storage-root` as
@@ -239,8 +241,10 @@ oribi show --root ~/eland/registry --storage-root ~/eland --issue ayode-institut
 
 Resolves the address, follows at most one `@pointer`, and prints the leaf's
 verdict, route history, session, interventions, local state and the
-classification of its last turn. The route section is the `@state` history
-newest first; its first row is the current route state and result. When a leaf
+classification of its last turn. The route section is the `@state` history newest first; each row carries its
+`run`, and the first row is the current route state and result. A leaf may hold
+several runs, so `from`/`to` continuity is read within each run and `seq` is the
+issue's global counter. When a leaf
 has no `@state` the section is absent rather than empty, and the legacy
 collections fill the rest of the record.
 
@@ -307,8 +311,11 @@ Checks: one file per collection, leaf totality, monotonicity, cadence,
 classification, live totality, no parallel per-role storage, and the intervention
 rules — plus the storage v2 rules for a new leaf:
 
-- `@state` sequence increases, each visit starts where the previous one ended,
-  and no row follows a terminal row;
+- `@state` sequence increases globally per issue leaf; within each run every
+  visit starts where the previous visit in that run ended; a new run may start at
+  any route state with a higher `seq`;
+- a terminal row ends its run's history: no row for the same `run` may follow it,
+  while a later run is valid;
 - every `@session` ready row carries complete, absolute `storage` references
   whose `stateDir`, `runDir`, `logDir`, `plansDir` and `evidenceDir` agree with
   `issueDir`;
@@ -350,7 +357,9 @@ ignored; a nudge refused with a reason; a step nothing tried to help; the two
 opposite duties (an upstream terminal error, and a caller cancellation); the
 umbrella cross-link; a pointer to a pointer; the killed instance whose link
 survives its dead target; a healthy leaf; a v2 leaf with a three-row terminal
-route history; a leaf whose local state is absent and reads unmeasured; and the
+route history; a rerun leaf where a second run starts at `triaged` after the
+first run's terminal row; a leaf whose local state is absent and reads
+unmeasured; and the
 legacy leaves that still carry `@liveness`/`@supervision`.
 
 ## The interactive view
@@ -382,7 +391,7 @@ Net KB/s unavailable      [··························�
         Blesbok  thinking · dead · idle 0s                                     |           step-2  implementer  063005s000000Z-500002  running         
 ▾ working     1s      thinking    blesbok-00000007                             |           step-2  implementer  063005s000000Z-400002  stopped shutdown
   ▾ Hartebeest  ayode-institute/blesbok#7                                      | ── LOGS · @state ──────────────────────────────────────────────────────────────
-    ▾ Klipspringer  implementer · step-7                              | 00:00:00 state planned→step-7 completed seq=1
+    ▾ Klipspringer  implementer · step-7                              | 00:00:00 state planned→step-7 completed run=20261207T051450Z seq=1
         Blesbok  thinking · working · idle 1s                                  |                                                                                
 ▾ dead        -       -           blesbok-00000008                             |                                                                                
   ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                           |                                                                                

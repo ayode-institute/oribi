@@ -50,3 +50,21 @@ func TestWriteInterventionsSaysWhenNoHelpWasAttempted(t *testing.T) {
 		t.Fatalf("output = %q, want the no-help statement", out.String())
 	}
 }
+
+// TestWriteShowNamesTheRunInRouteHistory pins that a show history spanning two
+// runs names each row's run, because @state is per issue and a leaf can be re-run.
+func TestWriteShowNamesTheRunInRouteHistory(t *testing.T) {
+	var out strings.Builder
+	WriteShow(&out, Show{
+		Root: "/r", ReadAt: "now", Issue: "o/p#1", Leaf: "p/00/00/00/01/p-00000001", Found: true,
+		StateTotal: 2,
+		State: []records.RouteState{
+			{Common: records.Common{TS: "2026-12-08T00:00:00Z", Run: "run-b"}, Seq: 9, From: "triaged", To: "implemented-1", Outcome: records.RouteCompleted},
+			{Common: records.Common{TS: "2026-12-07T00:00:00Z", Run: "run-a"}, Seq: 2, From: "implemented-1", To: "archived", Outcome: records.RouteCompleted, Terminal: true},
+		},
+	})
+	text := out.String()
+	if !strings.Contains(text, "run=run-b") || !strings.Contains(text, "run=run-a") {
+		t.Fatalf("route history must name each run:\n%s", text)
+	}
+}

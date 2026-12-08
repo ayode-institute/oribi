@@ -40,6 +40,14 @@ const Run = "corpus-host/20261205/000000s000000Z-500000-implementer"
 // RunID is the Hartebeest run id the corpus's `@state` rows carry.
 const RunID = "20261207T051450Z-4eeba38bc902119e"
 
+// RerunFirstRun and RerunSecondRun are the two Hartebeest runs on the rerun leaf.
+// The first reaches a terminal state; the second starts at `triaged` with a
+// higher global seq.
+const (
+	RerunFirstRun  = "20261207T060000Z-1111111111111111"
+	RerunSecondRun = "20261208T070000Z-2222222222222222"
+)
+
 // Duration is the round-trip time the corpus's stalled turn has been idle,
 // chosen to be exactly the contract's default window.
 const StalledIdleMs = 20 * 60 * 1000
@@ -68,6 +76,7 @@ var Issues = struct {
 	RouteHistory     int64
 	ActionHelp       int64
 	ActionOnly       int64
+	RerunHistory     int64
 }{
 	Umbrella:         7,
 	Covered:          1,
@@ -91,6 +100,7 @@ var Issues = struct {
 	RouteHistory:     20,
 	ActionHelp:       21,
 	ActionOnly:       22,
+	RerunHistory:     23,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -250,6 +260,13 @@ func Cases() []Case {
 			Reason:        "verdict-stalled",
 			Subject:       "agent",
 			RefusalQuotes: "no intervention was attempted",
+		},
+		{
+			Name:        "rerun-after-terminal",
+			Description: "a second run starts at triaged with a higher seq after the first run's terminal row",
+			Issue:       Issues.RerunHistory,
+			Expect:      ExpectWorking,
+			Reason:      "verdict-working",
 		},
 	}
 }
@@ -659,13 +676,30 @@ func Write(dir string) error {
 		},
 	})
 
+	// One issue, two runs. The first reaches a terminal row; the second starts at
+	// a different route state with a higher global seq. The history is per issue,
+	// not one continuous route.
+	t.leaf(Issues.RerunHistory, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 900, idleMs: 400,
+			sinceStart: map[string]int64{"reasoningChars": 500, "contentChars": 50, "endedToolCalls": 1, "turns": 0},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready"},
+		states: []routeRow{
+			{seq: 1, run: RerunFirstRun, from: "planned", to: "implemented-1", outcome: "completed"},
+			{seq: 2, run: RerunFirstRun, from: "implemented-1", to: "archived", outcome: "completed", terminal: true},
+			{seq: 9, run: RerunSecondRun, from: "triaged", to: "implemented-1", outcome: "completed"},
+		},
+	})
+
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
 		Issues.UpstreamError, Issues.CallerCancel, Issues.SupervisorGone, Issues.NoLiveness,
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
 		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
-		Issues.RouteHistory, Issues.ActionHelp, Issues.ActionOnly,
+		Issues.RouteHistory, Issues.ActionHelp, Issues.ActionOnly, Issues.RerunHistory,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -706,7 +740,7 @@ func allLeafRels() []string {
 		leafRel(Issues.NudgeDelivered), leafRel(Issues.NudgeRefused), leafRel(Issues.NeverHelped),
 		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
 		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf), leafRel(Issues.RouteHistory),
-		leafRel(Issues.ActionHelp), leafRel(Issues.ActionOnly),
+		leafRel(Issues.ActionHelp), leafRel(Issues.ActionOnly), leafRel(Issues.RerunHistory),
 	}
 }
 
@@ -741,6 +775,7 @@ type summaryRow struct {
 // routeRow is one `@state` transition in the corpus.
 type routeRow struct {
 	seq        uint64
+	run        string
 	from, to   string
 	outcome    string
 	decision   string
@@ -1024,8 +1059,12 @@ func (t *tree) leaf(number int64, rows leaf) {
 			states = []routeRow{{seq: 1, from: "planned", to: step, outcome: "completed"}}
 		}
 		for _, route := range states {
+			runID := route.run
+			if runID == "" {
+				runID = RunID
+			}
 			state := merge(common(step), map[string]any{
-				"run": RunID, "seq": route.seq,
+				"run": runID, "seq": route.seq,
 				"agentRun": fmt.Sprintf("%s/20261208/063005s000000Z-%d-implementer", Host, 500000+number),
 				"from":     route.from, "to": route.to, "outcome": route.outcome,
 				"terminal": route.terminal,

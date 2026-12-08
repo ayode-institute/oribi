@@ -428,7 +428,7 @@ func TestLogReadsOneChosenCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state) != 1 || !strings.Contains(state[0], "state feature-reviewed→fixing completed seq=7") {
+	if len(state) != 1 || !strings.Contains(state[0], "state feature-reviewed→fixing completed run=r seq=7") {
 		t.Fatalf("state log = %v", state)
 	}
 	if !strings.Contains(state[0], "decision=request_changes") {

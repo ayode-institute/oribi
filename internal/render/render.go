@@ -247,7 +247,8 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "telemetry %s\n", document.TelemetryDir)
 	}
 	if route := document.Route; route != nil {
-		text := fmt.Sprintf("route  %s → %s (%s) seq=%d", orDash(route.From), orDash(route.To), orDash(string(route.Outcome)), route.Seq)
+		text := fmt.Sprintf("route  run=%s %s → %s (%s) seq=%d",
+			orDash(route.Run), orDash(route.From), orDash(route.To), orDash(string(route.Outcome)), route.Seq)
 		if route.Decision != "" {
 			text += " decision=" + route.Decision
 		}
@@ -262,8 +263,8 @@ func WriteShow(w io.Writer, document Show) {
 	if len(document.State) > 0 {
 		fmt.Fprintf(w, "state  %d route transition(s), newest first\n", document.StateTotal)
 		for _, row := range document.State {
-			line := fmt.Sprintf("       seq=%d %s %s → %s outcome=%s",
-				row.Seq, decide.Clock(row.Timestamp()), orDash(row.From), orDash(row.To), orDash(string(row.Outcome)))
+			line := fmt.Sprintf("       run=%s seq=%d %s %s → %s outcome=%s",
+				orDash(row.Run), row.Seq, decide.Clock(row.Timestamp()), orDash(row.From), orDash(row.To), orDash(string(row.Outcome)))
 			if row.Decision != "" {
 				line += " decision=" + row.Decision
 			}

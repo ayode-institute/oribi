@@ -869,7 +869,10 @@ func describeLogRow(collection string, raw []byte) (logRow, error) {
 		if row.Outcome != "" {
 			words = append(words, string(row.Outcome))
 		}
-		fields := []logField{{name: "seq", value: strconv.FormatUint(row.Seq, 10)}}
+		fields := []logField{
+			{name: "run", value: valueOrDash(runLabel(row.Run))},
+			{name: "seq", value: strconv.FormatUint(row.Seq, 10)},
+		}
 		if row.Decision != "" {
 			fields = append(fields, logField{name: "decision", value: row.Decision})
 		}
@@ -983,6 +986,16 @@ func valueOrDash(text string) string {
 		return "-"
 	}
 	return text
+}
+
+// runLabel shortens a Hartebeest run id for a one-line log: the date-and-time
+// prefix identifies a run, and the trailing hex makes the line too wide for the
+// log pane.
+func runLabel(run string) string {
+	if at := strings.IndexByte(run, '-'); at > 0 {
+		return run[:at]
+	}
+	return run
 }
 
 // Collections lists the `@` collections present in the leaf, sorted.

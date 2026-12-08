@@ -481,14 +481,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 22 {
-		t.Fatalf("got %d agent rows, want 22", len(agents))
+	if len(agents) != 23 {
+		t.Fatalf("got %d agent rows, want 23", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 22 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 23 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -509,8 +509,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 22 {
-		t.Fatalf("inspected %d leaves, want 22", report.Leaves)
+	if report.Leaves != 23 {
+		t.Fatalf("inspected %d leaves, want 23", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -692,17 +692,17 @@ func TestVerifyAcceptsLegacyLeaves(t *testing.T) {
 	}
 }
 
-// TestVerifyCatchesStateDiscontinuity pins that @state sequence and from-to
-// continuity are actually measured.
+// TestVerifyCatchesStateDiscontinuity pins that from-to continuity is measured
+// within a run. A new run may start anywhere, but a row in the same run must
+// start where the previous visit in that run ended.
 func TestVerifyCatchesStateDiscontinuity(t *testing.T) {
 	root := build(t)
-	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.SilentTurn))
 	if err != nil || !found {
 		t.Fatalf("Leaf: %v found=%v", err, found)
 	}
-	// A jumped sequence that also starts where nothing ended.
 	appendRows(t, filepath.Join(leaf.Path, "@state"),
-		`{"v":1,"seq":5,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","from":"somewhere-else","to":"done","outcome":"completed","terminal":false}`)
+		`{"v":1,"seq":2,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#3","run":"`+corpus.RunID+`","host":"h","step":"s","agent":"a","instance":"i","from":"somewhere-else","to":"step-4","outcome":"completed","terminal":false}`)
 
 	report, err := verify.Run(root)
 	if err != nil {
@@ -713,8 +713,8 @@ func TestVerifyCatchesStateDiscontinuity(t *testing.T) {
 	}
 	for _, finding := range report.Findings {
 		if finding.Invariant == verify.InvStateSequence && finding.Status == verify.Fail {
-			if !strings.Contains(finding.Detail, "jumped") || !strings.Contains(finding.Detail, "starts at") {
-				t.Fatalf("finding must name both defects: %s", finding.Detail)
+			if !strings.Contains(finding.Detail, "starts at") || !strings.Contains(finding.Detail, "run") {
+				t.Fatalf("finding must name the run and the discontinuity: %s", finding.Detail)
 			}
 			return
 		}
@@ -722,7 +722,34 @@ func TestVerifyCatchesStateDiscontinuity(t *testing.T) {
 	t.Fatal("the @state discontinuity must be reported")
 }
 
-// TestVerifyCatchesARowAfterATerminal pins the terminal rule.
+// TestVerifyCatchesASequenceRegression pins the global sequence rule: a row may
+// not reuse or fall behind the leaf's seq, even in another run.
+func TestVerifyCatchesASequenceRegression(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.NudgeDelivered))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	appendRows(t, filepath.Join(leaf.Path, "@state"),
+		`{"v":1,"seq":1,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#13","run":"`+corpus.RunID+`","host":"h","step":"s","agent":"a","instance":"i","from":"step-13","to":"step-14","outcome":"completed","terminal":false}`)
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range report.Findings {
+		if finding.Invariant == verify.InvStateSequence && finding.Status == verify.Fail {
+			if !strings.Contains(finding.Detail, "did not increase") {
+				t.Fatalf("finding must name the sequence regression: %s", finding.Detail)
+			}
+			return
+		}
+	}
+	t.Fatalf("a repeated seq must fail, findings = %+v", report.Findings)
+}
+
+// TestVerifyCatchesARowAfterATerminal pins the terminal rule per run: a row for
+// the same run after its terminal row is a defect, while a later run is valid.
 func TestVerifyCatchesARowAfterATerminal(t *testing.T) {
 	root := build(t)
 	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RouteHistory))
@@ -730,7 +757,7 @@ func TestVerifyCatchesARowAfterATerminal(t *testing.T) {
 		t.Fatalf("Leaf: %v found=%v", err, found)
 	}
 	appendRows(t, filepath.Join(leaf.Path, "@state"),
-		`{"v":1,"seq":4,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"r","host":"h","step":"s","agent":"a","instance":"i","from":"done","to":"done","outcome":"stopped","reason":"late stop","terminal":false}`)
+		`{"v":1,"seq":4,"ts":"2026-12-08T00:00:00Z","issue":"ayode-institute/blesbok#20","run":"`+corpus.RunID+`","host":"h","step":"s","agent":"a","instance":"i","from":"done","to":"done","outcome":"stopped","reason":"late stop","terminal":false}`)
 
 	report, err := verify.Run(root)
 	if err != nil {
@@ -738,10 +765,60 @@ func TestVerifyCatchesARowAfterATerminal(t *testing.T) {
 	}
 	for _, finding := range report.Findings {
 		if finding.Invariant == verify.InvStateTerminal && finding.Status == verify.Fail {
+			if !strings.Contains(finding.Detail, "terminal row") {
+				t.Fatalf("finding must name the terminal row: %s", finding.Detail)
+			}
 			return
 		}
 	}
 	t.Fatalf("a row after a terminal row must fail, worst = %v", report.Findings)
+}
+
+// TestVerifyAcceptsARerunAfterTerminal pins the history model: @state is per
+// issue, so a second run may start at a new state after the first run's terminal
+// row, with a higher global seq.
+func TestVerifyAcceptsARerunAfterTerminal(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.RerunHistory))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	states, total, err := leaf.RouteStates(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || len(states) != 3 {
+		t.Fatalf("history = %d of %d, want 3", len(states), total)
+	}
+	if states[0].Run != corpus.RerunSecondRun || states[0].From != "triaged" {
+		t.Fatalf("newest run = %+v, want the second run starting at triaged", states[0])
+	}
+	if !states[1].Terminal || states[1].Run != corpus.RerunFirstRun {
+		t.Fatalf("first run's ending = %+v, want the terminal row", states[1])
+	}
+
+	report, err := verify.Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst, _ := report.Worst(); worst == verify.Fail {
+		t.Fatalf("a rerun after a terminal row must pass, worst = %s", worst)
+	}
+	var sequencePass, terminalPass bool
+	for _, finding := range report.Findings {
+		if finding.Leaf != leaf.Rel {
+			continue
+		}
+		switch finding.Invariant {
+		case verify.InvStateSequence:
+			sequencePass = finding.Status == verify.Pass
+		case verify.InvStateTerminal:
+			terminalPass = finding.Status == verify.Pass
+		}
+	}
+	if !sequencePass || !terminalPass {
+		t.Fatalf("rerun leaf must pass both state invariants: sequence=%t terminal=%t", sequencePass, terminalPass)
+	}
 }
 
 // TestVerifyCatchesTelemetryOnANewLeaf pins that the removed collections are a
