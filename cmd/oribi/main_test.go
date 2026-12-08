@@ -446,7 +446,7 @@ func TestHartebeestRecordShowsTheReviewCycle(t *testing.T) {
 		`{"v":1,"ts":"2026-12-08T10:02:00Z","run":"run-1","seq":3,"from":"feature-reviewed","to":"fixing","outcome":"completed","decision":"request_changes","reason":"r"}`)
 	lines := hartebeestRecord(leaf, render.Instance{Issue: "proj#1"})
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "cycle     2 fix/review rounds · latest request_changes") {
+	if !strings.Contains(joined, "cycle     2 review rounds · latest request_changes") {
 		t.Fatalf("record = %q, want the review cycle", joined)
 	}
 }

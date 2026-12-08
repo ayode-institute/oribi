@@ -827,10 +827,11 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	return lines
 }
 
-// convergenceLine counts the feature-review → fixing rounds in the current run.
-// Two rounds are already a loop worth seeing: the review has sent the same work
-// back once and accepted it in neither pass. The latest decision is included so
-// the reader knows whether the route is revising or blocked.
+// convergenceLine counts the feature-review rounds in the current run. Two
+// rounds are already worth seeing: the work has been reviewed twice, whether
+// the second review accepted it or the convergence route took it to disposition.
+// The latest decision is included so the reader knows what the second review
+// decided.
 func convergenceLine(leaf *registry.Leaf) string {
 	if leaf == nil {
 		return ""
@@ -846,7 +847,7 @@ func convergenceLine(leaf *registry.Leaf) string {
 		if row.Run != run {
 			break
 		}
-		if row.From == "feature-reviewed" && row.To == "fixing" {
+		if row.From == "feature-reviewed" {
 			rounds++
 			if latest == "" {
 				latest = row.Decision
@@ -856,7 +857,7 @@ func convergenceLine(leaf *registry.Leaf) string {
 	if rounds < 2 {
 		return ""
 	}
-	line := fmt.Sprintf("cycle     %d fix/review rounds", rounds)
+	line := fmt.Sprintf("cycle     %d review rounds", rounds)
 	if latest != "" {
 		line += " · latest " + latest
 	}
