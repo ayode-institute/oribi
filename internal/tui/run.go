@@ -137,7 +137,7 @@ const cpuPrimeDelay = 200 * time.Millisecond
 // nothing is selected.
 func reloadDetails(model *Model, details Details) {
 	model.Records = Record{}
-	model.DetailOffset = 0
+	model.DetailOffset, model.DetailCursor = 0, 0
 	if details == nil {
 		return
 	}
@@ -154,30 +154,25 @@ func (m *Model) key(pressed string) bool {
 	case "refresh":
 	case "up":
 		if m.DetailFocus {
-			if m.DetailOffset > 0 {
-				m.DetailOffset--
-			}
+			m.moveDetailCursor(-1)
 		} else if m.Selected > 0 {
 			m.Selected--
 		}
 	case "down":
 		if m.DetailFocus {
-			m.DetailOffset++
+			m.moveDetailCursor(1)
 		} else if m.Selected < len(m.entries)-1 {
 			m.Selected++
 		}
 	case "page-up":
 		if m.DetailFocus {
-			m.DetailOffset -= 10
-			if m.DetailOffset < 0 {
-				m.DetailOffset = 0
-			}
+			m.moveDetailCursor(-10)
 		} else if m.Selected -= 10; m.Selected < 0 {
 			m.Selected = 0
 		}
 	case "page-down":
 		if m.DetailFocus {
-			m.DetailOffset += 10
+			m.moveDetailCursor(10)
 		} else if m.Selected += 10; m.Selected >= len(m.entries) {
 			m.Selected = len(m.entries) - 1
 			if m.Selected < 0 {
@@ -194,13 +189,13 @@ func (m *Model) key(pressed string) bool {
 		m.DetailFocus = !m.DetailFocus
 	case "home":
 		if m.DetailFocus {
-			m.DetailOffset = 0
+			m.moveDetailCursor(-len(m.paneLines()))
 		} else {
 			m.Selected = 0
 		}
 	case "end":
 		if m.DetailFocus {
-			m.DetailOffset = len(m.paneLines())
+			m.moveDetailCursor(len(m.paneLines()))
 		} else {
 			m.Selected = len(m.entries) - 1
 		}

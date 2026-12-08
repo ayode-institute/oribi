@@ -135,6 +135,12 @@ type Model struct {
 	// TreeOffset and DetailOffset are the scroll positions of the two panes.
 	TreeOffset   int
 	DetailOffset int
+	// DetailCursor is the line of the details pane the cursor is on. Exactly one
+	// pane shows a cursor, and it is the one with focus.
+	DetailCursor int
+	// paneRows is how many body rows the last frame had, so a cursor move can keep
+	// itself visible without a render.
+	paneRows int
 	// DetailFocus reports whether the right pane has the cursor.
 	DetailFocus bool
 	// Closed holds the node ids the user has folded. Everything starts open, so
@@ -259,6 +265,33 @@ func (m *Model) selectedProducer() string {
 		return ProducerJob
 	}
 	return m.entries[m.Selected].producer
+}
+
+// moveDetailCursor moves the pane's cursor by delta and scrolls to keep it
+// visible, so the highlight never leaves the screen while the pane has focus.
+func (m *Model) moveDetailCursor(delta int) {
+	total := len(m.paneLines())
+	if total == 0 {
+		m.DetailCursor, m.DetailOffset = 0, 0
+		return
+	}
+	m.DetailCursor += delta
+	if m.DetailCursor < 0 {
+		m.DetailCursor = 0
+	}
+	if m.DetailCursor >= total {
+		m.DetailCursor = total - 1
+	}
+	rows := m.paneRows
+	if rows <= 0 {
+		rows = 1
+	}
+	if m.DetailCursor < m.DetailOffset {
+		m.DetailOffset = m.DetailCursor
+	}
+	if m.DetailCursor >= m.DetailOffset+rows {
+		m.DetailOffset = m.DetailCursor - rows + 1
+	}
 }
 
 // SelectedID returns the node a fold would act on.
@@ -495,6 +528,13 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		m.DetailOffset = maxDetail
 	}
 
+	m.paneRows = rows
+	if m.DetailCursor >= len(details) {
+		m.DetailCursor = len(details) - 1
+	}
+	if m.DetailCursor < 0 {
+		m.DetailCursor = 0
+	}
 	for index := 0; index < rows; index++ {
 		position := m.TreeOffset + index
 		tree := line("", left)
@@ -502,17 +542,24 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			visible := m.entries[position]
 			tree = line(visible.text, left)
 			switch {
-			case position == m.Selected:
+			// Exactly one pane shows the cursor: the one with focus.
+			case position == m.Selected && !m.DetailFocus:
 				tree = style(tree, selectStyle, colour)
-			case visible.job:
+			case visible.job && !m.DetailFocus:
 				tree = style(tree, verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict), colour)
 			}
 		}
-		detail := ""
-		if m.DetailOffset+index < len(details) {
-			detail = details[m.DetailOffset+index]
+		// Fit first, then style: line() sanitises control characters, which would
+		// strip an escape sequence that was applied before it.
+		detail := line("", right)
+		at := m.DetailOffset + index
+		if at < len(details) {
+			detail = line(details[at], right)
+			if m.DetailFocus && at == m.DetailCursor {
+				detail = style(detail, selectStyle, colour)
+			}
 		}
-		lines = append(lines, tree+" | "+line(detail, right))
+		lines = append(lines, tree+" | "+detail)
 	}
 
 	focus := "tree"

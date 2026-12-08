@@ -354,13 +354,17 @@ reads `Unavailable`, never `0%`.
 
 | Key | Action |
 |---|---|
-| `↑`/`↓` or `k`/`j` | move the selection, or scroll the details pane when it has focus |
+| `↑`/`↓` or `k`/`j` | move the tree selection, or the pane's cursor when the pane has focus |
 | `Page Up`/`Page Down` | move ten rows |
 | `Space` | fold or unfold the selected node |
 | `←` / `→` | close or open the selected node |
-| `Tab` (or `f`) | move between the tree and the details pane |
+| `Tab` (or `f`) | move between the tree and the details pane, and with it the cursor |
 | `r` | re-read the registry now |
 | `q` | quit |
+
+Exactly one pane shows the cursor — the inverse line — and it is the one with
+focus. `Tab` moves it rather than adding a second, so the highlight always marks
+what the arrow keys will act on.
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping

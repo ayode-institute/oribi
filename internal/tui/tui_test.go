@@ -292,6 +292,55 @@ func treeIndent(row string) int {
 // producer's record, and the job line shows all three.
 // TestSpaceFoldsAndTabMovesPanes pins the key split: Space acts on the tree, Tab
 // moves between the panes, and neither disturbs the other.
+// TestCursorFollowsTheFocusedPane pins that exactly one pane shows the cursor, and
+// that Tab moves it rather than adding a second one.
+func TestCursorFollowsTheFocusedPane(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta", "gamma"}}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	cursors := func(rows []string) int {
+		count := 0
+		for _, row := range rows {
+			count += strings.Count(row, selectStyle)
+		}
+		return count
+	}
+
+	rows := render()
+	if got := cursors(rows); got != 1 {
+		t.Fatalf("the tree pane must show exactly one cursor, got %d", got)
+	}
+	if !strings.Contains(rows[8], selectStyle) {
+		t.Fatalf("row 9 = %q, want the tree cursor", rows[8])
+	}
+
+	model.key("tab") // move to the details pane
+	rows = render()
+	if got := cursors(rows); got != 1 {
+		t.Fatalf("the pane must take over the cursor, not add a second: got %d", got)
+	}
+	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "alpha") {
+		t.Fatalf("row 9 = %q, want the pane cursor on the first line", rows[8])
+	}
+
+	model.key("down")
+	rows = render()
+	if !strings.Contains(rows[9], "beta") || !strings.Contains(rows[9], selectStyle) {
+		t.Fatalf("row 10 = %q, want the pane cursor on the second line", rows[9])
+	}
+	if strings.Contains(rows[8], "alpha") && strings.Contains(rows[8], selectStyle) {
+		t.Fatal("only the cursor line may be inverse")
+	}
+
+	model.key("tab") // back to the tree
+	rows = render()
+	if !strings.Contains(rows[8], selectStyle) {
+		t.Fatalf("row 9 = %q, want the tree cursor back", rows[8])
+	}
+}
+
 func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
 	model := treeModel()
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false) // fills the tree
