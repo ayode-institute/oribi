@@ -519,7 +519,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.DetailFocus {
 		focus = "details"
 	}
-	lines = append(lines, line("·=no sample | ↑/↓ move · Tab fold · ←/→ · f ("+focus+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ · Tab ("+focus+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

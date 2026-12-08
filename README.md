@@ -273,12 +273,12 @@ band** that never scrolls, the live instances below it, and the selected
 instance's record beside them.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus · read 01:07:27 UTC                                                                                                    
+ORIBI · root: /tmp/opencode/oribi-corpus · read 02:04:01 UTC                                                                                                    
 CPU     [warming up                                                          ] | /       [ 39.0% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.8% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 87.0% █████████████████████████████████████████████████|███░░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 436/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
-Load 3.4/2.3/2.3 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
+Memory  [ 24.2% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.3% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
+Swap    [ 82.3% █████████████████████████████████████████████████|░░░░░|░░░░░] | /tmp    [ 54.1% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
+Processes 444/1000 (5s)   [·················································▄] | Disk    [Unavailable                                                          ]
+Load 3.1/3.7/3.1 /16 (5s) [·················································▂] | Disk unavailable          [···················································]
 Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 3 dead · 1 unmeasured                        
 VERDICT     IDLE    STATE       KEY                                            | SELECTED DETAILS                                                               
 working     5s      tool_input  blesbok-00000002                               | issue     ayode-institute/blesbok#2                                            
@@ -302,7 +302,7 @@ dead        -       -           blesbok-00000008                               |
   ▾ Klipspringer  (no session recorded)                                        | message   turns=1 bytes=1000 parts{reasoning=1}                                
     Blesbok  - · dead · idle -                                                 | session   ready                                                                
 dead        1h0m0s  idle        blesbok-00000011                               | tools     bash phase=input callId=call_corpus inputCharsSoFar=2216             
-·=no sample | ↑/↓ move · Tab fold · ←/→ · f (tree) · q quit                                                                                                     
+·=no sample | ↑/↓ move · Space fold · ←/→ · Tab (tree) · q quit                                                                                                 
 ```
 
 | Row | Left pane | Right pane |
@@ -356,9 +356,9 @@ reads `Unavailable`, never `0%`.
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the selection, or scroll the details pane when it has focus |
 | `Page Up`/`Page Down` | move ten rows |
-| `Tab` | fold or unfold the selected node |
+| `Space` | fold or unfold the selected node |
 | `←` / `→` | close or open the selected node |
-| `f` | switch focus between the tree and the details pane |
+| `Tab` (or `f`) | move between the tree and the details pane |
 | `r` | re-read the registry now |
 | `q` | quit |
 
@@ -369,7 +369,7 @@ the selection marker.
 ## The job tree
 
 Each live instance is a **job line**, and under it are the three producers that
-recorded it — every level folded with `Tab`:
+recorded it — every level foldable with `Space`:
 
 ```
 working     5s      tool_input  blesbok-00000002

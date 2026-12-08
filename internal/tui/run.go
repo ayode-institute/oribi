@@ -184,13 +184,13 @@ func (m *Model) key(pressed string) bool {
 				m.Selected = 0
 			}
 		}
-	case "tab":
+	case "toggle":
 		m.fold(m.SelectedID())
 	case "left":
 		m.setOpen(m.SelectedID(), false)
 	case "right":
 		m.setOpen(m.SelectedID(), true)
-	case "focus":
+	case "tab", "focus":
 		m.DetailFocus = !m.DetailFocus
 	case "home":
 		if m.DetailFocus {

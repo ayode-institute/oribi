@@ -290,6 +290,32 @@ func treeIndent(row string) int {
 
 // TestPaneFollowsTheSelectedProducer pins that selecting a producer shows that
 // producer's record, and the job line shows all three.
+// TestSpaceFoldsAndTabMovesPanes pins the key split: Space acts on the tree, Tab
+// moves between the panes, and neither disturbs the other.
+func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
+	model := treeModel()
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false) // fills the tree
+	model.Selected = 2                                                      // the Klipspringer line
+
+	if !model.key("toggle") {
+		t.Fatal("Space must not quit")
+	}
+	if !model.Closed["klipspringer:job-1"] {
+		t.Fatal("Space must fold the selected node")
+	}
+
+	focus := model.DetailFocus
+	if !model.key("tab") {
+		t.Fatal("Tab must not quit")
+	}
+	if model.DetailFocus == focus {
+		t.Fatal("Tab must move between the panes")
+	}
+	if !model.Closed["klipspringer:job-1"] {
+		t.Fatal("moving panes must not alter the tree")
+	}
+}
+
 func TestPaneFollowsTheSelectedProducer(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{
