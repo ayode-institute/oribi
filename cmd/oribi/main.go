@@ -195,6 +195,7 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		instance.Step = row.Step
 		instance.Instance = row.Instance
 		instance.State = string(row.State)
+		instance.SessionID = row.SessionID
 		instance.Idle = decide.Idleness(row.IdleMs)
 		instance.LastProgress = row.LastProgressAt
 		since := row.Progress()
@@ -315,7 +316,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 // runTUI hands the live view to the terminal, refreshing it on the interval.
 func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
-	var current liveState
+	current := liveState{}
 	refresh := func() ([]tui.Row, time.Time, string) {
 		current = readLive(root)
 		readAt := time.Now().UTC()
@@ -326,7 +327,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, current.recordsOf, interval, noColour)
+	return tui.Run(model, refresh, recordsFunc(&current), interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -466,6 +467,16 @@ func (s liveState) rowsOf() []tui.Row {
 	return rows
 }
 
+// recordsFunc binds the record reader to the state a refresh replaces.
+//
+// A method value will not do: x.M evaluates and saves its receiver, so
+// `current.recordsOf` bound before the first read would answer from the zero state
+// for the life of the view and the pane would stay empty. A closure reads the
+// variable at call time.
+func recordsFunc(current *liveState) tui.Details {
+	return func(key string) tui.Record { return current.recordsOf(key) }
+}
+
 // recordsOf renders the selected job's records: one per producer, plus the whole
 // of them. Only the selected row is ever asked for.
 func (s liveState) recordsOf(key string) tui.Record {
@@ -537,6 +548,11 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		process.PID, process.Alive, mebibytes(process.RSSBytes), process.CPUTicks, process.OpenFiles))
 	lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
 		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
+	if instance.SessionID != "" {
+		// The runtime Klipspringer launched, named by the session the gateway is
+		// speaking to. The registry carries the session, not the runtime version.
+		lines = append(lines, "opencode  "+instance.SessionID)
+	}
 	if process.Run != "" {
 		// The supervisor's run key names Klipspringer's raw evidence directory, not
 		// an address in this registry: leaves are issue-addressed and runs are not.

@@ -55,6 +55,9 @@ type Instance struct {
 	Model string `json:"model,omitempty"`
 	// Message is the message shape the writer recorded, not a measurement.
 	Message string `json:"message,omitempty"`
+	// SessionID is the OpenCode session the instance is speaking to, when the
+	// writer recorded one.
+	SessionID string `json:"sessionId,omitempty"`
 	// Process is the supervisor's view of the instance, when one published it.
 	// It is the only record a wedged agent cannot write for itself.
 	Process *Process `json:"process,omitempty"`
