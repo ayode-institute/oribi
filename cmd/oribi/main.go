@@ -854,7 +854,7 @@ func convergenceLine(leaf *registry.Leaf) string {
 			}
 		}
 	}
-	if rounds < 2 {
+	if rounds < 2 || latest == "approve" {
 		return ""
 	}
 	line := fmt.Sprintf("cycle     %d review rounds", rounds)
