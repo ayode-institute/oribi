@@ -649,8 +649,82 @@ func (s liveState) recordsOf(key string) tui.Record {
 	whole = append(whole, blesbok...)
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
+	suspension := ""
+	if instance.Verdict == render.SuspendedVerdict {
+		suspension = suspensionExplanation(leaf, instance)
+	}
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
-		Blesbok: blesbok, Collections: collections, RoleDescriptions: roleDescriptions(leaf)}
+		Blesbok: blesbok, Collections: collections, RoleDescriptions: roleDescriptions(leaf),
+		Suspension: suspension}
+}
+
+// suspensionExplanation states why a parked route left the live set: the run,
+// the step and agent that recorded the stop, how long the visit ran, and the
+// reason. An abandoned terminal records only "state is terminal"; the stop that
+// led into it carries the actual cause, so it is named too, and the archivist's
+// evidence is cited when the row names one.
+func suspensionExplanation(leaf *registry.Leaf, instance render.Instance) string {
+	if leaf == nil {
+		return ""
+	}
+	states, total, err := leaf.RouteStates(20)
+	if err != nil || total == 0 || len(states) == 0 {
+		// A legacy leaf has no route history; the instance still carries the
+		// verdict's reason, so say that rather than nothing.
+		if strings.TrimSpace(instance.Reason) == "" {
+			return ""
+		}
+		return fmt.Sprintf("The route stopped at %s (%s): %s.",
+			valueOr(instance.Step), valueOr(instance.Agent), instance.Reason)
+	}
+	row := states[0]
+	if row.Run == "" || row.Step == "" {
+		// The newest row is not the route row this instance was parked on; the
+		// instance's own fields still state the recorded reason.
+		return fmt.Sprintf("The route stopped at %s (%s): %s.",
+			valueOr(instance.Step), valueOr(instance.Agent), valueOr(instance.Reason))
+	}
+	var last *records.RouteState
+	// The negative terminal is the route state "abandoned"; its own row completes
+	// with "state is terminal", so the stop that led into it carries the cause.
+	if row.Terminal && row.To == "abandoned" {
+		for index := 1; index < len(states); index++ {
+			if states[index].Run != row.Run {
+				break
+			}
+			if outcome := states[index].Outcome; outcome == records.RouteStopped || outcome == records.RouteFailed {
+				last = &states[index]
+				break
+			}
+		}
+	}
+	var note strings.Builder
+	switch {
+	case last != nil:
+		fmt.Fprintf(&note, "Run %s reached the negative terminal %s at %s (%s) after %s. The last visit stopped at %s (%s) after %s: %s.",
+			row.Run, row.To, row.Step, valueOr(row.Agent), durationText(row.DurationMs),
+			last.Step, valueOr(last.Agent), durationText(last.DurationMs), last.Reason)
+	case row.Terminal:
+		fmt.Fprintf(&note, "Run %s reached the terminal %s at %s (%s) after %s: %s.",
+			row.Run, row.To, row.Step, valueOr(row.Agent), durationText(row.DurationMs), valueOr(row.Reason))
+	default:
+		fmt.Fprintf(&note, "Run %s stopped at %s (%s) after %s: %s.",
+			row.Run, row.Step, valueOr(row.Agent), durationText(row.DurationMs), valueOr(row.Reason))
+	}
+	if len(row.Evidence) > 0 {
+		fmt.Fprintf(&note, " Archive: %s.", row.Evidence[0])
+	}
+	note.WriteString(" A new run, or removing the _suspended link, acknowledges it.")
+	return note.String()
+}
+
+// durationText renders a route visit's duration for prose. A row that recorded
+// none says so rather than showing a zero that reads as instant.
+func durationText(milliseconds int64) string {
+	if milliseconds <= 0 {
+		return "an unrecorded time"
+	}
+	return (time.Duration(milliseconds) * time.Millisecond).Truncate(time.Second).String()
 }
 
 // roleDescriptions reads the purpose the run's agents configuration records for

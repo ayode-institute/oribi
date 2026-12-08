@@ -393,3 +393,45 @@ func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
 		}
 	}
 }
+
+// A suspended route states the run, step, agent, duration and reason that parked
+// it, not only the short verdict reason.
+func TestSuspensionExplanationNamesTheStoppedVisit(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@state",
+		`{"v":1,"ts":"2026-12-08T17:28:12Z","run":"20261208T140634Z-1fe0b951f41a031e","from":"fixing","to":"fixing","outcome":"stopped","reason":"reply refused: the reply contains no JSON object","step":"fixing-4","agent":"fixer","durationMs":228790,"seq":18,"terminal":false}`)
+	got := suspensionExplanation(leaf, render.Instance{})
+	for _, want := range []string{"Run 20261208T140634Z-1fe0b951f41a031e", "fixing-4", "fixer", "3m48s", "reply refused"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("explanation = %q, want %q", got, want)
+		}
+	}
+}
+
+// An abandoned terminal's own reason is "state is terminal". The stop that led
+// into it carries the cause, and the archivist's record is cited.
+func TestSuspensionExplanationUsesTheStopBeforeAnAbandonedTerminal(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@state",
+		`{"v":1,"ts":"2026-12-08T17:28:00Z","run":"run-1","from":"abandoned","to":"abandoned","outcome":"stopped","reason":"reply refused: the reply contains no JSON object","step":"abandoned-1","agent":"archivist","durationMs":27713,"seq":18,"terminal":false}`,
+		`{"v":1,"ts":"2026-12-08T17:29:00Z","run":"run-1","from":"abandoned","to":"abandoned","outcome":"completed","reason":"state is terminal","step":"abandoned-2","agent":"archivist","durationMs":88498,"seq":19,"terminal":true,"evidence":["/runs/run-1/steps/abandoned-2/work.abandoned.md"]}`)
+	got := suspensionExplanation(leaf, render.Instance{})
+	for _, want := range []string{"negative terminal abandoned", "abandoned-1", "reply refused", "work.abandoned.md", "28s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("explanation = %q, want %q", got, want)
+		}
+	}
+}
+
+// A legacy leaf has no @state, but the instance still carries the reason the
+// verdict recorded. The pane states it rather than showing no explanation.
+func TestSuspensionExplanationFallsBackToTheInstance(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	got := suspensionExplanation(leaf, render.Instance{
+		Step: "fixing-4", Agent: "fixer", Reason: "reply refused: the reply contains no JSON object"})
+	for _, want := range []string{"fixing-4", "fixer", "reply refused"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("explanation = %q, want %q", got, want)
+		}
+	}
+}

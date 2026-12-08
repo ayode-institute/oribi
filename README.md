@@ -442,14 +442,16 @@ when the operator acknowledges it — a resume or a new run clears the mark, as
 does removing the link.
 
 The records pane is split **vertically**. The left half is the record, line by
-line, with the cursor; the right half is a **static description** of the line the
+line, with the cursor; the right half is a **description** of the line the
 cursor is on. The description is chosen by the line's field label — its first
-word — and says what that field is, never what this instance's value happens to
-be, so it cannot be read as a second conclusion. The log strip is the pane's first
-line and has its own description; an indented continuation keeps the description
-of the section it continues; and a label the reader does not know is reported as
-having no description rather than given a plausible one. The column does not
-scroll: it always starts at the top of the pane.
+word — and says what that field is, not what most of this instance's values
+happen to be, so it cannot be read as a second conclusion. The log strip is the
+pane's first line and has its own description; an indented continuation keeps the
+description of the section it continues; and a label the reader does not know is
+reported as having no description rather than given a plausible one. The column
+does not scroll: it always starts at the top of the pane. Two paragraphs add one
+instance fact each, both described below: the purpose of a role the selected line
+names, and why a suspended job is parked.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -458,6 +460,14 @@ from the configuration the run's planning receipt records, so it is the purpose
 of the configuration the run was planned with. A run that recorded no
 configuration, or a configuration that carries no `description`, shows the
 field's gloss alone.
+
+A **suspended** job carries a paragraph of its own, whichever line is selected:
+`Why this job is suspended:` followed by the run, the step and agent that
+recorded the stop, the visit's duration and its reason. An abandoned terminal
+writes only `state is terminal` as its reason, so the stop that led into it is
+named instead, together with the archivist's evidence path when the row names
+one. The note ends with how the job is acknowledged: a new run, or removing the
+`_suspended` link.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower

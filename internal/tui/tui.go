@@ -155,6 +155,11 @@ type Record struct {
 	// description column: absent when the run recorded no configuration, or the
 	// configuration carries no purpose for that role.
 	RoleDescriptions map[string]string
+	// Suspension is why a parked route is suspended: the run, the step and agent
+	// that stopped it, the duration, the recorded reason and the archive when the
+	// route reached the negative terminal. It belongs to the job, so the pane shows
+	// it whichever line is selected. Empty for a route that is not suspended.
+	Suspension string
 }
 
 // Row is one live instance: the job line the tree is rooted at.
@@ -568,6 +573,13 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 		text = detailDescription(label)
 	}
 	lines := wrapWords(text, width)
+	// A suspended job is parked until the operator acts on it. The reason belongs
+	// to the job, not to the line under the cursor, so the pane states it whichever
+	// line is selected.
+	if note := strings.TrimSpace(m.Records.Suspension); note != "" {
+		lines = append(lines, "")
+		lines = append(lines, wrapWords("Why this job is suspended: "+note, width)...)
+	}
 	// A line about a role carries the purpose the run's agents configuration
 	// records for it, below the field's own gloss.
 	if role := m.selectedRole(details, label); role != "" {

@@ -1409,3 +1409,26 @@ func TestDescriptionReadsAPaddedHistorySpan(t *testing.T) {
 		t.Fatalf("selectedRole = %q, want the padded row's agent", got)
 	}
 }
+
+// A suspended job is parked until the operator acts, so the pane says why it is
+// suspended whichever line the cursor is on: here the leaf line, not the verdict.
+func TestDescriptionExplainsWhyASuspendedJobIsParked(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole: []string{
+			"verdict   suspended (reply refused: the reply contains no JSON object)",
+			"leaf      proj/00/00/00/01/proj-00000001",
+		},
+		Suspension: "Run run-1 stopped at fixing-4 (fixer) after 3m49s: reply refused: the reply contains no JSON object.",
+	}
+	model.Focus = FocusDetails
+	model.DetailCursor = 2 // the leaf line
+	got := model.Render(200, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(got, "Why this job is suspended") || !strings.Contains(got, "fixing-4") {
+		t.Fatalf("suspension reason missing: %q", got)
+	}
+	model.Records.Suspension = ""
+	if strings.Contains(model.Render(200, 30, sampleStats(), &hostSampler{}, time.Now(), false), "Why this job is suspended") {
+		t.Fatal("a running job must not carry a suspension reason")
+	}
+}
