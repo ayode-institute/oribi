@@ -24,8 +24,11 @@ package tui
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 const (
@@ -185,6 +188,23 @@ type Record struct {
 	HistoryLogs []string
 }
 
+// HistoryStat is one past instance's measured metrics. Cost is absent when no
+// store recorded one; token counts come from the raw gateway journal and tool
+// calls from the run telemetry.
+type HistoryStat struct {
+	Start           time.Time
+	End             time.Time
+	Running         bool
+	Wall            time.Duration
+	CostUSD         *float64
+	InputTokens     int64
+	CachedTokens    int64
+	OutputTokens    int64
+	ReasoningTokens int64
+	ToolCalls       int
+	Err             string
+}
+
 // Row is one live instance: the job line the tree is rooted at.
 type Row struct {
 	Key     string
@@ -242,6 +262,12 @@ type Model struct {
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
 	Records Record
+	// HistoryStat is the selected history instance's metrics, and
+	// HistoryStatInstance is the instance it describes. Pending is set while a
+	// read is in flight. The block is shown only when the selected row matches.
+	HistoryStat         *HistoryStat
+	HistoryStatInstance string
+	HistoryStatPending  bool
 	// Selected is the index of the highlighted row.
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the two panes.
@@ -607,6 +633,19 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 		lines = append(lines, "")
 		lines = append(lines, wrapWords("Why this job is suspended: "+note, width)...)
 	}
+	// A selected history row carries the instance's measured metrics. The
+	// block is keyed by instance, so moving to another line cannot attribute
+	// one visit's numbers to another.
+	if instance := m.selectedHistoryInstance(); instance != "" {
+		switch {
+		case m.HistoryStat != nil && m.HistoryStatInstance == instance:
+			lines = append(lines, "")
+			lines = append(lines, historyStatLines(*m.HistoryStat, width)...)
+		case m.HistoryStatPending && m.HistoryStatInstance == instance:
+			lines = append(lines, "")
+			lines = append(lines, wrapWords("Reading instance metrics…", width)...)
+		}
+	}
 	// A line about a role carries the purpose the run's agents configuration
 	// records for it, below the field's own gloss.
 	if role := m.selectedRole(details, label); role != "" {
@@ -616,6 +655,98 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 		}
 	}
 	return lines
+}
+
+// historyStatLines renders the metric block for one instance. Labels are left
+// aligned and values right aligned to a common cell, matching the log tables.
+func historyStatLines(stat HistoryStat, width int) []string {
+	if stat.Err != "" {
+		return wrapWords("Instance metrics unavailable: "+stat.Err, width)
+	}
+	const labelWidth = 18
+	valueWidth := width - labelWidth - 1
+	if valueWidth < 12 {
+		valueWidth = 12
+	}
+	if valueWidth > 18 {
+		valueWidth = 18
+	}
+	start, end := "—", "—"
+	if !stat.Start.IsZero() {
+		start = stat.Start.UTC().Format("20060102T15:04:05Z")
+	}
+	switch {
+	case stat.Running:
+		end = "running"
+	case !stat.End.IsZero():
+		end = stat.End.UTC().Format("20060102T15:04:05Z")
+	}
+	cost := "—"
+	if stat.CostUSD != nil {
+		cost = fmt.Sprintf("$%.2f", *stat.CostUSD)
+	}
+	cacheRate := "—"
+	if stat.InputTokens > 0 {
+		cacheRate = fmt.Sprintf("%d%%", (stat.CachedTokens*100+stat.InputTokens/2)/stat.InputTokens)
+	}
+	rows := []struct{ label, value string }{
+		{"Start time", start},
+		{"End time", end},
+		{"Wall time", historyWall(stat.Wall)},
+		{"Cost", cost},
+		{"Input tokens", commas(stat.InputTokens)},
+		{"Cached tokens", commas(stat.CachedTokens)},
+		{"Cache rate", cacheRate},
+		{"Output tokens", commas(stat.OutputTokens)},
+		{"Reasoning tokens", commas(stat.ReasoningTokens)},
+		{"Tool calls", commas(int64(stat.ToolCalls))},
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, textwidth.PadRight(row.label+":", labelWidth)+textwidth.PadLeft(row.value, valueWidth))
+	}
+	return out
+}
+
+// historyWall renders a wall time in the metric block's unit form.
+func historyWall(d time.Duration) string {
+	total := int64(d / time.Second)
+	if total < 0 {
+		total = 0
+	}
+	days := total / 86400
+	hours := (total % 86400) / 3600
+	minutes := (total % 3600) / 60
+	seconds := total % 60
+	parts := []string{}
+	if days > 0 {
+		parts = append(parts, fmt.Sprintf("%dd", days))
+	}
+	if hours > 0 || days > 0 {
+		parts = append(parts, fmt.Sprintf("%dh", hours))
+	}
+	parts = append(parts, fmt.Sprintf("%dm", minutes), fmt.Sprintf("%ds", seconds))
+	return strings.Join(parts, " ")
+}
+
+// commas groups a non-negative count in threes.
+func commas(value int64) string {
+	text := strconv.FormatInt(value, 10)
+	negative := strings.HasPrefix(text, "-")
+	if negative {
+		text = text[1:]
+	}
+	var out strings.Builder
+	for index, digit := range text {
+		if index > 0 && (len(text)-index)%3 == 0 {
+			out.WriteByte(',')
+		}
+		out.WriteRune(digit)
+	}
+	if negative {
+		return "-" + out.String()
+	}
+	return out.String()
 }
 
 // selectedHistoryInstance names the instance a selected history span records.

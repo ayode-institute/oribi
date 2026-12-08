@@ -382,10 +382,12 @@ type SessionSpan struct {
 	StartedAt   string
 	Stopped     bool
 	StopReason  string
+	StoppedAt   string
 	ExitCode    int
 	WallMs      int64
 	TreeKilled  string
 	LogFailures int64
+	SessionID   string
 	// Storage is the ready row's storage geometry. It names the run's log
 	// directory, which is where the per-instance telemetry lives; a legacy row
 	// without it has no history log to read.
@@ -442,10 +444,12 @@ func (l *Leaf) Sessions(limit int) ([]SessionSpan, int, error) {
 				span.Run = decoded.Run
 				span.PID = decoded.PID
 				span.StartedAt = decoded.Timestamp()
+				span.SessionID = decoded.SessionID
 				span.Storage = decoded.Storage
 			}
 		case records.SessionStop:
 			span.Stopped = true
+			span.StoppedAt = decoded.Timestamp()
 			span.StopReason = decoded.Reason
 			span.ExitCode = decoded.ExitCode
 			span.WallMs = decoded.WallMs

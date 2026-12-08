@@ -442,6 +442,7 @@ type Session struct {
 	EnvNames          []string `json:"envNames,omitempty"`
 	SassabyRoot       string   `json:"sassabyRoot,omitempty"`
 	Storage           *Storage `json:"storage,omitempty"`
+	SessionID         string   `json:"sessionId,omitempty"`
 
 	// stop-row detail
 	Reason      string `json:"reason,omitempty"`

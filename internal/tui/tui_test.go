@@ -1503,3 +1503,64 @@ func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
 		t.Fatalf("the header changed the log to %q", model.LogName)
 	}
 }
+
+// The metric block is a table: every value ends at the same cell, and the
+// counts use the units the right pane states.
+func TestHistoryStatBlockAlignsValues(t *testing.T) {
+	cost := 12.34
+	start := time.Date(2026, 12, 8, 12, 34, 56, 0, time.UTC)
+	stat := HistoryStat{
+		Start: start, End: start.Add(12*time.Hour + 34*time.Minute + 12*time.Second),
+		Wall: 12*time.Hour + 34*time.Minute + 12*time.Second, CostUSD: &cost,
+		InputTokens: 1000, CachedTokens: 10, OutputTokens: 0, ReasoningTokens: 1234567, ToolCalls: 15,
+	}
+	lines := historyStatLines(stat, 70)
+	want := []string{
+		"Start time:", "End time:", "Wall time:", "Cost:", "Input tokens:",
+		"Cached tokens:", "Cache rate:", "Output tokens:", "Reasoning tokens:", "Tool calls:",
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("lines = %d, want %d: %q", len(lines), len(want), lines)
+	}
+	for index, line := range lines {
+		if !strings.Contains(line, want[index]) {
+			t.Fatalf("line %d = %q, want label %q", index, line, want[index])
+		}
+		if displayWidth(line) != 36 {
+			t.Fatalf("line %d = %q, width %d, want the 36-column table", index, line, displayWidth(line))
+		}
+	}
+	for index, suffix := range map[int]string{
+		0: "20261208T12:34:56Z", 1: "20261209T01:09:08Z", 2: "12h 34m 12s",
+		3: "$12.34", 4: "1,000", 5: "10", 6: "1%", 7: "0", 8: "1,234,567", 9: "15",
+	} {
+		if !strings.HasSuffix(lines[index], suffix) {
+			t.Fatalf("line %d = %q, want suffix %q", index, lines[index], suffix)
+		}
+	}
+}
+
+// Selecting a history row puts the selected instance's metrics in the right
+// pane, not another instance's.
+func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
+	instance := "202309s795644Z-2639607-fixer"
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"history   1 instance(s), newest first",
+		"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
+	}}
+	model.HistoryStat = &HistoryStat{InputTokens: 12456, CachedTokens: 12, ToolCalls: 15}
+	model.HistoryStatInstance = instance
+	model.DetailCursor = 2
+	got := model.Render(220, 40, sampleStats(), &hostSampler{}, time.Now(), false)
+	for _, want := range []string{"Start time:", "Input tokens:", "12,456", "Tool calls:"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("description lacks %q", want)
+		}
+	}
+	// A different selected row must not inherit these numbers.
+	model.DetailCursor = 1
+	if got := model.Render(220, 40, sampleStats(), &hostSampler{}, time.Now(), false); strings.Contains(got, "12,456") {
+		t.Fatal("the header inherited the history row's metrics")
+	}
+}

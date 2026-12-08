@@ -34,6 +34,9 @@ type Refresh func() (rows []Row, readAt time.Time, failure string)
 // of several would report an order no writer produced.
 type Logs func(key, collection string) []string
 
+// Stats reads one past instance's measured metrics for the selected history row.
+type Stats func(key, instance string) HistoryStat
+
 // Details reads one instance's records for the pane.
 //
 // It is called for the SELECTION only — once when the view starts, and again
@@ -46,7 +49,7 @@ type Details func(key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, logs Logs, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -86,6 +89,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 	logCached := map[string][]string{}
 	logWanted := ""
 	logReads := make(chan logMsg, 1)
+	// History metrics are read only for the selected row, so a long history does
+	// not parse every instance journal on refresh.
+	statCached := map[string]HistoryStat{}
+	statWanted := ""
+	statReads := make(chan statMsg, 1)
 
 	request := func() {
 		if fetching {
@@ -123,6 +131,31 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 		logWanted = id
 		model.LogPending = true
 		go func(id, key, collection string) { logReads <- logMsg{id: id, lines: logs(key, collection)} }(id, key, collection)
+	}
+
+	wantStat := func(instance string) {
+		if historyStats == nil || instance == "" {
+			return
+		}
+		key := model.SelectedKey()
+		if key == "" {
+			return
+		}
+		id := key + "\x00" + instance
+		if cached, known := statCached[id]; known {
+			model.HistoryStat, model.HistoryStatInstance = &cached, instance
+			model.HistoryStatPending = false
+			return
+		}
+		if id == statWanted {
+			return
+		}
+		statWanted = id
+		model.HistoryStat, model.HistoryStatInstance = nil, instance
+		model.HistoryStatPending = true
+		go func(id, key, instance string) {
+			statReads <- statMsg{id: id, stat: historyStats(key, instance)}
+		}(id, key, instance)
 	}
 
 	wantRecord := func() {
@@ -186,6 +219,16 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				model.Log = msg.lines
 				model.LogPending = false
 			}
+		case msg := <-statReads:
+			statCached[msg.id] = msg.stat
+			if msg.id == statWanted {
+				statWanted = ""
+			}
+			if msg.id == model.SelectedKey()+"\x00"+model.HistoryStatInstance {
+				stat := msg.stat
+				model.HistoryStat = &stat
+				model.HistoryStatPending = false
+			}
 		case msg := <-records:
 			cached[msg.key] = msg.record
 			if msg.key == wanted {
@@ -213,6 +256,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 				if model.adoptHistoryLog() {
 					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 				}
+				if instance := model.selectedHistoryInstance(); instance != "" {
+					wantStat(instance)
+				}
 				wantLog()
 			}
 		case <-refreshTicker.C:
@@ -237,13 +283,18 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, interval tim
 			if model.adoptHistoryLog() {
 				model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 			}
+			if instance := model.selectedHistoryInstance(); instance != "" {
+				wantStat(instance)
+			}
 			switch {
 			case key == "refresh":
 				request()
 			case model.SelectedKey() != wasKey:
 				// Another job is another set of rows, so the log cursor and scroll
-				// start over rather than pointing into a list that is gone.
+				// start over rather than pointing into a list that is gone. The
+				// metrics belong to the old job's instance and are cleared too.
 				model.LogCursor, model.LogOffset = 0, 0
+				model.HistoryStat, model.HistoryStatInstance, model.HistoryStatPending = nil, "", false
 				wantRecord()
 				wantLog()
 			case model.LogName != wasLog:
@@ -271,6 +322,12 @@ type snapshotMsg struct {
 type logMsg struct {
 	id    string
 	lines []string
+}
+
+// statMsg is one completed history-stat read.
+type statMsg struct {
+	id   string
+	stat HistoryStat
 }
 
 // recordMsg is one completed record read.

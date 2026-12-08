@@ -381,7 +381,7 @@ legacy leaves that still carry `@liveness`/`@supervision`.
 `--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
 band** that never scrolls, the live instances below it, and the selected
 instance's record beside them. The record pane is itself split: the record line
-by line on the left, and a static description of the selected line on the right.
+by line on the left, and a description of the selected line on the right.
 
 ```
 ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:12:16 UTC                                                                                           
@@ -449,9 +449,10 @@ happen to be, so it cannot be read as a second conclusion. The log strip is the
 pane's first line and has its own description; an indented continuation keeps the
 description of the section it continues; and a label the reader does not know is
 reported as having no description rather than given a plausible one. The column
-does not scroll: it always starts at the top of the pane. Two paragraphs add one
-instance fact each, both described below: the purpose of a role the selected line
-names, and why a suspended job is parked.
+does not scroll: it always starts at the top of the pane. Three paragraphs add one
+instance fact each, all described below: the purpose of a role the selected line
+names, why a suspended job is parked, and the measured metrics of a selected
+history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -616,6 +617,15 @@ telemetry by that instance id. The log is not a LOGS-strip entry: it belongs to
 the row, not to the leaf's collections, and the pane's title names it. It is the
 agent's log, not the archivist's report, so the pane keeps its newest-first
 order. A legacy instance whose ready row records no storage has no log to read.
+
+The selected history row also adds the instance's **measured metrics** to the
+right pane: start, end and wall time, cost, input, cached, output and reasoning
+tokens, cache rate (cached / input) and tool calls. Tokens are summed from the
+measured provider attempts in the gateway journal; cost uses the provider's
+published per-token price for those attempts (the journal does not record the
+price at attempt time), and is shown as `—` when any attempt has no price, never
+as an invented zero. A stopped instance's end is its
+stop row; a running one says `running`.
 
 **Hartebeest writes `@state`**, so that level carries the current route state
 and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level

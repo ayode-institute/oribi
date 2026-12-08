@@ -451,7 +451,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), interval, noColour)
+	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -587,6 +587,26 @@ func (s liveState) rowsOf() []tui.Row {
 // reason recordsFunc exists: a method value would capture a copy.
 func logsFunc(current *liveState) tui.Logs {
 	return func(key, producer string) []string { return current.logsOf(key, producer) }
+}
+
+// statsFunc binds the per-instance metric read to the state a refresh replaces.
+func statsFunc(current *liveState) tui.Stats {
+	return func(key, instance string) tui.HistoryStat {
+		leaf := current.leaves[key]
+		if leaf == nil {
+			return tui.HistoryStat{Err: "the leaf is no longer selected"}
+		}
+		stat, err := leaf.HistoryStat(instance)
+		if err != nil {
+			return tui.HistoryStat{Err: err.Error()}
+		}
+		return tui.HistoryStat{
+			Start: stat.Start, End: stat.End, Running: stat.Running, Wall: stat.Wall,
+			CostUSD: stat.CostUSD, InputTokens: stat.InputTokens, CachedTokens: stat.CachedTokens,
+			OutputTokens: stat.OutputTokens, ReasoningTokens: stat.ReasoningTokens,
+			ToolCalls: stat.ToolCalls,
+		}
+	}
 }
 
 // recordsFunc binds the record reader to the state a refresh replaces.
