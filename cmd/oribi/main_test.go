@@ -121,7 +121,7 @@ func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
 		From: "plan-reviewed", To: "plan-reviewed",
 		Outcome: records.RouteStopped, Reason: "route execution refused", Terminal: false,
 	}
-	instance, parked := suspendedInstance("proj-00000001", row)
+	instance, parked := suspendedInstance("proj-00000001", row, nil)
 	if !parked {
 		t.Fatal("a stopped, non-terminal row was not parked")
 	}
@@ -135,7 +135,7 @@ func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
 	terminal, parked := suspendedInstance("proj-00000001", &records.RouteState{
 		Common: records.Common{Issue: "proj#1"}, To: "abandoned",
 		Outcome: records.RouteCompleted, Terminal: true,
-	})
+	}, nil)
 	if !parked || terminal.Verdict != render.SuspendedVerdict || terminal.State != "abandoned" {
 		t.Fatalf("an abandoned terminal was not parked: %+v %t", terminal, parked)
 	}
@@ -143,18 +143,18 @@ func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
 		"no row":  nil,
 		"resumed": {Outcome: records.RouteCompleted},
 	} {
-		if _, parked := suspendedInstance("proj-00000001", stale); parked {
+		if _, parked := suspendedInstance("proj-00000001", stale, nil); parked {
 			t.Fatalf("%s: a stale index entry was parked", name)
 		}
 	}
 	done, ok := succeededInstance("proj-00000001", &records.RouteState{
 		Common: records.Common{Issue: "proj#1"}, To: "delivered",
 		Outcome: records.RouteCompleted, Terminal: true,
-	})
+	}, nil)
 	if !ok || done.Verdict != render.SucceededVerdict || done.State != "delivered" {
 		t.Fatalf("a completed terminal was not succeeded: %+v %t", done, ok)
 	}
-	if _, ok := succeededInstance("proj-00000001", &records.RouteState{Outcome: records.RouteCompleted}); ok {
+	if _, ok := succeededInstance("proj-00000001", &records.RouteState{Outcome: records.RouteCompleted}, nil); ok {
 		t.Fatal("a non-terminal completion was reported as succeeded")
 	}
 }
@@ -298,5 +298,65 @@ func TestHistoryWallAlignsTheUnitsWithHours(t *testing.T) {
 	}
 	if !strings.Contains(first, "1h 1m 1s") || !strings.Contains(second, "0h 1m 1s") {
 		t.Fatalf("hour walls = %q / %q", first, second)
+	}
+}
+
+func writeCollection(t *testing.T, leafDir, name string, rows ...string) {
+	t.Helper()
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Join(rows, "\n") + "\n" +
+		`{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(leafDir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The process table is optional; the history is not. A finished route with no
+// supervision row still shows every instance that worked the issue.
+func TestKlipspringerRecordKeepsHistoryWithoutSupervision(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@session",
+		`{"v":1,"ts":"2026-12-08T15:00:00Z","kind":"ready","instance":"inst-1","agent":"fixer","step":"fixing-1"}`,
+		`{"v":1,"ts":"2026-12-08T15:05:00Z","kind":"stop","instance":"inst-1","reason":"shutdown","wallMs":300000}`)
+	lines := klipspringerRecord(leaf, render.Instance{Key: "proj-00000001", Instance: "inst-1",
+		Agent: "fixer", Step: "fixing-2"})
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "process   (no @supervision row)") {
+		t.Fatalf("record = %q, want the absent process stated", joined)
+	}
+	if !strings.Contains(joined, "history   1 instance(s), newest first") || !strings.Contains(joined, "fixing-1") {
+		t.Fatalf("record = %q, want the history below the process", joined)
+	}
+}
+
+// A finished route keeps the last supervision the leaf recorded: the process
+// table is part of the record, not a live-only measurement.
+func TestFinishedInstanceCarriesTheLastSupervision(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@supervision",
+		`{"v":1,"ts":"2026-12-08T15:00:00Z","alive":false,"pid":4242,"agent":"fixer",`+
+			`"step":"fixing-2","instance":"inst-2","rssBytes":1048576,"cpuTicks":100,`+
+			`"openFiles":7,"lastJournalSeq":11,"lastJournalAgeMs":3000}`)
+	row := &records.RouteState{Common: records.Common{Issue: "proj#1"}, To: "fixing",
+		Outcome: records.RouteStopped, Terminal: false}
+	instance, parked := suspendedInstance("proj-00000001", row, leaf)
+	if !parked || instance.Process == nil || instance.Process.PID != 4242 || instance.Process.Alive {
+		t.Fatalf("instance = %+v", instance)
+	}
+}
+
+// A finished route's last instance completed without a stop row; it is the last
+// instance, not a running one.
+func TestHistoryMarksTheLastInstanceOfAFinishedRoute(t *testing.T) {
+	spans := []registry.SessionSpan{{Step: "abandoned-2", Agent: "archivist", Instance: "inst-2"}}
+	finished := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: render.SuspendedVerdict})
+	if !strings.Contains(finished[1], "last instance") || strings.Contains(finished[1], "running") {
+		t.Fatalf("finished row = %q", finished[1])
+	}
+	live := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: "working"})
+	if !strings.Contains(live[1], "running") {
+		t.Fatalf("live row = %q", live[1])
 	}
 }

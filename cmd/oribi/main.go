@@ -237,19 +237,29 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		instance.Message = row.Message.String()
 	}
 	if supervision := decision.Supervision; supervision != nil {
-		process := render.Process{
-			PID: supervision.PID, RSSBytes: supervision.RSSBytes, CPUTicks: supervision.CPUTicks,
-			OpenFiles: supervision.OpenFiles, JournalSeq: supervision.LastJournalSeq,
-			JournalAgeMs: supervision.LastJournalAgeMs, Agent: supervision.Agent,
-			Step: supervision.Step, Instance: supervision.Instance, Issue: supervision.Issue,
-			Run: supervision.Run,
-		}
-		if supervision.Alive != nil {
-			process.Alive = *supervision.Alive
-		}
-		instance.Process = &process
+		instance.Process = processOf(supervision)
 	}
 	return instance
+}
+
+// processOf renders the supervisor's row as the process table the pane shows.
+// It is shared with the finished indexes, whose rows have no live liveness but
+// still carry the last supervision the leaf recorded.
+func processOf(supervision *records.Supervision) *render.Process {
+	if supervision == nil {
+		return nil
+	}
+	process := &render.Process{
+		PID: supervision.PID, RSSBytes: supervision.RSSBytes, CPUTicks: supervision.CPUTicks,
+		OpenFiles: supervision.OpenFiles, JournalSeq: supervision.LastJournalSeq,
+		JournalAgeMs: supervision.LastJournalAgeMs, Agent: supervision.Agent,
+		Step: supervision.Step, Instance: supervision.Instance, Issue: supervision.Issue,
+		Run: supervision.Run,
+	}
+	if supervision.Alive != nil {
+		process.Alive = *supervision.Alive
+	}
+	return process
 }
 
 func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, error) {
@@ -299,7 +309,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		if err != nil {
 			continue
 		}
-		instance, parked := suspendedInstance(link.Key, row)
+		instance, parked := suspendedInstance(link.Key, row, link.Leaf)
 		if !parked {
 			continue
 		}
@@ -315,7 +325,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		if err != nil {
 			continue
 		}
-		instance, done := succeededInstance(link.Key, row)
+		instance, done := succeededInstance(link.Key, row, link.Leaf)
 		if !done {
 			continue
 		}
@@ -329,31 +339,38 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 // suspendedInstance renders a route that left the live set into the attention
 // bucket: a stop, or the machine's negative terminal. A non-terminal completion
 // means the run resumed, so the index entry is stale.
-func suspendedInstance(key string, row *records.RouteState) (render.Instance, bool) {
+func suspendedInstance(key string, row *records.RouteState, leaf *registry.Leaf) (render.Instance, bool) {
 	if row == nil || (row.Outcome != records.RouteStopped && !row.Terminal) {
 		return render.Instance{}, false
 	}
-	return finishedInstance(key, row, render.SuspendedVerdict), true
+	return finishedInstance(key, row, render.SuspendedVerdict, leaf), true
 }
 
 // succeededInstance renders a route that reached a terminal into the completed
 // bucket. A non-terminal newest row means the run resumed; the entry is stale.
-func succeededInstance(key string, row *records.RouteState) (render.Instance, bool) {
+func succeededInstance(key string, row *records.RouteState, leaf *registry.Leaf) (render.Instance, bool) {
 	if row == nil || !row.Terminal {
 		return render.Instance{}, false
 	}
-	return finishedInstance(key, row, render.SucceededVerdict), true
+	return finishedInstance(key, row, render.SucceededVerdict, leaf), true
 }
 
 // finishedInstance is the board row for a route that left the live set. The
 // state is the row's `to`: the parked state for a stop, the terminal for a
-// completion.
-func finishedInstance(key string, row *records.RouteState, verdict string) render.Instance {
-	return render.Instance{
+// completion. The leaf still holds the last supervision the writer recorded, so
+// the process table stays part of the record; it is not a live-only measurement.
+func finishedInstance(key string, row *records.RouteState, verdict string, leaf *registry.Leaf) render.Instance {
+	instance := render.Instance{
 		Key: key, Issue: string(row.Issue), Verdict: verdict,
 		Reason: row.Reason, State: row.To, Agent: row.Agent, Step: row.Step,
 		Instance: row.Instance, Idle: "-", LastProgress: row.Timestamp(),
 	}
+	if leaf != nil {
+		if current, err := leaf.Current(); err == nil && current.Supervision != nil {
+			instance.Process = processOf(current.Supervision)
+		}
+	}
+	return instance
 }
 
 func liveCommand(args []string) error {
@@ -716,24 +733,28 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		"step      " + valueOr(step),
 	}
 	if process == nil {
-		return append(lines, "process   (no @supervision row)")
-	}
-	if process.Instance != "" {
-		lines = append(lines, "instance  "+process.Instance)
-	}
-	lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%s openFiles=%d",
-		process.PID, process.Alive, records.Mebibytes(process.RSSBytes), records.CPUTime(process.CPUTicks), process.OpenFiles))
-	lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
-		process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
-	if instance.SessionID != "" {
-		// The runtime Klipspringer launched, named by the session the gateway is
-		// speaking to. The registry carries the session, not the runtime version.
-		lines = append(lines, "opencode  "+instance.SessionID)
-	}
-	if process.Run != "" {
-		// The supervisor's run key names Klipspringer's raw evidence directory, not
-		// an address in this registry: leaves are issue-addressed and runs are not.
-		lines = append(lines, "evidence  "+process.Run)
+		// The process table is an optional record; the history below is not. A
+		// finished route's last supervision is usually present, but a legacy leaf
+		// may have none, and the history must still be readable.
+		lines = append(lines, "process   (no @supervision row)")
+	} else {
+		if process.Instance != "" {
+			lines = append(lines, "instance  "+process.Instance)
+		}
+		lines = append(lines, fmt.Sprintf("pid       %d alive=%t rss=%s cpu=%s openFiles=%d",
+			process.PID, process.Alive, records.Mebibytes(process.RSSBytes), records.CPUTime(process.CPUTicks), process.OpenFiles))
+		lines = append(lines, fmt.Sprintf("journal   seq=%d age=%s",
+			process.JournalSeq, (time.Duration(process.JournalAgeMs)*time.Millisecond).Truncate(time.Second)))
+		if instance.SessionID != "" {
+			// The runtime Klipspringer launched, named by the session the gateway is
+			// speaking to. The registry carries the session, not the runtime version.
+			lines = append(lines, "opencode  "+instance.SessionID)
+		}
+		if process.Run != "" {
+			// The supervisor's run key names Klipspringer's raw evidence directory, not
+			// an address in this registry: leaves are issue-addressed and runs are not.
+			lines = append(lines, "evidence  "+process.Run)
+		}
 	}
 	if leaf != nil {
 		spans, total, err := leaf.Sessions(0)
@@ -804,9 +825,15 @@ func spanFields(span registry.SessionSpan, current render.Instance) historySpan 
 	if row.step == "" {
 		row.step = "-"
 	}
+	// The current instance is only "running" while its route is live. A finished
+	// route's last instance completed without a stop row, and labelling it running
+	// would contradict the status above it.
+	finished := current.Verdict == render.SuspendedVerdict || current.Verdict == render.SucceededVerdict
 	switch {
-	case span.Instance != "" && span.Instance == current.Instance:
+	case span.Instance != "" && span.Instance == current.Instance && !finished && !span.Stopped:
 		row.status = "running"
+	case span.Instance != "" && span.Instance == current.Instance && finished && !span.Stopped:
+		row.status = "last instance"
 	case !span.Stopped:
 		// No stop row and not the current instance: the process left without
 		// recording an ending, which is what a kill looks like.
