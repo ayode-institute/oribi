@@ -600,3 +600,31 @@ func TestLogDoesNotPadFreeText(t *testing.T) {
 		t.Fatalf("line is %d columns (long row %d), want it bounded", len(lines[1]), len(lines[0]))
 	}
 }
+
+// A JSON log is one table: a key that appears in any row starts at the same cell
+// in every row, and a row without that key leaves the column blank.
+func TestStateLogAlignsKeysAcrossRows(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	write(t, filepath.Join(dir, "@state"),
+		`{"v":1,"ts":"2026-12-08T00:00:01Z","run":"r","seq":1,"from":"planned","to":"plan-reviewed","outcome":"completed","decision":"approve","reason":"unconditional"}`+"\n"+
+			`{"v":1,"ts":"2026-12-08T00:00:02Z","run":"r","seq":2,"from":"plan-reviewed","to":"implemented","outcome":"completed","reason":"unconditional"}`)
+	lines, err := leaf.Log("@state", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v", lines)
+	}
+	for _, key := range []string{"run=", "seq=", "reason="} {
+		first, second := strings.Index(lines[0], key), strings.Index(lines[1], key)
+		if first < 0 || second < 0 || first != second {
+			t.Fatalf("%s columns = %d/%d:\n%s\n%s", key, first, second, lines[0], lines[1])
+		}
+	}
+	// The row without a decision leaves that column blank rather than shifting
+	// the reason into it.
+	if strings.Contains(lines[1], "decision=") {
+		t.Fatalf("a row without a decision invented the key: %s", lines[1])
+	}
+}

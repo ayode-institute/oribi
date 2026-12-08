@@ -739,13 +739,13 @@ func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 		// A readable row keeps its place until every column width is known.
 		out = append(out, "")
 	}
-	layouts := logLayouts(logged)
+	layout := logLayoutFor(logged)
 	next := 0
 	for index, line := range out {
 		if line != "" {
 			continue
 		}
-		out[index] = logged[next].render(layouts[logged[next].shape()])
+		out[index] = logged[next].render(layout)
 		next++
 	}
 	return out, nil
@@ -766,52 +766,43 @@ type logRow struct {
 	fields  []logField
 }
 
-// shape identifies the rows that can share columns: those carrying the same fields
-// in the same order. A row with a different set of fields is laid out on its own,
-// so one shape's long value cannot indent another's first key.
-func (r logRow) shape() string {
-	var out strings.Builder
-	out.WriteString(r.subject)
-	for _, field := range r.fields {
-		out.WriteString("\x00")
-		out.WriteString(field.name)
-	}
-	return out.String()
-}
-
 // maxValueColumn bounds a value column. Fields that fit — counts, verdicts, ids,
 // CPU times — line up; free text such as a reason or a message does not set a
 // column hundreds of columns wide, which would push every other value off screen.
 const maxValueColumn = 20
 
-// logLayout is the column widths one shape needs.
+// logLayout is the column layout for one read. It is one layout for every row:
+// a key that appears in any row gets a column, and a row without it leaves the
+// column blank, so the same key starts at the same cell on every line.
 type logLayout struct {
 	subject int
 	words   int
+	fields  []string
 	keys    []int
 	values  []int
 }
 
-// logLayouts measures the columns of every shape among the rows.
-func logLayouts(rows []logRow) map[string]*logLayout {
-	layouts := map[string]*logLayout{}
+// logLayoutFor measures one union layout over every row in the read. Fields are
+// merged in the order their rows state them, so a decision stays before the
+// reason that follows it even when the oldest row has no decision.
+func logLayoutFor(rows []logRow) *logLayout {
+	layout := &logLayout{}
 	for _, row := range rows {
-		key := row.shape()
-		layout := layouts[key]
-		if layout == nil {
-			layout = &logLayout{}
-			layouts[key] = layout
-		}
 		if width := textwidth.DisplayWidth(row.subject); width > layout.subject {
 			layout.subject = width
 		}
 		if width := textwidth.DisplayWidth(strings.Join(row.words, " ")); width > layout.words {
 			layout.words = width
 		}
-		for index, field := range row.fields {
-			for len(layout.keys) <= index {
-				layout.keys = append(layout.keys, 0)
-				layout.values = append(layout.values, 0)
+		layout.fields = mergeFieldOrder(layout.fields, row.fields)
+	}
+	layout.keys = make([]int, len(layout.fields))
+	layout.values = make([]int, len(layout.fields))
+	for _, row := range rows {
+		for _, field := range row.fields {
+			index := fieldIndex(layout.fields, field.name)
+			if index < 0 {
+				continue
 			}
 			// A key is measured with its '=', which is part of the label's width.
 			if width := textwidth.DisplayWidth(field.name) + 1; width > layout.keys[index] {
@@ -825,11 +816,52 @@ func logLayouts(rows []logRow) map[string]*logLayout {
 			}
 		}
 	}
-	return layouts
+	return layout
 }
 
-// render lays one row out in its shape's columns: the clock, the subject, the bare
-// words, then each name left-aligned and its value right-aligned.
+// mergeFieldOrder adds one row's fields to the shared order, preserving the
+// relative order every row states. A new field goes before the next field of
+// this row that is already known, or at the end when none follows.
+func mergeFieldOrder(order []string, fields []logField) []string {
+	for index, field := range fields {
+		if fieldIndex(order, field.name) >= 0 {
+			continue
+		}
+		at := len(order)
+		for next := index + 1; next < len(fields); next++ {
+			if known := fieldIndex(order, fields[next].name); known >= 0 {
+				at = known
+				break
+			}
+		}
+		order = append(order, "")
+		copy(order[at+1:], order[at:])
+		order[at] = field.name
+	}
+	return order
+}
+
+func fieldIndex(fields []string, name string) int {
+	for index, field := range fields {
+		if field == name {
+			return index
+		}
+	}
+	return -1
+}
+
+func findField(fields []logField, name string) (logField, bool) {
+	for _, field := range fields {
+		if field.name == name {
+			return field, true
+		}
+	}
+	return logField{}, false
+}
+
+// render lays one row out in the read's columns: the clock, the subject, the bare
+// words, then each key and value. A field this row does not carry leaves its
+// columns blank rather than shifting the keys that follow.
 func (r logRow) render(layout *logLayout) string {
 	var out strings.Builder
 	if r.at.IsZero() {
@@ -843,9 +875,14 @@ func (r logRow) render(layout *logLayout) string {
 		out.WriteString(" ")
 		out.WriteString(textwidth.PadRight(strings.Join(r.words, " "), layout.words))
 	}
-	for index, field := range r.fields {
+	for index, name := range layout.fields {
 		out.WriteString(" ")
-		out.WriteString(textwidth.PadRight(field.name+"=", layout.keys[index]))
+		field, ok := findField(r.fields, name)
+		if !ok {
+			out.WriteString(strings.Repeat(" ", layout.keys[index]+layout.values[index]))
+			continue
+		}
+		out.WriteString(textwidth.PadRight(name+"=", layout.keys[index]))
 		out.WriteString(textwidth.PadLeft(field.value, layout.values[index]))
 	}
 	return strings.TrimRight(out.String(), " ")

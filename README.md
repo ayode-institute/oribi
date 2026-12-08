@@ -703,10 +703,12 @@ one, so a run of samples reads down the pane instead of across every line.
 03:38:30 liveness thinking verdict=working idleMs= 119 progress=365
 ```
 
-Columns are measured over the rows the read returned, per shape — the ordered field
-names — so a row that does not carry a field is not padded for it. A value column is
-capped at 20 columns: a long reason is free text, and letting it set the width would
-push every shorter reason off the pane.
+Columns are measured over the whole read, as one table: every key that appears in
+any row gets a column, and a row that does not carry it leaves the column blank
+rather than shifting the keys after it. The same key therefore starts at the same
+cell on every line, including a `@state` history whose rows carry different fields.
+A value column is capped at 20 columns: a long reason is free text, and letting it
+set the width would push every shorter reason off the pane.
 
 Each line carries **jq's palette**, the one a reader of `jq -C` already
 knows: the collection and every field name in bold blue, string values in green,

@@ -297,6 +297,6 @@ func (l *Leaf) logLocal(collection string, limit int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	layout := logLayouts([]logRow{entry})[entry.shape()]
+	layout := logLayoutFor([]logRow{entry})
 	return []string{entry.render(layout)}, nil
 }
