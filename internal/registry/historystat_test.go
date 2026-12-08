@@ -28,8 +28,8 @@ func TestHistoryStatSumsAttemptsAndCountsToolCalls(t *testing.T) {
 			`"storage":{"runDir":"`+runDir+`","logDir":"`+logDir+`"}}`+"\n"+
 			`{"v":1,"ts":"2026-12-08T12:09:33Z","kind":"stop","instance":"`+instance+`","reason":"shutdown","wallMs":573000}`)
 	journal := `{"collection":"lifecycle","data":{"kind":"provider-attempt","recordId":"attempt-1","providerAttempt":{"usage":{"input":{"state":"unknown"},"cached":{"state":"unknown"},"output":{"state":"unknown"},"reasoning":{"state":"unknown"}}}}}` + "\n" +
-		`{"collection":"lifecycle","data":{"kind":"provider-attempt","recordId":"attempt-1","providerAttempt":{"usage":{"input":{"state":"known","value":100},"cached":{"state":"known","value":80},"output":{"state":"known","value":20},"reasoning":{"state":"known","value":5}}}}}` + "\n" +
-		`{"collection":"lifecycle","data":{"kind":"provider-attempt","recordId":"attempt-2","providerAttempt":{"usage":{"input":{"state":"known","value":50},"cached":{"state":"known","value":10},"output":{"state":"known","value":7},"reasoning":{"state":"known","value":2}}}}}`
+		`{"collection":"lifecycle","data":{"kind":"provider-attempt","recordId":"attempt-1","providerAttempt":{"usage":{"input":{"state":"known","value":100},"cached":{"state":"known","value":80},"output":{"state":"known","value":20},"reasoning":{"state":"known","value":5}},"costUSD":"0.0010"}}}` + "\n" +
+		`{"collection":"lifecycle","data":{"kind":"provider-attempt","recordId":"attempt-2","providerAttempt":{"usage":{"input":{"state":"known","value":50},"cached":{"state":"known","value":10},"output":{"state":"known","value":7},"reasoning":{"state":"known","value":2}},"costUSD":"0.0020"}}}`
 	writePlain(t, filepath.Join(runDir, "steps", "fixing-1", "klipspringer", "raw", "host", "20261208", instance, "journal", "s000.jsonl"), journal)
 	writePlain(t, filepath.Join(logDir, "telemetry", "tools.jsonl"),
 		`{"ts":"2026-12-08T12:00:01Z","instance":"`+instance+`","callId":"call-1","phase":"start"}`+"\n"+
@@ -46,6 +46,9 @@ func TestHistoryStatSumsAttemptsAndCountsToolCalls(t *testing.T) {
 	}
 	if stat.ToolCalls != 2 {
 		t.Fatalf("tool calls = %d, want 2 distinct calls", stat.ToolCalls)
+	}
+	if stat.CostUSD == nil || *stat.CostUSD < 0.0029 || *stat.CostUSD > 0.0031 || stat.CostEstimated {
+		t.Fatalf("cost = %v estimated=%v, want the recorded 0.0030", stat.CostUSD, stat.CostEstimated)
 	}
 	if stat.Running || stat.Wall != 573*time.Second {
 		t.Fatalf("wall = %v running=%v", stat.Wall, stat.Running)

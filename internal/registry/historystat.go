@@ -167,8 +167,12 @@ func rawTokenUsage(rawDir string) rawUsage {
 			if model, ok := knownString(attempt, "model"); ok {
 				row.model = model
 			}
-			if cost, ok := attempt["costUSD"].(float64); ok {
-				row.cost = &cost
+			// Blesbok carries the provider charge as canonical decimal text,
+			// because its record schema encodes no float.
+			if cost, ok := attempt["costUSD"].(string); ok {
+				if value, err := strconv.ParseFloat(cost, 64); err == nil && value >= 0 {
+					row.cost = &value
+				}
 			}
 		}
 		_ = handle.Close()
