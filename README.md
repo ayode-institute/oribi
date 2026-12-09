@@ -483,13 +483,15 @@ continues; and a label the reader does not know is reported as having no
 description rather than given a plausible one. When the log pane holds the
 cursor, the right column shows the selected log line **in full** — including the
 part the centre had to truncate — its named fields, and, for a tool call, the
-raw journal entry. `Tab` reaches the right column itself; `↑`/`↓` scroll it a
-line at a time and `Page Up`/`Page Down` a page at a time, with `Home` and `End`
-at the ends. A **scrollbar** appears in the column's last cell when the text is
-taller than the body; the thumb shows where the window sits. Moving the centre
-selection starts the new text at the top. Three paragraphs add one instance fact
-each, all described below: the purpose of a role the selected line names, why a
-suspended job is parked, and the measured metrics of a selected history instance.
+raw journal entry. `Tab` reaches the right column itself. Its cursor is the
+inverse line, like the cursor in every other pane; `↑`/`↓` move it a line and
+`Page Up`/`Page Down` a page, with `Home` and `End` at the ends. The column
+scrolls to keep the cursor visible. A **scrollbar** appears in the last cell when
+the text is taller than the body; the thumb shows where the window sits. Moving
+the centre selection starts the new text with the cursor on its first line.
+Three paragraphs add one instance fact each, all described below: the purpose of
+a role the selected line names, why a suspended job is parked, and the measured
+metrics of a selected history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -538,7 +540,7 @@ reads `Unavailable`, never `0%`.
 
 | Key | Action |
 |---|---|
-| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor; scroll the selection details |
+| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, the log's line cursor, or the selection details cursor |
 | `Page Up`/`Page Down` | move one page (the pane's visible height) |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node while the tree holds the cursor |

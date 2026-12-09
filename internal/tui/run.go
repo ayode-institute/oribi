@@ -517,7 +517,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusLogs:
 			m.setLogCursor(0)
 		case FocusSelection:
-			m.setSelectionOffset(0)
+			m.setSelectionCursor(0)
 		default:
 			m.Selected = 0
 		}
@@ -528,7 +528,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusLogs:
 			m.setLogCursor(len(m.Log) - 1)
 		case FocusSelection:
-			m.setSelectionOffset(m.selectionLines)
+			m.setSelectionCursor(m.selectionLines - 1)
 		default:
 			m.Selected = len(m.entries) - 1
 		}
@@ -536,7 +536,7 @@ func (m *Model) key(pressed string) bool {
 	// A new centre selection is new detail text; start it at the top rather
 	// than keeping a scroll position from a different line.
 	if m.selectionIdentity() != before {
-		m.SelectionOffset = 0
+		m.SelectionCursor, m.SelectionOffset = 0, 0
 	}
 	return true
 }

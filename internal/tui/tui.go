@@ -20,9 +20,10 @@
 // the centre selection on the right. When the records pane holds the cursor the
 // details describe the selected record line; when the log holds it they show the
 // complete selected log line and, for a tool call, the raw journal entry the
-// telemetry measured but does not carry. Tab reaches that column too; it scrolls
-// with the arrows and page keys, and draws a scrollbar when its text is taller
-// than the body. Nothing here is decorated with data it did not read.
+// telemetry measured but does not carry. Tab reaches that column too; it has its
+// own visible cursor, scrolls to keep it in view with the arrow and page keys,
+// and draws a scrollbar when its text is taller than the body. Nothing here is
+// decorated with data it did not read.
 package tui
 
 import (
@@ -334,10 +335,11 @@ type Model struct {
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the tree and
 	// records panes. SelectionOffset is the first line shown in the selection
-	// details pane.
+	// details pane, and SelectionCursor the line its cursor is on.
 	TreeOffset      int
 	DetailOffset    int
 	SelectionOffset int
+	SelectionCursor int
 	// DetailCursor is the line of the details pane the cursor is on. Exactly one
 	// pane shows a cursor, and it is the one with focus.
 	DetailCursor int
@@ -1606,9 +1608,43 @@ func (m *Model) selectionPage() int {
 	return m.selectionRows
 }
 
-// moveSelection scrolls the selection details pane by delta lines.
+// moveSelection moves the selection details cursor by delta lines and scrolls
+// it into view.
 func (m *Model) moveSelection(delta int) {
-	m.setSelectionOffset(m.SelectionOffset + delta)
+	m.setSelectionCursor(m.SelectionCursor + delta)
+}
+
+// setSelectionCursor places the selection details cursor, clamped to the text the
+// last frame measured, and keeps it visible.
+func (m *Model) setSelectionCursor(at int) {
+	if m.selectionLines <= 0 {
+		m.SelectionCursor, m.SelectionOffset = 0, 0
+		return
+	}
+	if at < 0 {
+		at = 0
+	}
+	if at >= m.selectionLines {
+		at = m.selectionLines - 1
+	}
+	m.SelectionCursor = at
+	m.ensureSelectionCursor()
+}
+
+// ensureSelectionCursor scrolls the selection details pane so its cursor is in
+// the visible window.
+func (m *Model) ensureSelectionCursor() {
+	rows := m.selectionRows
+	if rows <= 0 {
+		rows = 1
+	}
+	if m.SelectionCursor < m.SelectionOffset {
+		m.SelectionOffset = m.SelectionCursor
+	}
+	if m.SelectionCursor >= m.SelectionOffset+rows {
+		m.SelectionOffset = m.SelectionCursor - rows + 1
+	}
+	m.setSelectionOffset(m.SelectionOffset)
 }
 
 // setSelectionOffset places the selection details pane's first visible line,
@@ -2144,7 +2180,13 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	m.selectionRows = rows
 	m.selectionLines = len(selection)
-	m.setSelectionOffset(m.SelectionOffset)
+	if m.SelectionCursor >= m.selectionLines {
+		m.SelectionCursor = m.selectionLines - 1
+	}
+	if m.SelectionCursor < 0 {
+		m.SelectionCursor = 0
+	}
+	m.ensureSelectionCursor()
 	selectionBarStart, selectionBarSize := 0, 0
 	if selectionScrollbar {
 		selectionBarStart, selectionBarSize = scrollThumb(rows, len(selection), m.SelectionOffset)
@@ -2275,7 +2317,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			centerText = padVisible(record, center)
 		}
 		rightText := ""
-		if at := m.SelectionOffset + index; at < len(selection) {
+		at := m.SelectionOffset + index
+		if at < len(selection) {
 			rightText = selection[at]
 		}
 		divider := " | "
@@ -2287,6 +2330,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			// The details are already styled JSON; line() would strip the
 			// escapes. fit them first, then pad the visible cells.
 			rightCell = padVisible(rightText, selectionWidth)
+		}
+		if m.Focus == FocusSelection && at == m.SelectionCursor && at < len(selection) {
+			// The cursor is one surface: drop the JSON palette and invert the
+			// whole line, the way the log pane does.
+			rightCell = style(line(textwidth.StripANSI(rightText), selectionWidth), selectStyle, colour)
 		}
 		if selectionScrollbar {
 			rightCell += scrollbarCell(index, selectionBarStart, selectionBarSize)

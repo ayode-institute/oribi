@@ -2016,7 +2016,7 @@ func TestSelectionDetailsPaneScrolls(t *testing.T) {
 	model.Log = []string{"00:00:01 liveness " + strings.Repeat("long-value ", 120)}
 	model.DetailLogs = true
 	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 	rightOf := func(row string) (string, bool) {
 		parts := strings.SplitN(row, " | ", 3)
@@ -2055,49 +2055,90 @@ func TestSelectionDetailsPaneScrolls(t *testing.T) {
 	if model.DetailLogs != true {
 		t.Fatal("entering the selection pane must not switch away from the log details")
 	}
-	render()
-	if model.SelectionOffset != 0 {
-		t.Fatalf("offset = %d, want the top", model.SelectionOffset)
+	cursorRow := func(rows []string) int {
+		at := -1
+		for index, row := range rows[HeaderBandRows : len(rows)-1] {
+			right, _ := rightOf(row)
+			if strings.Contains(right, selectStyle) {
+				if at >= 0 {
+					t.Fatal("the selection pane must show exactly one cursor row")
+				}
+				at = index
+			}
+		}
+		return at
 	}
+
+	rows = render()
+	if model.SelectionOffset != 0 || model.SelectionCursor != 0 {
+		t.Fatalf("cursor/offset = %d/%d, want the top", model.SelectionCursor, model.SelectionOffset)
+	}
+	if got := cursorRow(rows); got != 0 {
+		t.Fatalf("cursor row = %d, want the first body row", got)
+	}
+
 	model.key("down")
-	if model.SelectionOffset != 1 {
-		t.Fatalf("offset = %d after Down, want 1", model.SelectionOffset)
+	rows = render()
+	if model.SelectionCursor != 1 || model.SelectionOffset != 0 {
+		t.Fatalf("cursor/offset = %d/%d after Down, want 1/0", model.SelectionCursor, model.SelectionOffset)
 	}
+	if got := cursorRow(rows); got != 1 {
+		t.Fatalf("cursor row = %d after Down, want row 2", got)
+	}
+
 	page := model.selectionPage()
 	maxOffset := model.selectionLines - model.selectionRows
 	model.key("page-down")
-	want := 1 + page
-	if want > maxOffset {
-		want = maxOffset
+	rows = render()
+	wantCursor := 1 + page
+	if wantCursor >= model.selectionLines {
+		wantCursor = model.selectionLines - 1
 	}
-	if model.SelectionOffset != want {
-		t.Fatalf("offset = %d after Page Down, want %d", model.SelectionOffset, want)
+	wantOffset := wantCursor - model.selectionRows + 1
+	if wantOffset < 0 {
+		wantOffset = 0
 	}
+	if wantOffset > maxOffset {
+		wantOffset = maxOffset
+	}
+	if model.SelectionCursor != wantCursor || model.SelectionOffset != wantOffset {
+		t.Fatalf("cursor/offset = %d/%d after Page Down, want %d/%d",
+			model.SelectionCursor, model.SelectionOffset, wantCursor, wantOffset)
+	}
+	if got := cursorRow(rows); got != wantCursor-wantOffset {
+		t.Fatalf("cursor row = %d, want %d", got, wantCursor-wantOffset)
+	}
+
 	model.key("end")
-	if model.SelectionOffset != maxOffset {
-		t.Fatalf("offset = %d after End, want the bottom %d", model.SelectionOffset, maxOffset)
+	if model.SelectionCursor != model.selectionLines-1 || model.SelectionOffset != maxOffset {
+		t.Fatalf("cursor/offset = %d/%d after End, want %d/%d",
+			model.SelectionCursor, model.SelectionOffset, model.selectionLines-1, maxOffset)
 	}
 	model.key("home")
-	if model.SelectionOffset != 0 {
-		t.Fatalf("offset = %d after Home, want the top", model.SelectionOffset)
+	if model.SelectionCursor != 0 || model.SelectionOffset != 0 {
+		t.Fatalf("cursor/offset = %d/%d after Home, want 0/0", model.SelectionCursor, model.SelectionOffset)
 	}
 
 	// Moving the centre selection makes new text; the pane starts at the top.
 	model.key("down")
 	model.key("tab") // tree
 	model.key("tab") // records, a different detail source
-	if model.SelectionOffset != 0 {
-		t.Fatalf("offset = %d after the centre selection changed, want 0", model.SelectionOffset)
+	if model.SelectionOffset != 0 || model.SelectionCursor != 0 {
+		t.Fatalf("cursor/offset = %d/%d after the centre selection changed, want 0/0",
+			model.SelectionCursor, model.SelectionOffset)
 	}
 }
 
-// A selection pane whose text fits shows no scrollbar.
+// A selection pane whose text fits shows no scrollbar, and its cursor is still
+// visible when the pane has focus.
 func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
 	model := treeModel()
 	model.LogName = "@liveness"
 	model.Log = []string{"00:00:01 liveness short"}
 	model.DetailLogs = true
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	model.Focus = FocusSelection
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	cursors := 0
 	for _, row := range rows[HeaderBandRows : len(rows)-1] {
 		parts := strings.SplitN(row, " | ", 3)
 		if len(parts) != 3 {
@@ -2106,5 +2147,11 @@ func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
 		if strings.Contains(parts[2], "█") || strings.Contains(parts[2], "│") {
 			t.Fatalf("details cell carries a scrollbar without overflow: %q", parts[2])
 		}
+		if strings.Contains(parts[2], selectStyle) {
+			cursors++
+		}
+	}
+	if cursors != 1 {
+		t.Fatalf("selection pane cursors = %d, want exactly one", cursors)
 	}
 }
