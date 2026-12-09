@@ -1736,7 +1736,7 @@ func TestSelectedTreeRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
 	model.Selected = 0
 	model.Focus = FocusDetails
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "▶[") || !strings.Contains(rows[8], "] | ") {
+	if !strings.Contains(rows[8], "▶[") || !strings.Contains(rows[8], "] ") {
 		t.Fatalf("row 9 = %q, want a bracketed selection while the pane is unfocused", rows[8])
 	}
 	// A producer line that is not selected carries no brackets.

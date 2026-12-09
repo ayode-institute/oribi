@@ -1780,11 +1780,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			rest := line(visible.text, left-statusWidth)
 			if position == m.Selected {
 				// Brackets mark the selection whether or not this pane holds the
-				// cursor; inverse is only the cursor. They sit in the status pad
-				// and the last tree cell, so the text keeps its column and the
-				// fold marker stays under its parent.
+				// cursor; inverse is only the cursor. The opening bracket takes
+				// the status pad, so the text keeps its column; the closing one
+				// sits one cell inside the pane edge, where a clipped last cell
+				// cannot hide it.
 				prefix = line(visible.status, statusWidth-1) + "["
-				rest = line(visible.text, left-statusWidth-1) + "]"
+				rest = line(visible.text, left-statusWidth-2) + "] "
 			}
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
