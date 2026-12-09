@@ -572,8 +572,9 @@ func TestLogStripWindowsToTheChosenName(t *testing.T) {
 	}
 }
 
-// TestShiftTabMovesFocusBackwards pins the reverse cycle: forward reaches the log
-// through the record, and back-tab returns the same way it came.
+// TestShiftTabMovesFocusBackwards pins the reverse cycle: forward reaches the
+// selection details through the record and the log, and back-tab returns the
+// same way it came.
 func TestShiftTabMovesFocusBackwards(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
@@ -588,6 +589,14 @@ func TestShiftTabMovesFocusBackwards(t *testing.T) {
 	if model.Focus != FocusLogs {
 		t.Fatalf("focus = %d, want the log pane", model.Focus)
 	}
+	model.key("tab")
+	if model.Focus != FocusSelection {
+		t.Fatalf("focus = %d, want the selection details pane", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusLogs {
+		t.Fatalf("focus = %d, want the log pane", model.Focus)
+	}
 	model.key("back-tab")
 	if model.Focus != FocusDetails {
 		t.Fatalf("focus = %d, want the records pane", model.Focus)
@@ -596,10 +605,10 @@ func TestShiftTabMovesFocusBackwards(t *testing.T) {
 	if model.Focus != FocusTree {
 		t.Fatalf("focus = %d, want the tree", model.Focus)
 	}
-	// From the tree it wraps to the log, the last pane in the cycle.
+	// From the tree it wraps to the selection details, the last pane in the cycle.
 	model.key("back-tab")
-	if model.Focus != FocusLogs {
-		t.Fatalf("focus = %d, want the log pane", model.Focus)
+	if model.Focus != FocusSelection {
+		t.Fatalf("focus = %d, want the selection details pane", model.Focus)
 	}
 }
 
@@ -801,7 +810,8 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 		t.Fatalf("row 11 = %q, want the pane cursor on the second record line", rows[10])
 	}
 
-	// Tab cycles tree → details → logs → tree.
+	// Tab cycles tree → details → logs → selection → tree.
+	model.key("tab")
 	model.key("tab")
 	model.key("tab")
 	rows = render()
@@ -1994,5 +2004,107 @@ func TestLogDetailsColourJSONWithTheJQPalette(t *testing.T) {
 	}
 	if strings.Contains(got, jqString+"3"+resetStyle) {
 		t.Fatal("a JSON number must stay in the default colour")
+	}
+}
+
+// The selection details pane is a fourth stop in the Tab cycle, and it scrolls
+// with the arrows and page keys. Its scrollbar is drawn when the text outgrows
+// the body.
+func TestSelectionDetailsPaneScrolls(t *testing.T) {
+	model := treeModel()
+	model.LogName = "@liveness"
+	model.Log = []string{"00:00:01 liveness " + strings.Repeat("long-value ", 120)}
+	model.DetailLogs = true
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	rightOf := func(row string) (string, bool) {
+		parts := strings.SplitN(row, " | ", 3)
+		if len(parts) != 3 {
+			return "", false
+		}
+		return parts[2], true
+	}
+
+	rows := render()
+	if model.selectionLines <= model.selectionRows {
+		t.Fatalf("test text did not overflow: %d lines in %d rows", model.selectionLines, model.selectionRows)
+	}
+	sawThumb, sawTrack := false, false
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		right, ok := rightOf(row)
+		if !ok {
+			t.Fatalf("row = %q, want three columns", row)
+		}
+		if _, want, _ := columnWidths(160); displayWidth(right) != want {
+			t.Fatalf("details cell is %d cells, want %d", displayWidth(right), want)
+		}
+		sawThumb = sawThumb || strings.Contains(right, "█")
+		sawTrack = sawTrack || strings.Contains(right, "│")
+	}
+	if !sawThumb || !sawTrack {
+		t.Fatalf("scrollbar missing: thumb=%v track=%v", sawThumb, sawTrack)
+	}
+
+	model.key("tab") // records
+	model.key("tab") // logs
+	model.key("tab") // selection
+	if model.Focus != FocusSelection {
+		t.Fatalf("focus = %d, want the selection details pane", model.Focus)
+	}
+	if model.DetailLogs != true {
+		t.Fatal("entering the selection pane must not switch away from the log details")
+	}
+	render()
+	if model.SelectionOffset != 0 {
+		t.Fatalf("offset = %d, want the top", model.SelectionOffset)
+	}
+	model.key("down")
+	if model.SelectionOffset != 1 {
+		t.Fatalf("offset = %d after Down, want 1", model.SelectionOffset)
+	}
+	page := model.selectionPage()
+	maxOffset := model.selectionLines - model.selectionRows
+	model.key("page-down")
+	want := 1 + page
+	if want > maxOffset {
+		want = maxOffset
+	}
+	if model.SelectionOffset != want {
+		t.Fatalf("offset = %d after Page Down, want %d", model.SelectionOffset, want)
+	}
+	model.key("end")
+	if model.SelectionOffset != maxOffset {
+		t.Fatalf("offset = %d after End, want the bottom %d", model.SelectionOffset, maxOffset)
+	}
+	model.key("home")
+	if model.SelectionOffset != 0 {
+		t.Fatalf("offset = %d after Home, want the top", model.SelectionOffset)
+	}
+
+	// Moving the centre selection makes new text; the pane starts at the top.
+	model.key("down")
+	model.key("tab") // tree
+	model.key("tab") // records, a different detail source
+	if model.SelectionOffset != 0 {
+		t.Fatalf("offset = %d after the centre selection changed, want 0", model.SelectionOffset)
+	}
+}
+
+// A selection pane whose text fits shows no scrollbar.
+func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
+	model := treeModel()
+	model.LogName = "@liveness"
+	model.Log = []string{"00:00:01 liveness short"}
+	model.DetailLogs = true
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		parts := strings.SplitN(row, " | ", 3)
+		if len(parts) != 3 {
+			t.Fatalf("row = %q, want three columns", row)
+		}
+		if strings.Contains(parts[2], "█") || strings.Contains(parts[2], "│") {
+			t.Fatalf("details cell carries a scrollbar without overflow: %q", parts[2])
+		}
 	}
 }

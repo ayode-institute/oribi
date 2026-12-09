@@ -426,20 +426,23 @@ const cpuPrimeDelay = 200 * time.Millisecond
 
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {
+	before := m.selectionIdentity()
 	switch pressed {
 	case "quit":
 		return false
 	case "refresh":
 	case "tab", "focus":
-		m.setFocus((m.Focus + 1) % 3)
+		m.setFocus((m.Focus + 1) % 4)
 	case "back-tab":
-		m.setFocus((m.Focus + 2) % 3)
+		m.setFocus((m.Focus + 3) % 4)
 	case "up":
 		switch m.Focus {
 		case FocusDetails:
 			m.moveDetailCursor(-1)
 		case FocusLogs:
 			m.moveLogCursor(-1)
+		case FocusSelection:
+			m.moveSelection(-1)
 		default:
 			if m.Selected > 0 {
 				m.Selected--
@@ -451,6 +454,8 @@ func (m *Model) key(pressed string) bool {
 			m.moveDetailCursor(1)
 		case FocusLogs:
 			m.moveLogCursor(1)
+		case FocusSelection:
+			m.moveSelection(1)
 		default:
 			if m.Selected < len(m.entries)-1 {
 				m.Selected++
@@ -462,6 +467,8 @@ func (m *Model) key(pressed string) bool {
 			m.moveDetailPage(-1)
 		case FocusLogs:
 			m.moveLogCursor(-m.logBody)
+		case FocusSelection:
+			m.moveSelection(-m.selectionPage())
 		default:
 			if m.Selected -= 10; m.Selected < 0 {
 				m.Selected = 0
@@ -473,6 +480,8 @@ func (m *Model) key(pressed string) bool {
 			m.moveDetailPage(1)
 		case FocusLogs:
 			m.moveLogCursor(m.logBody)
+		case FocusSelection:
+			m.moveSelection(m.selectionPage())
 		default:
 			if m.Selected += 10; m.Selected >= len(m.entries) {
 				m.Selected = len(m.entries) - 1
@@ -507,6 +516,8 @@ func (m *Model) key(pressed string) bool {
 			m.setDetailCursor(0)
 		case FocusLogs:
 			m.setLogCursor(0)
+		case FocusSelection:
+			m.setSelectionOffset(0)
 		default:
 			m.Selected = 0
 		}
@@ -516,9 +527,16 @@ func (m *Model) key(pressed string) bool {
 			m.setDetailCursor(m.detailLines)
 		case FocusLogs:
 			m.setLogCursor(len(m.Log) - 1)
+		case FocusSelection:
+			m.setSelectionOffset(m.selectionLines)
 		default:
 			m.Selected = len(m.entries) - 1
 		}
+	}
+	// A new centre selection is new detail text; start it at the top rather
+	// than keeping a scroll position from a different line.
+	if m.selectionIdentity() != before {
+		m.SelectionOffset = 0
 	}
 	return true
 }

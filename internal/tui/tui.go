@@ -20,8 +20,9 @@
 // the centre selection on the right. When the records pane holds the cursor the
 // details describe the selected record line; when the log holds it they show the
 // complete selected log line and, for a tool call, the raw journal entry the
-// telemetry measured but does not carry. Nothing here is decorated with data it
-// did not read.
+// telemetry measured but does not carry. Tab reaches that column too; it scrolls
+// with the arrows and page keys, and draws a scrollbar when its text is taller
+// than the body. Nothing here is decorated with data it did not read.
 package tui
 
 import (
@@ -100,6 +101,7 @@ const (
 	FocusTree = iota
 	FocusDetails
 	FocusLogs
+	FocusSelection
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -331,9 +333,11 @@ type Model struct {
 	// Selected is the index of the highlighted row.
 	Selected int
 	// TreeOffset and DetailOffset are the scroll positions of the tree and
-	// records panes.
-	TreeOffset   int
-	DetailOffset int
+	// records panes. SelectionOffset is the first line shown in the selection
+	// details pane.
+	TreeOffset      int
+	DetailOffset    int
+	SelectionOffset int
 	// DetailCursor is the line of the details pane the cursor is on. Exactly one
 	// pane shows a cursor, and it is the one with focus.
 	DetailCursor int
@@ -342,13 +346,17 @@ type Model struct {
 	paneRows int
 	// detailLines is how many wrapped record lines the last frame had. The cursor
 	// and the page keys live in that coordinate, not in source lines: one record
-	// line can wrap to several rows.
-	detailLines int
+	// line can wrap to several rows. selectionRows and selectionLines do the same
+	// for the selection details column, which has no line cursor.
+	detailLines    int
+	selectionRows  int
+	selectionLines int
 	// details is the wrapped record the last frame drew. A selection change
 	// resolves the line's source through it, so a history row can name the
 	// instance whose log the pane should read without re-reading the leaf.
 	details []wrappedLine
-	// Focus is the pane holding the cursor: the tree, the records, or the log.
+	// Focus is the pane holding the cursor: the tree, the records, the log, or
+	// the selection details.
 	Focus int
 	// LogNames are the collections the selected leaf has, which the records
 	// pane's first row lists. LogName is the chosen one, held by name so moving
@@ -687,31 +695,19 @@ func scrollbarCell(row, start, size int) string {
 	return "│"
 }
 
-// detailsColumn renders the right column: the records cursor's description, or
-// the selected log line and its recorded fields. It is exactly rows tall, so the
-// column runs the full height of the body. Content longer than the column ends
-// with the count of lines it could not show, rather than a silent cut.
-func (m *Model) detailsColumn(width, rows int, now time.Time, colour bool) []string {
-	var lines []string
+// detailsColumn renders the full right column: the records cursor's
+// description, or the selected log line, its recorded fields and journal. The
+// caller windows it to the body's rows, so the column can scroll without
+// discarding the lines below the fold.
+func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 	if m.DetailLogs {
-		lines = m.logDetailLines(width)
+		lines := m.logDetailLines(width)
 		if colour {
 			lines = colourJSONDetails(lines)
 		}
-	} else {
-		lines = m.descriptionLines(m.details, width, now)
+		return lines
 	}
-	out := make([]string, rows)
-	if rows > 0 && len(lines) > rows {
-		hidden := len(lines) - rows + 1
-		copy(out, lines[:rows-1])
-		out[rows-1] = fmt.Sprintf("… (+%d more lines)", hidden)
-		return out
-	}
-	for index := 0; index < rows && index < len(lines); index++ {
-		out[index] = lines[index]
-	}
-	return out
+	return m.descriptionLines(m.details, width, now)
 }
 
 // selectedLogIndex is the index in m.Log of the line under the log cursor. The
@@ -1163,6 +1159,8 @@ func (m *Model) focusName() string {
 		return "details"
 	case FocusLogs:
 		return "logs"
+	case FocusSelection:
+		return "selection"
 	}
 	return "tree"
 }
@@ -1599,6 +1597,45 @@ func (m *Model) moveDetailPage(delta int) {
 
 // setDetailCursor places the pane's cursor and scrolls to keep it visible.
 func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor) }
+
+// selectionPage is how many lines a page key moves the selection details pane.
+func (m *Model) selectionPage() int {
+	if m.selectionRows <= 0 {
+		return 1
+	}
+	return m.selectionRows
+}
+
+// moveSelection scrolls the selection details pane by delta lines.
+func (m *Model) moveSelection(delta int) {
+	m.setSelectionOffset(m.SelectionOffset + delta)
+}
+
+// setSelectionOffset places the selection details pane's first visible line,
+// clamped to the content the last frame measured.
+func (m *Model) setSelectionOffset(at int) {
+	maxOffset := m.selectionLines - m.selectionRows
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if at < 0 {
+		at = 0
+	}
+	if at > maxOffset {
+		at = maxOffset
+	}
+	m.SelectionOffset = at
+}
+
+// selectionIdentity names the content the selection details pane is showing.
+// A change means a new selection, so the pane starts at the top rather than
+// keeping a scroll position from text that is no longer on screen.
+func (m *Model) selectionIdentity() string {
+	if m.DetailLogs {
+		return fmt.Sprintf("logs\x00%s\x00%s\x00%d", m.SelectedKey(), m.LogName, m.LogCursor)
+	}
+	return fmt.Sprintf("records\x00%s\x00%d", m.SelectedKey(), m.DetailCursor)
+}
 
 // moveLogCursor moves the log pane's line cursor and scrolls to keep it visible.
 //
@@ -2096,7 +2133,22 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	// The details column follows the centre pane's last selection: the records
 	// cursor's description, or the selected log line and its recorded fields.
-	rightLines := m.detailsColumn(right, rows, now, colour)
+	// When it outgrows the body it gets a scrollbar in its last cell, so the
+	// content is wrapped one narrower to make room for the bar.
+	selectionWidth := right
+	selection := m.detailsColumn(selectionWidth, now, colour)
+	selectionScrollbar := len(selection) > rows
+	if selectionScrollbar {
+		selectionWidth = right - 1
+		selection = m.detailsColumn(selectionWidth, now, colour)
+	}
+	m.selectionRows = rows
+	m.selectionLines = len(selection)
+	m.setSelectionOffset(m.SelectionOffset)
+	selectionBarStart, selectionBarSize := 0, 0
+	if selectionScrollbar {
+		selectionBarStart, selectionBarSize = scrollThumb(rows, len(selection), m.SelectionOffset)
+	}
 	barStart, barSize := 0, 0
 	if scrollbar {
 		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)
@@ -2223,18 +2275,21 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			centerText = padVisible(record, center)
 		}
 		rightText := ""
-		if index < len(rightLines) {
-			rightText = rightLines[index]
+		if at := m.SelectionOffset + index; at < len(selection) {
+			rightText = selection[at]
 		}
 		divider := " | "
 		if extraTree {
 			divider = "| "
 		}
-		rightCell := line(rightText, right)
+		rightCell := line(rightText, selectionWidth)
 		if m.DetailLogs && colour {
 			// The details are already styled JSON; line() would strip the
 			// escapes. fit them first, then pad the visible cells.
-			rightCell = padVisible(rightText, right)
+			rightCell = padVisible(rightText, selectionWidth)
+		}
+		if selectionScrollbar {
+			rightCell += scrollbarCell(index, selectionBarStart, selectionBarSize)
 		}
 		lines = append(lines, tree+divider+centerText+" | "+rightCell)
 	}

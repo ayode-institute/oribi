@@ -483,11 +483,13 @@ continues; and a label the reader does not know is reported as having no
 description rather than given a plausible one. When the log pane holds the
 cursor, the right column shows the selected log line **in full** — including the
 part the centre had to truncate — its named fields, and, for a tool call, the
-raw journal entry. The column does not scroll: it always starts at the top of the
-pane, and content taller than the pane ends with the number of lines it could not
-show. Three paragraphs add one instance fact each, all described below: the
-purpose of a role the selected line names, why a suspended job is parked, and the
-measured metrics of a selected history instance.
+raw journal entry. `Tab` reaches the right column itself; `↑`/`↓` scroll it a
+line at a time and `Page Up`/`Page Down` a page at a time, with `Home` and `End`
+at the ends. A **scrollbar** appears in the column's last cell when the text is
+taller than the body; the thumb shows where the window sits. Moving the centre
+selection starts the new text at the top. Three paragraphs add one instance fact
+each, all described below: the purpose of a role the selected line names, why a
+suspended job is parked, and the measured metrics of a selected history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -536,12 +538,12 @@ reads `Unavailable`, never `0%`.
 
 | Key | Action |
 |---|---|
-| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor |
+| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor; scroll the selection details |
 | `Page Up`/`Page Down` | move one page (the pane's visible height) |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node while the tree holds the cursor |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
-| `Tab` (or `f`) / `Shift-Tab` | move the cursor between the tree, the records and the log, forward or back |
+| `Tab` (or `f`) / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
 | `r` | re-read the registry now |
 | `q` | quit |
 
