@@ -533,7 +533,7 @@ reads `Unavailable`, never `0%`.
 | `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, or the log's line cursor |
 | `Page Up`/`Page Down` | move one page (the pane's visible height) |
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
-| `Space` | fold or unfold the selected node |
+| `Space` | fold or unfold the selected node while the tree holds the cursor |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
 | `Tab` (or `f`) / `Shift-Tab` | move the cursor between the tree, the records and the log, forward or back |
 | `r` | re-read the registry now |

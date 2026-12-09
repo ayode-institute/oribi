@@ -438,7 +438,11 @@ func (m *Model) key(pressed string) bool {
 			m.setOpen(m.SelectedID(), delta > 0)
 		}
 	case "toggle":
-		m.fold(m.SelectedID())
+		// Space folds the line under the tree's cursor; the records and log
+		// panes have no tree node for it to act on.
+		if m.Focus == FocusTree {
+			m.fold(m.SelectedID())
+		}
 	case "home":
 		switch m.Focus {
 		case FocusDetails:

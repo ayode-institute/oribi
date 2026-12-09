@@ -1887,7 +1887,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, tree+" | "+detail)
 	}
 
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

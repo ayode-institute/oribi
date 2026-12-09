@@ -1818,3 +1818,23 @@ func TestSelectionIsBrightWhiteAndTheCursorIsInverse(t *testing.T) {
 		t.Fatalf("focused selected line = %q, want the cursor style", rows[8])
 	}
 }
+
+// Space folds the tree only when the tree holds the cursor. A reader scrolling
+// the records or the log must not collapse the selected job by accident.
+func TestSpaceOutsideTheTreeDoesNotFold(t *testing.T) {
+	model := treeModel()
+	model.Selected = 0
+	_ = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	for _, focus := range []int{FocusDetails, FocusLogs} {
+		model.Focus = focus
+		model.key("toggle")
+		if !model.nodeOpen("job-1") {
+			t.Fatalf("focus %d: Space folded the tree from another pane", focus)
+		}
+	}
+	model.Focus = FocusTree
+	model.key("toggle")
+	if model.nodeOpen("job-1") {
+		t.Fatal("Space in the tree did not fold the selected node")
+	}
+}
