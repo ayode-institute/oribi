@@ -101,3 +101,35 @@ func TestJournalEntryIsEmptyWhenNotRecorded(t *testing.T) {
 		t.Fatalf("entry = %q, want no entry", lines)
 	}
 }
+
+// A tool sometimes takes a JSON document as a string argument. The entry lays
+// that document out as JSON rather than leaving it escaped on one line.
+func TestJournalEntryExpandsEmbeddedJSON(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "25", "proj-00000025")
+	runDir := filepath.Join(t.TempDir(), "run")
+	instance := "120000s000025Z-100-deliverer"
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-08T12:00:00Z","kind":"ready","issue":"o/proj#25",`+
+			`"instance":"`+instance+`","agent":"deliverer","step":"fixing-1",`+
+			`"storage":{"runDir":"`+runDir+`"}}`)
+	journal := filepath.Join(runDir, "steps", "fixing-1", "klipspringer", "raw",
+		"host", "20261208", instance, "journal", "s000.jsonl")
+	writePlain(t, journal,
+		`{"kind":"tool.execute.before","data":{"id":"call-1","tool":"write","input":{"content":"{\"nested\":{\"answer\":42}}","path":"/tmp/verdict.json"}}}`)
+
+	leaf := openIssue(t, registryRoot, 25)
+	lines, err := leaf.JournalEntry(instance, "call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"\"content\": {", "\"nested\": {", "\"answer\": 42", "\"path\": \"/tmp/verdict.json\""} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("entry does not lay out the embedded JSON (%q):\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, `\"nested\"`) {
+		t.Fatalf("the embedded JSON is still escaped:\n%s", joined)
+	}
+}

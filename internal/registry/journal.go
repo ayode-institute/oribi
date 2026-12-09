@@ -256,11 +256,54 @@ func prettyJSON(raw []byte) string {
 	if json.Unmarshal(raw, &value) != nil {
 		return clipText(string(raw), journalTextLimit)
 	}
-	pretty, err := json.MarshalIndent(value, "", "  ")
+	pretty, err := json.MarshalIndent(expandJSONStrings(value, 0), "", "  ")
 	if err != nil {
 		return clipText(string(raw), journalTextLimit)
 	}
 	return clipText(string(pretty), journalTextLimit)
+}
+
+// maxEmbeddedJSONDepth bounds how many string-encoded documents deep the
+// expansion will follow. A tool can carry a JSON document as a string inside
+// another; past a few levels that is more likely a cycle in the data than an
+// answer a reader needs.
+const maxEmbeddedJSONDepth = 8
+
+// expandJSONStrings replaces a string whose value is itself a JSON object or
+// array with that decoded value, so a payload passed as a string is laid out as
+// JSON instead of as one escaped line. Scalars are left as strings: "42" is a
+// string the tool wrote, not the number 42.
+func expandJSONStrings(value any, depth int) any {
+	if depth >= maxEmbeddedJSONDepth {
+		return value
+	}
+	switch typed := value.(type) {
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			return typed
+		}
+		var nested any
+		if json.Unmarshal([]byte(trimmed), &nested) != nil {
+			return typed
+		}
+		switch nested.(type) {
+		case map[string]any, []any:
+			return expandJSONStrings(nested, depth+1)
+		}
+		return typed
+	case map[string]any:
+		for name, item := range typed {
+			typed[name] = expandJSONStrings(item, depth+1)
+		}
+		return typed
+	case []any:
+		for index, item := range typed {
+			typed[index] = expandJSONStrings(item, depth+1)
+		}
+		return typed
+	}
+	return value
 }
 
 // resultText renders a tool's result. The content parts are the result's text;
@@ -282,7 +325,15 @@ func resultText(raw json.RawMessage) string {
 				texts = append(texts, part.Text)
 			}
 		}
-		text := clipText(strings.Join(texts, "\n"), journalTextLimit)
+		text := strings.Join(texts, "\n")
+		// A result that is itself a JSON document gets the same layout as an
+		// input, so a tool that answers in JSON is readable without escaping.
+		if trimmed := strings.TrimSpace(text); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			if json.Valid([]byte(trimmed)) {
+				text = prettyJSON([]byte(trimmed))
+			}
+		}
+		text = clipText(text, journalTextLimit)
 		if result.Metadata.Truncated {
 			text += "\n(tool marked the result truncated)"
 		}

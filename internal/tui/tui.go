@@ -691,10 +691,13 @@ func scrollbarCell(row, start, size int) string {
 // the selected log line and its recorded fields. It is exactly rows tall, so the
 // column runs the full height of the body. Content longer than the column ends
 // with the count of lines it could not show, rather than a silent cut.
-func (m *Model) detailsColumn(width, rows int, now time.Time) []string {
+func (m *Model) detailsColumn(width, rows int, now time.Time, colour bool) []string {
 	var lines []string
 	if m.DetailLogs {
 		lines = m.logDetailLines(width)
+		if colour {
+			lines = colourJSONDetails(lines)
+		}
 	} else {
 		lines = m.descriptionLines(m.details, width, now)
 	}
@@ -1268,6 +1271,141 @@ func jqValue(value string) string {
 	default:
 		return jqString + value + resetStyle
 	}
+}
+
+// looksJSONDetail reports whether a details line is, or contains, a JSON
+// segment. The test is shallow on purpose: a line is JSON when it opens with a
+// JSON token or carries a quoted key ("name":), while prose that merely quotes
+// a word stays plain.
+func looksJSONDetail(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[0] {
+	case '{', '[', '}', ']', '"':
+		return true
+	}
+	return strings.HasPrefix(trimmed, "null") || strings.Contains(trimmed, `":`)
+}
+
+// jsonColourState carries an open string across the wrapped lines of one JSON
+// value, so the tail of a long value keeps the string colour.
+type jsonColourState struct {
+	inString bool
+	escaped  bool
+}
+
+// colourJSONDetails applies jq's palette to the JSON segments of the details
+// lines. A line that carries no JSON is returned cleaned and plain.
+func colourJSONDetails(lines []string) []string {
+	out := make([]string, len(lines))
+	state := jsonColourState{}
+	for index, line := range lines {
+		plain := clean(line)
+		if strings.TrimSpace(plain) == "" {
+			// A blank separates detail sections, so an unmatched quote in one
+			// line cannot paint the next section as a string.
+			state = jsonColourState{}
+			out[index] = plain
+			continue
+		}
+		if state.inString || looksJSONDetail(plain) {
+			out[index] = colourJSONDetail(plain, &state)
+			continue
+		}
+		out[index] = plain
+	}
+	return out
+}
+
+// colourJSONDetail colours one line with jq's rules: quoted names before a
+// colon are keys, the other quoted values are strings, null is bright black,
+// and numbers and booleans keep the terminal's default colour.
+func colourJSONDetail(line string, state *jsonColourState) string {
+	var out strings.Builder
+	for index := 0; index < len(line); {
+		if state.inString {
+			start := index
+			for index < len(line) {
+				if state.escaped {
+					state.escaped = false
+					index++
+					continue
+				}
+				switch line[index] {
+				case '\\':
+					state.escaped = true
+				case '"':
+					state.inString = false
+				}
+				index++
+				if !state.inString {
+					break
+				}
+			}
+			out.WriteString(jqString + line[start:index] + resetStyle)
+			continue
+		}
+		switch {
+		case line[index] == '"':
+			start := index
+			state.inString = true
+			index++
+			for index < len(line) {
+				if state.escaped {
+					state.escaped = false
+					index++
+					continue
+				}
+				switch line[index] {
+				case '\\':
+					state.escaped = true
+				case '"':
+					state.inString = false
+				}
+				index++
+				if !state.inString {
+					break
+				}
+			}
+			token := line[start:index]
+			if !state.inString && jsonNameFollows(line, index) {
+				out.WriteString(jqKey + token + resetStyle)
+			} else {
+				out.WriteString(jqString + token + resetStyle)
+			}
+		case strings.HasPrefix(line[index:], "null") && jsonBoundary(line, index+4):
+			out.WriteString(jqNull + "null" + resetStyle)
+			index += 4
+		default:
+			out.WriteByte(line[index])
+			index++
+		}
+	}
+	return out.String()
+}
+
+// jsonNameFollows reports whether the next non-space character is the colon
+// that makes the quoted token a key.
+func jsonNameFollows(line string, at int) bool {
+	for at < len(line) && (line[at] == ' ' || line[at] == '\t') {
+		at++
+	}
+	return at < len(line) && line[at] == ':'
+}
+
+// jsonBoundary reports whether at is a token boundary, so "nullable" is not
+// read as the null token.
+func jsonBoundary(line string, at int) bool {
+	if at >= len(line) {
+		return true
+	}
+	switch line[at] {
+	case ' ', ',', '}', ']':
+		return true
+	}
+	return false
 }
 
 // isNumber reports whether a value is a bare integer.
@@ -1958,7 +2096,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	// The details column follows the centre pane's last selection: the records
 	// cursor's description, or the selected log line and its recorded fields.
-	rightLines := m.detailsColumn(right, rows, now)
+	rightLines := m.detailsColumn(right, rows, now, colour)
 	barStart, barSize := 0, 0
 	if scrollbar {
 		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)
@@ -2092,7 +2230,13 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		if extraTree {
 			divider = "| "
 		}
-		lines = append(lines, tree+divider+centerText+" | "+line(rightText, right))
+		rightCell := line(rightText, right)
+		if m.DetailLogs && colour {
+			// The details are already styled JSON; line() would strip the
+			// escapes. fit them first, then pad the visible cells.
+			rightCell = padVisible(rightText, right)
+		}
+		lines = append(lines, tree+divider+centerText+" | "+rightCell)
 	}
 
 	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))

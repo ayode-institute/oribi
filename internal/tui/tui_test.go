@@ -1963,3 +1963,36 @@ func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
 	}
 	t.Fatal("the selected row is missing")
 }
+
+// The details column colours JSON the way jq does: names blue, string values
+// green, null bright black, and numbers in the terminal's default colour.
+func TestLogDetailsColourJSONWithTheJQPalette(t *testing.T) {
+	model := treeModel()
+	model.LogName = "@liveness"
+	model.Log = []string{`{"tool":"write","status":"ok","count":3,"missing":null}`}
+	model.DetailLogs = true
+	rows := split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	var details strings.Builder
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		parts := strings.SplitN(row, " | ", 3)
+		if len(parts) == 3 {
+			details.WriteString(parts[2])
+		}
+	}
+	got := details.String()
+	for _, want := range []string{
+		jqKey + `"tool"` + resetStyle,
+		jqString + `"write"` + resetStyle,
+		jqNull + "null" + resetStyle,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("details lack %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, jqString+`"tool"`+resetStyle) {
+		t.Fatal("a JSON key must use the key colour, not the string colour")
+	}
+	if strings.Contains(got, jqString+"3"+resetStyle) {
+		t.Fatal("a JSON number must stay in the default colour")
+	}
+}

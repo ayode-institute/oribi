@@ -659,8 +659,13 @@ out=…B`, plus `truncated` or `exit` when recorded). The tool's **arguments** a
 not in `tools.jsonl`; they live in the run's raw capture journal. Tab to the log
 pane and the details column reads that journal entry for the selected call: the
 tool, its status, the permission decisions, the input (the patch text, the shell
-command, the path) and the result. A call whose input was still streaming when
-the run ended shows the partial input the session stream recorded instead.
+command, the path) and the result. A JSON document passed as a string — a
+review verdict written as `content: "{\"…\"}"`, for example — is detected and
+laid out as JSON rather than left escaped on one line. JSON in the details
+column is coloured with the same palette as the log pane: names blue, string
+values green, `null` bright black, numbers and booleans in the terminal's
+default colour. A call whose input was still streaming when the run ended shows
+the partial input the session stream recorded instead.
 
 An `archivist` row is the exception: the archivist writes a **report**, not
 a tool log, and may archive the issue more than once. Its row selects
