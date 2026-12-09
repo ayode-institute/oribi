@@ -109,14 +109,14 @@ type UsageStat struct {
 // gateway writes to @summary at every turn boundary. It is the board's cheap
 // source, so a row total does not parse the agent's raw journal.
 type summaryUsage struct {
-	Instance string `json:"instance"`
-	SrcSeq   int64  `json:"srcSeq"`
-	Tokens   *struct {
+	Instance   string `json:"instance"`
+	SrcSeq     int64  `json:"srcSeq"`
+	TokenUsage *struct {
 		Prompt     *int64 `json:"prompt"`
 		Cached     *int64 `json:"cached"`
 		Completion *int64 `json:"completion"`
 		Reasoning  *int64 `json:"reasoning"`
-	} `json:"tokens"`
+	} `json:"tokenUsage"`
 	CostUSD  *string `json:"costUSD"`
 	Unpriced []struct {
 		Provider   string `json:"provider"`
@@ -154,18 +154,18 @@ func (l *Leaf) completions() (map[string]summaryUsage, error) {
 // journal reader produces, so pricing and the estimate marker follow one rule.
 func summaryUsageOf(summary summaryUsage) rawUsage {
 	usage := rawUsage{}
-	if summary.Tokens != nil {
-		if summary.Tokens.Prompt != nil {
-			usage.input = *summary.Tokens.Prompt
+	if summary.TokenUsage != nil {
+		if summary.TokenUsage.Prompt != nil {
+			usage.input = *summary.TokenUsage.Prompt
 		}
-		if summary.Tokens.Cached != nil {
-			usage.cached = *summary.Tokens.Cached
+		if summary.TokenUsage.Cached != nil {
+			usage.cached = *summary.TokenUsage.Cached
 		}
-		if summary.Tokens.Completion != nil {
-			usage.output = *summary.Tokens.Completion
+		if summary.TokenUsage.Completion != nil {
+			usage.output = *summary.TokenUsage.Completion
 		}
-		if summary.Tokens.Reasoning != nil {
-			usage.reasoning = *summary.Tokens.Reasoning
+		if summary.TokenUsage.Reasoning != nil {
+			usage.reasoning = *summary.TokenUsage.Reasoning
 		}
 	}
 	if summary.CostUSD != nil {
@@ -211,9 +211,11 @@ func (l *Leaf) UsageStat() (UsageStat, error) {
 	complete := true
 	for _, span := range spans {
 		usage := rawUsage{}
-		if summary, ok := completions[span.Instance]; ok {
+		if summary, ok := completions[span.Instance]; ok && summary.TokenUsage != nil {
 			usage = summaryUsageOf(summary)
 		} else {
+			// An older completion row (or none yet): its tokens may be absent or
+			// withheld by the registry's secret redactor, so measure the journal.
 			usage = l.usageOf(span)
 		}
 		total.InputTokens += usage.input

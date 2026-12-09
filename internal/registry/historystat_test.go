@@ -220,9 +220,9 @@ func TestUsageStatReadsCompletionSummaries(t *testing.T) {
 			`{"v":1,"ts":"2026-12-08T12:10:00Z","kind":"ready","issue":"o/proj#12","instance":"`+second+`","agent":"fixer","step":"fixing-2"}`+"\n"+
 			`{"v":1,"ts":"2026-12-08T12:15:00Z","kind":"stop","instance":"`+second+`","reason":"shutdown","wallMs":300000}`)
 	write(t, filepath.Join(leafDir, "@summary"),
-		`{"instance":"`+first+`","srcSeq":1,"tokens":{"prompt":100,"cached":40,"completion":20},"costUSD":"0.0010"}`+"\n"+
-			`{"instance":"`+first+`","srcSeq":2,"tokens":{"prompt":150,"cached":60,"completion":25},"costUSD":"0.0015"}`+"\n"+ // newest turn wins
-			`{"instance":"`+second+`","srcSeq":3,"tokens":{"prompt":50,"completion":5},"unpriced":[{"provider":"vercel","model":"model-x","prompt":50,"completion":5}]}`)
+		`{"instance":"`+first+`","srcSeq":1,"tokenUsage":{"prompt":100,"cached":40,"completion":20},"costUSD":"0.0010"}`+"\n"+
+			`{"instance":"`+first+`","srcSeq":2,"tokenUsage":{"prompt":150,"cached":60,"completion":25},"costUSD":"0.0015"}`+"\n"+ // newest turn wins
+			`{"instance":"`+second+`","srcSeq":3,"tokenUsage":{"prompt":50,"completion":5},"unpriced":[{"provider":"vercel","model":"model-x","prompt":50,"completion":5}]}`)
 	leaf := openIssue(t, registryRoot, 12)
 	stat, err := leaf.UsageStat()
 	if err != nil {
