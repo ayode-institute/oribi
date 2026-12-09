@@ -589,6 +589,8 @@ func (s liveState) rowsOf() []tui.Row {
 				row.Usage = &tui.JobUsage{
 					TotalTokens:   measured.InputTokens + measured.OutputTokens,
 					ToolCalls:     measured.ToolCalls,
+					Agents:        measured.Agents,
+					Wall:          measured.Wall,
 					CostUSD:       measured.CostUSD,
 					CostEstimated: measured.CostEstimated,
 				}

@@ -57,6 +57,11 @@ const (
 	ttokWidth = 6
 	toolWidth = 5
 	costWidth = 8
+	// AGENTS and WALL follow COST when the pane can fit them without collapsing
+	// the key; the 160-column review frame keeps the six-column layout.
+	agentsWidth = 6
+	wallWidth   = 6
+	keyFloor    = 10
 
 	minTreeWidth = 70
 )
@@ -237,8 +242,12 @@ type Row struct {
 // CostEstimated marks a total where at least one instance had to be priced from
 // the catalog instead of the provider's own reported cost.
 type JobUsage struct {
-	TotalTokens   int64
-	ToolCalls     int
+	TotalTokens int64
+	ToolCalls   int
+	// Agents is the number of history rows (agent instances) the job has, and
+	// Wall their elapsed time summed, with the running instance to now.
+	Agents        int
+	Wall          time.Duration
 	CostUSD       *float64
 	CostEstimated bool
 }
@@ -1376,10 +1385,21 @@ func (m *Model) tally() string {
 	return strings.Join(parts, " · ")
 }
 
+// showAgentTotals reports whether the pane can carry AGENTS and WALL while
+// keeping at least keyFloor columns for the key. At 160 columns it cannot; at
+// roughly 168 and above it can.
+func showAgentTotals(left int) bool {
+	fixed := verdictWidth + idleWidth + stateWidth + ttokWidth + toolWidth + costWidth + agentsWidth + wallWidth + 8
+	return left-fixed >= keyFloor
+}
+
 // keyWidth is the room left for the instance key once the fixed columns are
 // placed.
 func keyWidth(left int) int {
 	width := left - verdictWidth - idleWidth - stateWidth - ttokWidth - toolWidth - costWidth - 6
+	if showAgentTotals(left) {
+		width -= agentsWidth + wallWidth + 2
+	}
 	if width < 8 {
 		return 8
 	}
@@ -1388,11 +1408,15 @@ func keyWidth(left int) int {
 
 // columnHeading is the tree's heading row, aligned with the body columns.
 func columnHeading(left int) string {
-	return line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
+	heading := line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
 		line("STATE", stateWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
 		line(textwidth.PadLeft("TOOL", toolWidth), toolWidth) + " " +
-		line(textwidth.PadLeft("COST", costWidth), costWidth) + " " +
-		line("KEY", keyWidth(left))
+		line(textwidth.PadLeft("COST", costWidth), costWidth) + " "
+	if showAgentTotals(left) {
+		heading += line(textwidth.PadLeft("AGENTS", agentsWidth), agentsWidth) + " " +
+			line(textwidth.PadLeft("WALL", wallWidth), wallWidth) + " "
+	}
+	return heading + line("KEY", keyWidth(left))
 }
 
 // columns renders one body row in the tree.
@@ -1403,18 +1427,20 @@ func columnHeading(left int) string {
 // neighbours, and an unreadable log reads as a dash rather than a zero.
 func columns(row Row, left int) string {
 	return line(orDash(row.Verdict), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
-		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage) + " " +
+		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left) + " " +
 		keyCell(row.Key, keyWidth(left))
 }
 
 // usageColumns renders the measured-use cells: total tokens, tool calls and
 // cost. A cost priced from the catalog rather than reported by the provider
 // carries a star, so an estimate is never read as a measured charge.
-func usageColumns(usage *JobUsage) string {
-	tokens, tools, cost := "-", "-", "-"
+func usageColumns(usage *JobUsage, left int) string {
+	tokens, tools, cost, agents, wall := "-", "-", "-", "-", "-"
 	if usage != nil {
 		tokens = tokenCount(usage.TotalTokens)
 		tools = strconv.Itoa(usage.ToolCalls)
+		agents = strconv.Itoa(usage.Agents)
+		wall = compactWall(usage.Wall)
 		if usage.CostUSD != nil {
 			cost = fmt.Sprintf("$%.2f", *usage.CostUSD)
 			if usage.CostEstimated {
@@ -1422,9 +1448,34 @@ func usageColumns(usage *JobUsage) string {
 			}
 		}
 	}
-	return line(textwidth.PadLeft(tokens, ttokWidth), ttokWidth) + " " +
+	out := line(textwidth.PadLeft(tokens, ttokWidth), ttokWidth) + " " +
 		line(textwidth.PadLeft(tools, toolWidth), toolWidth) + " " +
 		line(textwidth.PadLeft(cost, costWidth), costWidth)
+	if showAgentTotals(left) {
+		out += " " + line(textwidth.PadLeft(agents, agentsWidth), agentsWidth) + " " +
+			line(textwidth.PadLeft(wall, wallWidth), wallWidth)
+	}
+	return out
+}
+
+// compactWall renders a summed wall time in one fixed-width cell.
+func compactWall(d time.Duration) string {
+	if d <= 0 {
+		return "0"
+	}
+	minutes := int64(d / time.Minute)
+	switch {
+	case minutes < 1:
+		return "<1m"
+	case minutes < 60:
+		return fmt.Sprintf("%dm%02ds", minutes, int64(d/time.Second)%60)
+	case minutes < 24*60:
+		return fmt.Sprintf("%dh%02dm", minutes/60, minutes%60)
+	case minutes < 100*24*60:
+		return fmt.Sprintf("%dd%dh", minutes/(24*60), (minutes/60)%24)
+	default:
+		return fmt.Sprintf("%dd", minutes/(24*60))
+	}
 }
 
 // tokenCount renders a token total compactly: the column has a fixed width, and

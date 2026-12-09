@@ -458,6 +458,12 @@ log is not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed
 column never shifts its neighbours. When the pane is too narrow for the whole
 key, the head is elided and the issue number at the tail is kept.
 
+When the tree has room — about 167 columns and wider — two more columns follow
+`COST`, before `KEY`: `AGENTS` is the number of history rows (agent instances)
+the leaf lists, and `WALL` is their elapsed time summed, measuring a running
+instance up to now. The narrower layout above omits them so the key stays
+readable.
+
 The records pane is split **vertically**. The left half is the record, line by
 line, with the cursor; the right half is a **description** of the line the
 cursor is on. The description is chosen by the line's field label — its first

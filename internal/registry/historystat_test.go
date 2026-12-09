@@ -123,6 +123,9 @@ func TestUsageStatSumsEveryAgentLog(t *testing.T) {
 	if stat.ToolCalls != 3 {
 		t.Fatalf("tool calls = %d, want every instance's calls", stat.ToolCalls)
 	}
+	if stat.Agents != 3 || stat.Wall != 2973*time.Second {
+		t.Fatalf("agents = %d wall = %v, want 3 and 49m33s", stat.Agents, stat.Wall)
+	}
 	if stat.CostUSD == nil || *stat.CostUSD < 9.9929 || *stat.CostUSD > 9.9931 || stat.CostEstimated {
 		t.Fatalf("cost = %v estimated=%v, want the recorded 9.9930", stat.CostUSD, stat.CostEstimated)
 	}
@@ -237,5 +240,31 @@ func TestUsageStatReadsCompletionSummaries(t *testing.T) {
 	}
 	if !stat.CostEstimated {
 		t.Fatal("a total with a catalog-priced log is not marked estimated")
+	}
+}
+
+// The wall total adds the running instance's elapsed time and does not grow
+// for an older instance that merely lacks a stop row.
+func TestUsageStatWallAddsOnlyTheRunningInstance(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "14", "proj-00000014")
+	started := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)
+	stopped, running := "120000s000014Z-100-fixer", "121000s000015Z-200-fixer"
+	orphan := "110000s000012Z-90-fixer"
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-08T11:00:00Z","kind":"ready","issue":"o/proj#14","instance":"`+orphan+`","agent":"fixer","step":"fixing-0"}`+"\n"+
+			`{"v":1,"ts":"2026-12-08T12:00:00Z","kind":"ready","issue":"o/proj#14","instance":"`+stopped+`","agent":"fixer","step":"fixing-1"}`+"\n"+
+			`{"v":1,"ts":"2026-12-08T12:05:00Z","kind":"stop","instance":"`+stopped+`","reason":"shutdown","wallMs":600000}`+"\n"+
+			`{"v":1,"ts":"`+started+`","kind":"ready","issue":"o/proj#14","instance":"`+running+`","agent":"fixer","step":"fixing-2"}`)
+	leaf := openIssue(t, registryRoot, 14)
+	stat, err := leaf.UsageStat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat.Agents != 3 {
+		t.Fatalf("agents = %d, want 3 history rows", stat.Agents)
+	}
+	if stat.Wall < 12*time.Minute || stat.Wall > 12*time.Minute+10*time.Second {
+		t.Fatalf("wall = %v, want 10m stopped + ~2m running", stat.Wall)
 	}
 }

@@ -1658,3 +1658,37 @@ func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
 		t.Fatalf("LogName = %q", model.LogName)
 	}
 }
+
+// When the pane can fit them, AGENTS and WALL follow COST and precede KEY;
+// the narrow layout keeps its six columns.
+func TestAgentTotalsColumns(t *testing.T) {
+	narrow := columnHeading(66)
+	if strings.Contains(narrow, "AGENTS") || strings.Contains(narrow, "WALL") {
+		t.Fatalf("the 160-column layout grew columns it cannot fit: %q", narrow)
+	}
+	const left = 84
+	heading := columnHeading(left)
+	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth, "AGENTS": agentsWidth, "WALL": wallWidth}
+	positions := map[string]int{}
+	for label, width := range widths {
+		at := strings.Index(heading, label)
+		if at < 0 {
+			t.Fatalf("heading %q does not name %s", heading, label)
+		}
+		positions[label] = at + len(label) - width
+	}
+	positions["KEY"] = strings.Index(heading, "KEY")
+	if !(positions["COST"] < positions["AGENTS"] && positions["AGENTS"] < positions["WALL"] && positions["WALL"] < positions["KEY"]) {
+		t.Fatalf("heading %q does not order COST AGENTS WALL KEY", heading)
+	}
+	cost := 0.26
+	wall := 9*time.Hour + 12*time.Minute
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+		Usage: &JobUsage{TotalTokens: 1_100_000, ToolCalls: 20, Agents: 34, Wall: wall, CostUSD: &cost}}, left)
+	for label, want := range map[string]string{"AGENTS": "    34", "WALL": " 9h12m"} {
+		width := widths[label]
+		if got := body[positions[label] : positions[label]+width]; got != want {
+			t.Fatalf("%s cell = %q, want %q in %q", label, got, want, body)
+		}
+	}
+}

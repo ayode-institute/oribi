@@ -101,8 +101,12 @@ type UsageStat struct {
 	OutputTokens    int64
 	ReasoningTokens int64
 	ToolCalls       int
-	CostUSD         *float64
-	CostEstimated   bool
+	// Agents is how many instances the leaf's history lists; Wall is their
+	// elapsed time summed, with the running instance measured to now.
+	Agents        int
+	Wall          time.Duration
+	CostUSD       *float64
+	CostEstimated bool
 }
 
 // summaryUsage is one agent's completion summary: the cumulative totals the
@@ -209,7 +213,18 @@ func (l *Leaf) UsageStat() (UsageStat, error) {
 		}
 	}
 	complete := true
-	for _, span := range spans {
+	total.Agents = len(spans)
+	for index, span := range spans {
+		if span.Stopped {
+			total.Wall += time.Duration(span.WallMs) * time.Millisecond
+		} else if index == 0 {
+			// Sessions are newest first, so only the first non-stopped span is
+			// the running instance; an older instance with no stop row has no
+			// measured wall and must not grow forever.
+			if start := parseInstant(span.StartedAt); !start.IsZero() {
+				total.Wall += time.Since(start)
+			}
+		}
 		usage := rawUsage{}
 		if summary, ok := completions[span.Instance]; ok && summary.TokenUsage != nil {
 			usage = summaryUsageOf(summary)
