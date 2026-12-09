@@ -301,18 +301,18 @@ func TestJobLineIsAFoldContainer(t *testing.T) {
 	if !strings.HasPrefix(rows[7], "ST  VERDICT") {
 		t.Fatalf("row 8 = %q, want the status and marker gutters in the heading", rows[7])
 	}
-	if !strings.HasPrefix(rows[8], "▶ ▾ ") {
-		t.Fatalf("row 9 = %q, want the job line marked live and open", rows[8])
+	if !strings.HasPrefix(rows[8], "▶[▾ ") {
+		t.Fatalf("row 9 = %q, want the job line marked live, open and selected", rows[8])
 	}
-	if got := strings.TrimPrefix(strings.TrimPrefix(rows[8], "▶ "), "▾ "); got[:7] != "working" {
+	if got := strings.TrimPrefix(strings.TrimPrefix(rows[8], "▶["), "▾ "); got[:7] != "working" {
 		t.Fatalf("row 9 = %q, want the verdict under the VERDICT heading", rows[8])
 	}
 
 	model.Selected = 0
 	model.key("toggle")
 	rows = render()
-	if !strings.HasPrefix(rows[8], "▶ ▸ ") {
-		t.Fatalf("row 9 = %q, want the job line marked live and closed", rows[8])
+	if !strings.HasPrefix(rows[8], "▶[▸ ") {
+		t.Fatalf("row 9 = %q, want the job line marked live, closed and selected", rows[8])
 	}
 	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
 		t.Fatal("folding the job must hide the producers under it")
@@ -1726,5 +1726,44 @@ func TestRunningWallsTickWithTheClock(t *testing.T) {
 	lines = historyStatLines(stat, 70, base.Add(time.Hour))
 	if !strings.Contains(strings.Join(lines, "\n"), "49m 33s") {
 		t.Fatalf("stopped wall moved: %q", strings.Join(lines, "\n"))
+	}
+}
+
+// The selected tree line stays bracketed when the pane loses the cursor, so the
+// selection is readable after tabbing into the records or log pane.
+func TestSelectedTreeRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
+	model := treeModel()
+	model.Selected = 0
+	model.Focus = FocusDetails
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(rows[8], "▶[") || !strings.Contains(rows[8], "] | ") {
+		t.Fatalf("row 9 = %q, want a bracketed selection while the pane is unfocused", rows[8])
+	}
+	// A producer line that is not selected carries no brackets.
+	if strings.Contains(rows[9], "[") {
+		t.Fatalf("row 10 = %q, an unselected line must not be bracketed", rows[9])
+	}
+}
+
+// Tab into the records pane lands on a real collection. A history row can choose
+// history/<instance>.log, which is not a strip entry; the strip would then have
+// no chosen name and its cursor would be invisible.
+func TestTabToDetailsChoosesTheFirstCollection(t *testing.T) {
+	model := treeModel()
+	model.LogNames = []string{"@interventions", "@liveness"}
+	model.LogName = "history/instance.log"
+	model.Records.HistoryLogs = []string{"history/instance.log"}
+	model.Focus = FocusTree
+	model.DetailCursor = 0
+	model.key("tab")
+	if model.Focus != FocusDetails || model.SelectedLog() != "@interventions" {
+		t.Fatalf("focus=%d log=%q, want details and @interventions", model.Focus, model.SelectedLog())
+	}
+	// A chosen collection is kept: tabbing must not override the reader's choice.
+	model.Focus = FocusTree
+	model.LogName = "@liveness"
+	model.key("tab")
+	if model.SelectedLog() != "@liveness" {
+		t.Fatalf("log = %q, a chosen collection must survive the tab", model.SelectedLog())
 	}
 }

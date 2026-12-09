@@ -132,6 +132,18 @@ func (m *Model) adoptLogNames(names []string) bool {
 	return true
 }
 
+// ensureLogChoice makes the strip's cursor visible when the records pane takes
+// focus. A history row can choose a history/<instance>.log, which is not a strip
+// entry; the strip then has no chosen name and the cursor looks invisible. The
+// pane lands on the first collection instead, which is an actual log.
+func (m *Model) ensureLogChoice() {
+	if m.Focus != FocusDetails || m.DetailCursor != 0 || m.logNameIndex() >= 0 || len(m.LogNames) == 0 {
+		return
+	}
+	m.LogName = m.LogNames[0]
+	m.LogCursor, m.LogOffset = 0, 0
+}
+
 // hasHistoryLog reports whether this record publishes the named history log.
 func (m *Model) hasHistoryLog(name string) bool {
 	for _, candidate := range m.Records.HistoryLogs {
@@ -1727,6 +1739,14 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			visible := m.entries[position]
 			prefix := line(visible.status, statusWidth)
 			rest := line(visible.text, left-statusWidth)
+			if position == m.Selected {
+				// Brackets mark the selection whether or not this pane holds the
+				// cursor; inverse is only the cursor. They sit in the status pad
+				// and the last tree cell, so the text keeps its column and the
+				// fold marker stays under its parent.
+				prefix = line(visible.status, statusWidth-1) + "["
+				rest = line(visible.text, left-statusWidth-1) + "]"
+			}
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
 			case position == m.Selected && m.Focus == FocusTree:
@@ -1807,7 +1827,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, tree+" | "+detail)
 	}
 
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
+	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
 	return strings.Join(lines, "\r\n")
 }
 

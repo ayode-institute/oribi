@@ -373,8 +373,10 @@ func (m *Model) key(pressed string) bool {
 	case "refresh":
 	case "tab", "focus":
 		m.Focus = (m.Focus + 1) % 3
+		m.ensureLogChoice()
 	case "back-tab":
 		m.Focus = (m.Focus + 2) % 3
+		m.ensureLogChoice()
 	case "up":
 		switch m.Focus {
 		case FocusDetails:
