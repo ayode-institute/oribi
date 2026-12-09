@@ -1601,7 +1601,7 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 	}
 	cost := 0.28
 	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
-		Usage: &InstanceUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left)
+		Usage: &JobUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left)
 	cells := map[string]string{
 		"TTOK": body[positions["TTOK"] : positions["TTOK"]+ttokWidth],
 		"TOOL": body[positions["TOOL"] : positions["TOOL"]+toolWidth],
@@ -1625,11 +1625,11 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 // The cost star is the estimate marker: a measured charge has none.
 func TestCostColumnMarksOnlyEstimatedCharges(t *testing.T) {
 	cost := 1.5
-	measured := columns(Row{Usage: &InstanceUsage{TotalTokens: 1200, CostUSD: &cost}}, 66)
+	measured := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost}}, 66)
 	if strings.Contains(measured, "*") || !strings.Contains(measured, "$1.50") {
 		t.Fatalf("measured charge = %q", measured)
 	}
-	estimated := columns(Row{Usage: &InstanceUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66)
+	estimated := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66)
 	if !strings.Contains(estimated, "$1.50*") {
 		t.Fatalf("estimated charge = %q", estimated)
 	}

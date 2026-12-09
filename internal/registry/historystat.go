@@ -8,7 +8,11 @@ package registry
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ayode-institute/oribi/internal/sassaby"
 )
 
 // HistoryStat is one past instance's measured cost and activity. Token counts
@@ -40,23 +46,22 @@ type HistoryStat struct {
 	ToolCalls       int
 }
 
-// HistoryStat gathers one instance's metrics. It is called for the selected
-// history row only, so a long history does not parse every journal on refresh.
+// HistoryStat gathers one instance's metrics.
 func (l *Leaf) HistoryStat(instance string) (HistoryStat, error) {
 	spans, _, err := l.Sessions(0)
 	if err != nil {
 		return HistoryStat{}, err
 	}
-	var span *SessionSpan
 	for index := range spans {
 		if spans[index].Instance == instance {
-			span = &spans[index]
-			break
+			return l.historyStat(spans[index]), nil
 		}
 	}
-	if span == nil {
-		return HistoryStat{}, fmt.Errorf("no instance %q in this leaf's session history", instance)
-	}
+	return HistoryStat{}, fmt.Errorf("no instance %q in this leaf's session history", instance)
+}
+
+// historyStat gathers one session's metrics from its span.
+func (l *Leaf) historyStat(span SessionSpan) HistoryStat {
 	stat := HistoryStat{Running: !span.Stopped}
 	if start := parseInstant(span.StartedAt); !start.IsZero() {
 		stat.Start = start
@@ -71,26 +76,330 @@ func (l *Leaf) HistoryStat(instance string) (HistoryStat, error) {
 	} else if !stat.Start.IsZero() {
 		stat.Wall = time.Since(stat.Start)
 	}
+	usage := l.usageOf(span)
+	stat.InputTokens, stat.CachedTokens, stat.OutputTokens, stat.ReasoningTokens =
+		usage.input, usage.cached, usage.output, usage.reasoning
+	stat.CostUSD = usage.cost
+	stat.CostEstimated = usage.costEstimated
+	if span.Storage != nil {
+		stat.ToolCalls = toolCalls(telemetryDir(span.Storage.LogDir), span.Instance)
+	}
+	if cost := sessionCost(span.SessionID); cost != nil {
+		stat.CostUSD = cost
+	}
+	return stat
+}
+
+// UsageStat is the measured use of every agent log recorded for a leaf, summed:
+// every session that has worked the issue, across every step and every route.
+// CostUSD is nil when any instance with measured usage has no cost of its own,
+// because a partial total is not a total; CostEstimated marks a total where at
+// least one instance's charge had to be priced from the catalog.
+type UsageStat struct {
+	InputTokens     int64
+	CachedTokens    int64
+	OutputTokens    int64
+	ReasoningTokens int64
+	ToolCalls       int
+	CostUSD         *float64
+	CostEstimated   bool
+}
+
+// summaryUsage is one agent's completion summary: the cumulative totals the
+// gateway writes to @summary at every turn boundary. It is the board's cheap
+// source, so a row total does not parse the agent's raw journal.
+type summaryUsage struct {
+	Instance string `json:"instance"`
+	SrcSeq   int64  `json:"srcSeq"`
+	Tokens   *struct {
+		Prompt     *int64 `json:"prompt"`
+		Cached     *int64 `json:"cached"`
+		Completion *int64 `json:"completion"`
+		Reasoning  *int64 `json:"reasoning"`
+	} `json:"tokens"`
+	CostUSD  *string `json:"costUSD"`
+	Unpriced []struct {
+		Provider   string `json:"provider"`
+		Model      string `json:"model"`
+		Prompt     int64  `json:"prompt"`
+		Cached     int64  `json:"cached"`
+		Completion int64  `json:"completion"`
+	} `json:"unpriced"`
+}
+
+// completions returns the newest completion summary per instance. Summaries are
+// per-turn running totals, so the last row is the instance's total.
+func (l *Leaf) completions() (map[string]summaryUsage, error) {
+	latest := map[string]summaryUsage{}
+	rows, err := sassaby.All(filepath.Join(l.Path, "@summary"))
+	if err != nil {
+		if errors.Is(err, sassaby.ErrNoRecord) {
+			return latest, nil
+		}
+		return nil, err
+	}
+	for _, row := range rows {
+		var summary summaryUsage
+		if json.Unmarshal(row.Bytes, &summary) != nil || summary.Instance == "" {
+			continue
+		}
+		if prior, ok := latest[summary.Instance]; !ok || summary.SrcSeq >= prior.SrcSeq {
+			latest[summary.Instance] = summary
+		}
+	}
+	return latest, nil
+}
+
+// summaryUsageOf converts a completion summary into the same raw shape the
+// journal reader produces, so pricing and the estimate marker follow one rule.
+func summaryUsageOf(summary summaryUsage) rawUsage {
+	usage := rawUsage{}
+	if summary.Tokens != nil {
+		if summary.Tokens.Prompt != nil {
+			usage.input = *summary.Tokens.Prompt
+		}
+		if summary.Tokens.Cached != nil {
+			usage.cached = *summary.Tokens.Cached
+		}
+		if summary.Tokens.Completion != nil {
+			usage.output = *summary.Tokens.Completion
+		}
+		if summary.Tokens.Reasoning != nil {
+			usage.reasoning = *summary.Tokens.Reasoning
+		}
+	}
+	if summary.CostUSD != nil {
+		if value, err := strconv.ParseFloat(*summary.CostUSD, 64); err == nil && value >= 0 {
+			usage.recorded = &value
+		}
+	}
+	for _, item := range summary.Unpriced {
+		usage.unpriced = append(usage.unpriced, unpricedUsage{
+			Provider: item.Provider, Model: item.Model,
+			Input: item.Prompt, Cached: item.Cached, Output: item.Completion,
+		})
+	}
+	return usage.priced()
+}
+
+// UsageStat sums the measured use of every agent log recorded for this leaf:
+// every session that has worked the issue, including an earlier route. An
+// instance's completion summary is authoritative when it exists; an older
+// instance without one falls back to its raw journal.
+func (l *Leaf) UsageStat() (UsageStat, error) {
+	spans, _, err := l.Sessions(0)
+	if err != nil {
+		return UsageStat{}, err
+	}
+	completions, err := l.completions()
+	if err != nil {
+		return UsageStat{}, err
+	}
+	total := UsageStat{}
+	tools := map[string]int{}
+	dirs := map[string]bool{}
+	for _, span := range spans {
+		if span.Storage != nil {
+			dirs[telemetryDir(span.Storage.LogDir)] = true
+		}
+	}
+	for dir := range dirs {
+		for instance, count := range toolCallsByInstance(dir) {
+			tools[instance] += count
+		}
+	}
+	complete := true
+	for _, span := range spans {
+		usage := rawUsage{}
+		if summary, ok := completions[span.Instance]; ok {
+			usage = summaryUsageOf(summary)
+		} else {
+			usage = l.usageOf(span)
+		}
+		total.InputTokens += usage.input
+		total.CachedTokens += usage.cached
+		total.OutputTokens += usage.output
+		total.ReasoningTokens += usage.reasoning
+		total.ToolCalls += tools[span.Instance]
+		if !total.addCharge(usage) {
+			complete = false
+		}
+	}
+	if !complete {
+		total.CostUSD = nil
+		total.CostEstimated = false
+	}
+	return total, nil
+}
+
+// addCharge folds one instance's charge into the total and reports whether the
+// total is still complete. An instance that ran model calls but has no charge
+// leaves the total unknown; an instance that has not measured any usage yet
+// contributes nothing and must not hide the charges beside it. A charge priced
+// from the catalog marks the whole total estimated.
+func (t *UsageStat) addCharge(usage rawUsage) bool {
+	if usage.cost != nil {
+		if t.CostUSD == nil {
+			zero := 0.0
+			t.CostUSD = &zero
+		}
+		*t.CostUSD += *usage.cost
+		t.CostEstimated = t.CostEstimated || usage.costEstimated
+		return true
+	}
+	return usage.input+usage.cached+usage.output+usage.reasoning == 0
+}
+
+// usageOf reads one session's raw journal, if the session recorded storage.
+func (l *Leaf) usageOf(span SessionSpan) rawUsage {
 	if span.Storage == nil || strings.TrimSpace(span.Storage.RunDir) == "" {
-		return stat, nil
+		return rawUsage{}
 	}
 	// The session row's `run` names the gateway run; the raw instance directory
 	// is named by the supervisor instance. Resolve it by the instance under the
 	// step's raw tree rather than guessing from the gateway key.
 	rawPattern := filepath.Join(span.Storage.RunDir, "steps", span.Step, "klipspringer", "raw", "*", "*", span.Instance)
 	rawDirs, _ := filepath.Glob(rawPattern)
-	if len(rawDirs) > 0 {
-		usage := rawTokenUsage(rawDirs[0])
-		stat.InputTokens, stat.CachedTokens, stat.OutputTokens, stat.ReasoningTokens =
-			usage.input, usage.cached, usage.output, usage.reasoning
-		stat.CostUSD = usage.cost
-		stat.CostEstimated = usage.costEstimated
+	if len(rawDirs) == 0 {
+		return rawUsage{}
 	}
-	stat.ToolCalls = toolCalls(telemetryDir(span.Storage.LogDir), instance)
-	if cost := sessionCost(span.SessionID); cost != nil {
-		stat.CostUSD = cost
+	return cachedRawTokenUsage(rawDirs[0])
+}
+
+// rawUsageCache holds one raw journal's totals until a segment changes. A
+// finished instance is parsed once no matter how often the board refreshes; a
+// live instance is re-read only when it has written.
+var rawUsageCache sync.Map
+
+type cachedRawUsage struct {
+	signature string
+	usage     rawUsage
+}
+
+// journalSignature changes when a segment grows, is replaced or is added.
+func journalSignature(dir string) string {
+	files, _ := filepath.Glob(filepath.Join(dir, "journal", "*.jsonl"))
+	sort.Strings(files)
+	var signature strings.Builder
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&signature, "%s/%d/%d;", filepath.Base(file), info.Size(), info.ModTime().UnixNano())
 	}
-	return stat, nil
+	return signature.String()
+}
+
+// usageCacheRoot is where a finished journal's totals are kept between
+// processes. It is a variable so a test can point it at a temporary directory.
+var usageCacheRoot = defaultUsageCacheRoot()
+
+func defaultUsageCacheRoot() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "oribi", "usage")
+}
+
+// diskUsage is one raw journal's cached total, valid only for the exact segment
+// signature it was measured from.
+type diskUsage struct {
+	Version   int             `json:"version"`
+	Signature string          `json:"signature"`
+	Input     int64           `json:"input"`
+	Cached    int64           `json:"cached"`
+	Output    int64           `json:"output"`
+	Reasoning int64           `json:"reasoning"`
+	Recorded  *float64        `json:"recorded,omitempty"`
+	Unpriced  []unpricedUsage `json:"unpriced,omitempty"`
+}
+
+func diskUsagePath(dir string) (string, bool) {
+	if usageCacheRoot == "" {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return filepath.Join(usageCacheRoot, hex.EncodeToString(sum[:])+".json"), true
+}
+
+// loadRawUsage reads a cached total only when it was measured from this exact
+// segment signature; anything else is a miss.
+func loadRawUsage(dir, signature string) (rawUsage, bool) {
+	path, ok := diskUsagePath(dir)
+	if !ok {
+		return rawUsage{}, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return rawUsage{}, false
+	}
+	var cached diskUsage
+	if json.Unmarshal(data, &cached) != nil || cached.Version != 1 || cached.Signature != signature {
+		return rawUsage{}, false
+	}
+	return rawUsage{
+		input: cached.Input, cached: cached.Cached, output: cached.Output, reasoning: cached.Reasoning,
+		recorded: cached.Recorded, unpriced: cached.Unpriced,
+	}, true
+}
+
+// storeRawUsage persists a measured total. A failed write is not an error: the
+// cache only saves the next process a journal read.
+func storeRawUsage(dir, signature string, usage rawUsage) {
+	path, ok := diskUsagePath(dir)
+	if !ok {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return
+	}
+	data, err := json.Marshal(diskUsage{
+		Version: 1, Signature: signature,
+		Input: usage.input, Cached: usage.cached, Output: usage.output, Reasoning: usage.reasoning,
+		Recorded: usage.recorded, Unpriced: usage.unpriced,
+	})
+	if err != nil {
+		return
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), "usage-*.tmp")
+	if err != nil {
+		return
+	}
+	temp := file.Name()
+	if _, err = file.Write(data); err != nil {
+		file.Close()
+		os.Remove(temp)
+		return
+	}
+	if err = file.Close(); err != nil {
+		os.Remove(temp)
+		return
+	}
+	if os.Rename(temp, path) != nil {
+		os.Remove(temp)
+	}
+}
+
+// cachedRawTokenUsage is rawTokenUsage with the finished-journal cache: memory
+// first, then disk, then the journal itself.
+func cachedRawTokenUsage(dir string) rawUsage {
+	signature := journalSignature(dir)
+	if value, ok := rawUsageCache.Load(dir); ok {
+		cached := value.(cachedRawUsage)
+		if cached.signature == signature {
+			return cached.usage.priced()
+		}
+	}
+	if usage, ok := loadRawUsage(dir, signature); ok {
+		rawUsageCache.Store(dir, cachedRawUsage{signature: signature, usage: usage})
+		return usage.priced()
+	}
+	usage := rawTokenUsage(dir)
+	rawUsageCache.Store(dir, cachedRawUsage{signature: signature, usage: usage})
+	storeRawUsage(dir, signature, usage)
+	return usage.priced()
 }
 
 // rawTokenUsage sums the measured usage on each provider attempt in the step's
@@ -99,8 +408,24 @@ func (l *Leaf) HistoryStat(instance string) (HistoryStat, error) {
 // its own cost and tokens.
 type rawUsage struct {
 	input, cached, output, reasoning int64
-	cost                             *float64
-	costEstimated                    bool
+	// cost is the total after pricing, and costEstimated marks a total where at
+	// least one attempt had to be priced from the catalog. recorded and unpriced
+	// are what the journal measured: they survive the cache so a charge can be
+	// priced when the provider page arrives, without re-reading the journal.
+	cost          *float64
+	costEstimated bool
+	recorded      *float64
+	unpriced      []unpricedUsage
+}
+
+// unpricedUsage is one provider/model's measured attempts with no recorded
+// charge, merged so pricing a finished instance needs only its model totals.
+type unpricedUsage struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Input    int64  `json:"input"`
+	Cached   int64  `json:"cached"`
+	Output   int64  `json:"output"`
 }
 
 // rawTokenUsage sums the measured usage on each provider attempt in the step's
@@ -127,6 +452,11 @@ func rawTokenUsage(rawDir string) rawUsage {
 		scanner := bufio.NewScanner(handle)
 		scanner.Buffer(make([]byte, 64*1024), 4<<20)
 		for scanner.Scan() {
+			// Most journal lines are provider deltas, not lifecycle records. A
+			// substring check skips them before the expensive object decode.
+			if !bytes.Contains(scanner.Bytes(), []byte(`"kind":"provider-attempt"`)) {
+				continue
+			}
 			var outer map[string]any
 			if json.Unmarshal(scanner.Bytes(), &outer) != nil {
 				continue
@@ -178,9 +508,9 @@ func rawTokenUsage(rawDir string) rawUsage {
 		_ = handle.Close()
 	}
 	var total rawUsage
-	estimated := 0.0
-	allPriced := true
-	estimatedAny := false
+	recorded := 0.0
+	hasRecorded := false
+	unpriced := map[string]*unpricedUsage{}
 	for _, row := range attempts {
 		if !row.known {
 			continue
@@ -190,22 +520,58 @@ func rawTokenUsage(rawDir string) rawUsage {
 		total.output += row.output
 		total.reasoning += row.reasoning
 		if row.cost != nil {
-			estimated += *row.cost
+			recorded += *row.cost
+			hasRecorded = true
 			continue
 		}
-		price, ok := catalogPrice(row.provider, row.model)
-		if !ok {
-			allPriced = false
-			continue
+		key := row.provider + "\x00" + row.model
+		entry := unpriced[key]
+		if entry == nil {
+			entry = &unpricedUsage{Provider: row.provider, Model: row.model}
+			unpriced[key] = entry
 		}
-		estimated += price.cost(row.input, row.cached, row.output)
-		estimatedAny = true
+		entry.Input += row.input
+		entry.Cached += row.cached
+		entry.Output += row.output
 	}
-	if allPriced && len(attempts) > 0 {
-		total.cost = &estimated
-		total.costEstimated = estimatedAny
+	if hasRecorded {
+		total.recorded = &recorded
+	}
+	keys := make([]string, 0, len(unpriced))
+	for key := range unpriced {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		total.unpriced = append(total.unpriced, *unpriced[key])
 	}
 	return total
+}
+
+// priced fills the total charge, pricing the unpriced attempts from the
+// provider catalog. A missing price leaves the cost unknown rather than zero.
+func (u rawUsage) priced() rawUsage {
+	if len(u.unpriced) == 0 {
+		if u.recorded != nil {
+			u.cost = u.recorded
+		}
+		return u
+	}
+	total := 0.0
+	if u.recorded != nil {
+		total = *u.recorded
+	}
+	for _, item := range u.unpriced {
+		price, ok := catalogPrice(item.Provider, item.Model)
+		if !ok {
+			u.cost, u.costEstimated = nil, false
+			return u
+		}
+		total += price.cost(item.Input, item.Cached, item.Output)
+		u.costEstimated = true
+	}
+	u.cost = &total
+	return u
 }
 
 // knownString reads a provider/model identity only when the writer marked it
@@ -231,75 +597,104 @@ func (p price) cost(input, cached, output int64) float64 {
 	return float64(input-cached)*p.input + float64(cached)*p.cached + float64(output)*p.output
 }
 
-// catalogPrice fetches the provider's published price once per provider/model.
-// The catalog is public; a failure is cached as an absence so a repeated
-// selection does not retry a blocked network on every refresh.
-var catalogCache sync.Map
+// catalogPages holds one provider's published price page, fetched once. The
+// first caller starts the fetch and waits at most catalogWait; every later
+// caller reads the page or reports the price as unknown until it lands. A
+// failed fetch is cached as an empty page so a blocked network is not retried on
+// every refresh.
+var catalogPages sync.Map
 
-type catalogResult struct {
-	price price
-	ok    bool
+const catalogWait = 1500 * time.Millisecond
+
+type catalogPage struct {
+	prices map[string]price
+}
+
+type catalogFetch struct {
+	done chan struct{}
+	page catalogPage
 }
 
 func catalogPrice(provider, model string) (price, bool) {
 	if provider == "" || model == "" {
 		return price{}, false
 	}
-	key := provider + "\x00" + model
-	if cached, ok := catalogCache.Load(key); ok {
-		result := cached.(catalogResult)
-		return result.price, result.ok
-	}
-	endpoint := ""
-	switch provider {
-	case "vercel":
-		endpoint = "https://ai-gateway.vercel.sh/v1/models"
-	case "openrouter":
-		endpoint = "https://openrouter.ai/api/v1/models"
-	default:
-		catalogCache.Store(key, catalogResult{})
+	endpoint, known := catalogEndpoint(provider)
+	if !known {
 		return price{}, false
 	}
+	value, loaded := catalogPages.Load(provider)
+	if !loaded {
+		fetch := &catalogFetch{done: make(chan struct{})}
+		value, loaded = catalogPages.LoadOrStore(provider, fetch)
+		if !loaded {
+			go func() {
+				fetch.page = fetchCatalog(endpoint)
+				close(fetch.done)
+			}()
+			select {
+			case <-fetch.done:
+			case <-time.After(catalogWait):
+				return price{}, false
+			}
+		}
+	}
+	fetch := value.(*catalogFetch)
+	select {
+	case <-fetch.done:
+		result, ok := fetch.page.prices[model]
+		return result, ok
+	default:
+		return price{}, false
+	}
+}
+
+// catalogEndpoint names the public price page for a provider.
+func catalogEndpoint(provider string) (string, bool) {
+	switch provider {
+	case "vercel":
+		return "https://ai-gateway.vercel.sh/v1/models", true
+	case "openrouter":
+		return "https://openrouter.ai/api/v1/models", true
+	}
+	return "", false
+}
+
+// fetchCatalog reads one provider page into per-model prices. A page that cannot
+// be read is empty, which reads as "no price" rather than as a zero charge.
+func fetchCatalog(endpoint string) catalogPage {
+	page := catalogPage{prices: map[string]price{}}
 	client := &http.Client{Timeout: 6 * time.Second}
 	response, err := client.Get(endpoint)
 	if err != nil {
-		catalogCache.Store(key, catalogResult{})
-		return price{}, false
+		return page
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		catalogCache.Store(key, catalogResult{})
-		return price{}, false
+		return page
 	}
-	var page struct {
+	var body struct {
 		Data []struct {
 			ID      string         `json:"id"`
 			Pricing map[string]any `json:"pricing"`
 		} `json:"data"`
 	}
-	if json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&page) != nil {
-		catalogCache.Store(key, catalogResult{})
-		return price{}, false
+	if json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&body) != nil {
+		return page
 	}
-	for _, entry := range page.Data {
-		if entry.ID != model {
-			continue
-		}
+	for _, entry := range body.Data {
 		in := parsePrice(entry.Pricing, "input", "prompt")
 		out := parsePrice(entry.Pricing, "output", "completion")
-		cachePrice := parsePrice(entry.Pricing, "input_cache_read")
 		if in == 0 && out == 0 {
-			break
+			continue
 		}
-		if cachePrice == 0 {
-			cachePrice = in
+		cached := parsePrice(entry.Pricing, "input_cache_read")
+		if cached == 0 {
+			cached = in
 		}
-		result := catalogResult{price: price{input: in, cached: cachePrice, output: out}, ok: true}
-		catalogCache.Store(key, result)
-		return result.price, true
+		page.prices[entry.ID] = price{input: in, cached: cached, output: out}
 	}
-	catalogCache.Store(key, catalogResult{})
-	return price{}, false
+	return page
 }
 
 func parsePrice(fields map[string]any, names ...string) float64 {
@@ -336,28 +731,39 @@ func measuredValue(usage map[string]any, name string) (int64, bool) {
 // toolCalls counts the distinct tool calls the run telemetry attributes to one
 // instance. The phase rows pair start/end by callId.
 func toolCalls(dir, instance string) int {
+	return toolCallsByInstance(dir)[instance]
+}
+
+// toolCallsByInstance counts every instance's distinct tool calls in one pass:
+// the telemetry file is shared by the run, so counting one instance at a time
+// would read it once per instance.
+func toolCallsByInstance(dir string) map[string]int {
 	file, err := os.Open(filepath.Join(dir, "tools.jsonl"))
 	if err != nil {
-		return 0
+		return map[string]int{}
 	}
 	defer file.Close()
-	calls := map[string]bool{}
+	calls := map[string]map[string]bool{}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 4<<20)
 	for scanner.Scan() {
 		var row struct {
 			Instance string `json:"instance"`
 			CallID   string `json:"callId"`
-			Phase    string `json:"phase"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Instance != instance {
+		if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Instance == "" || row.CallID == "" {
 			continue
 		}
-		if row.CallID != "" {
-			calls[row.CallID] = true
+		if calls[row.Instance] == nil {
+			calls[row.Instance] = map[string]bool{}
 		}
+		calls[row.Instance][row.CallID] = true
 	}
-	return len(calls)
+	counts := map[string]int{}
+	for instance, ids := range calls {
+		counts[instance] = len(ids)
+	}
+	return counts
 }
 
 // sessionCost reads the OpenCode session store's cost when the session id is

@@ -441,16 +441,22 @@ column blank, so the tree stays aligned. A finished route leaves the board only
 when the operator acknowledges it — a resume or a new run clears the mark, as
 does removing the link.
 
-After `STATE` the job line carries the instance's measured use, read from the
-same log the history block reads. `TTOK` is total tokens: input plus output,
-because cached tokens are part of input and reasoning is reported beside output,
-so adding either again would count it twice. `TOOL` is the number of tool calls.
-`COST` is the provider's recorded charge, and a charge priced from the catalog
-instead of reported by the provider is followed by `*`; a row whose log cannot
-be read shows `-` in all three rather than a zero, because an unreadable log is
-not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed column
-never shifts its neighbours. When the pane is too narrow for the whole key, the
-head is elided and the issue number at the tail is kept.
+After `STATE` the job line carries the job's measured use, summed over **every
+agent log** the leaf records — every session that has worked the issue, across
+every step and every route, not only the current instance. Each agent's
+completion summary (`@summary`) supplies its counts; an older instance without
+one is read from its raw journal, and that measurement is cached.
+`TTOK` is total tokens: input plus output, because cached tokens are part of
+input and reasoning is reported beside output, so adding either again would
+count it twice. `TOOL` is the number of tool calls across those logs. `COST` is
+the sum of the recorded charges, and it is followed by `*` when at least one
+log's charge had to be priced from the catalog instead of reported by the
+provider. When any log with measured usage has no charge at all, the total is
+unknown and reads `-`, because a partial sum is not a total; a row whose logs
+cannot be read shows `-` in all three rather than a zero, because an unreadable
+log is not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed
+column never shifts its neighbours. When the pane is too narrow for the whole
+key, the head is elided and the issue number at the tail is kept.
 
 The records pane is split **vertically**. The left half is the record, line by
 line, with the cursor; the right half is a **description** of the line the

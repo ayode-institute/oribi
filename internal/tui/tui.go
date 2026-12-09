@@ -221,21 +221,21 @@ type Row struct {
 	State   string
 	Agent   string
 	Step    string
-	// Usage is what the instance's own log measured. Nil means the leaf or its
-	// journal could not be read, which is not the same as zero use.
-	Usage *InstanceUsage
+	// Usage is what every agent log in the job measured, summed. Nil means the
+	// leaf or its journals could not be read, which is not the same as zero use.
+	Usage *JobUsage
 	// Children are the producers that recorded this job, outermost first:
 	// Hartebeest, then Klipspringer, then Blesbok.
 	Children []Node
 }
 
-// InstanceUsage is one instance's measured use: the total of its provider
-// attempts and the tools it called. TotalTokens is input plus output; cached is
-// part of input and reasoning is reported beside output, so neither is added
-// again. CostUSD is nil when no charge could be recorded or priced, and
-// CostEstimated marks a charge where at least one attempt had to be priced from
+// JobUsage is the measured use of every agent log in a job, summed. TotalTokens
+// is input plus output; cached is part of input and reasoning is reported beside
+// output, so neither is added again. CostUSD is nil when any instance with
+// measured usage has no charge, because a partial total is not a total, and
+// CostEstimated marks a total where at least one instance had to be priced from
 // the catalog instead of the provider's own reported cost.
-type InstanceUsage struct {
+type JobUsage struct {
 	TotalTokens   int64
 	ToolCalls     int
 	CostUSD       *float64
@@ -1406,7 +1406,7 @@ func columns(row Row, left int) string {
 // usageColumns renders the measured-use cells: total tokens, tool calls and
 // cost. A cost priced from the catalog rather than reported by the provider
 // carries a star, so an estimate is never read as a measured charge.
-func usageColumns(usage *InstanceUsage) string {
+func usageColumns(usage *JobUsage) string {
 	tokens, tools, cost := "-", "-", "-"
 	if usage != nil {
 		tokens = tokenCount(usage.TotalTokens)
