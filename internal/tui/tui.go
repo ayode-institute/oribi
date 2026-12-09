@@ -1792,11 +1792,13 @@ func statusStyle(status string) string {
 	}
 }
 
-// headerRow joins one left and one right pane cell of the header band. Each cell
-// is already exactly its pane width; colour is applied per cell so a gauge keeps
-// its own usage colour independently of its neighbour.
-func headerRow(left, right, leftStyle, rightStyle string, colour bool) string {
-	return style(left, leftStyle, colour) + " | " + style(right, rightStyle, colour)
+// headerRow joins the three column cells of the header band. Each cell is
+// already exactly its column width; colour is applied per cell so a gauge keeps
+// its own usage colour independently of its neighbours.
+func headerRow(first, second, third, firstStyle, secondStyle, thirdStyle string, colour bool) string {
+	return style(first, firstStyle, colour) + " | " +
+		style(second, secondStyle, colour) + " | " +
+		style(third, thirdStyle, colour)
 }
 
 // titleBarRow renders one header row as a single continuous title bar: black
@@ -2019,8 +2021,8 @@ func orDash(text string) string {
 	return text
 }
 
-// headerBand renders exactly HeaderBandRows lines. Row 1 is the title. Rows 2-8
-// are split at the pane divider.
+// headerBand renders exactly HeaderBandRows lines. Row 1 is the title, rows 2-7
+// are split into the three columns, and row 8 is the panes' title bar.
 func (m *Model) headerBand(width, left, center, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
 	title, titleStyle := m.titleText()
 	cpu, swap := "", ""
@@ -2056,17 +2058,19 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	// so its heading and the description column's heading sit in their own cells.
 	// The bar is an SGR attribute, so it is gated on colour exactly as the
 	// selection marker is.
-	rightSpan := width - left - 3
+	blank := func(width int) string { return line("", width) }
 	return []string{
 		style(line(title, width), titleStyle, colour),
-		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", rightSpan), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
-		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", rightSpan), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), colour),
-		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", rightSpan), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
-		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", rightSpan), cyanStyle, usageStyle(stats.Disk), colour),
-		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, rightSpan, 100, historyInterval), cyanStyle, cyanStyle, colour),
-		// The machine-total byte band: full left half, its own ten-second cadence and
-		// fixed scale, so a column's height is a rate.
-		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), rightSpan), cyanStyle, cyanStyle, colour),
+		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), blank(right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), "", colour),
+		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", center), blank(right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), "", colour),
+		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", center), blank(right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), "", colour),
+		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", center), blank(right), cyanStyle, usageStyle(stats.Disk), "", colour),
+		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, center, 100, historyInterval), blank(right), cyanStyle, cyanStyle, "", colour),
+		// The machine-total byte band: full left third, its own ten-second cadence
+		// and fixed scale, so a column's height is a rate. The third column carries
+		// the live tally and nothing else, so the fleet's size is read at the edge
+		// of the band rather than under the filesystem gauges.
+		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
 		titleBarRow([]string{
 			line("ST", statusWidth) + strings.Repeat(" ", markerWidth) + columnHeading(left-statusWidth-markerWidth),
 			line(m.detailsHeading(), center),

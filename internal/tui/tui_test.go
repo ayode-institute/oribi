@@ -71,7 +71,7 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.HasPrefix(rows[0], "ORIBI · root: /srv/registry · read 21:50:12 UTC") {
 		t.Errorf("row 1 = %q", rows[0])
 	}
-	left := treeWidth(width)
+	left, center, right := columnWidths(width)
 	for index := 1; index < HeaderBandRows; index++ {
 		divider := strings.Index(rows[index], " | ")
 		if divider < 0 {
@@ -79,11 +79,40 @@ func TestHeaderBandLayout(t *testing.T) {
 			continue
 		}
 		if got := displayWidth(rows[index][:divider]); got != left {
-			t.Errorf("row %d left pane is %d columns, want %d", index+1, got, left)
+			t.Errorf("row %d left column is %d columns, want %d", index+1, got, left)
+		}
+		rest := rows[index][divider+3:]
+		second := strings.Index(rest, " | ")
+		if second < 0 {
+			t.Errorf("row %d has no second divider: %q", index+1, rows[index])
+			continue
+		}
+		if got := displayWidth(rest[:second]); got != center {
+			t.Errorf("row %d centre column is %d columns, want %d", index+1, got, center)
+		}
+		if got := displayWidth(rest[second+3:]); got != right {
+			t.Errorf("row %d right column is %d columns, want %d", index+1, got, right)
 		}
 		if got := displayWidth(rows[index]); got != width {
 			t.Errorf("row %d is %d columns, want %d", index+1, got, width)
 		}
+	}
+	// The third column is reserved for the live tally: it carries that line on the
+	// band's last row and nothing above it.
+	for index := 1; index < HeaderBandRows-2; index++ {
+		divider := strings.Index(rows[index], " | ")
+		rest := rows[index][divider+3:]
+		third := rest[strings.Index(rest, " | ")+3:]
+		if strings.TrimSpace(third) != "" {
+			t.Errorf("row %d third column = %q, want blank", index+1, third)
+		}
+	}
+	tally := rows[HeaderBandRows-2]
+	divider := strings.Index(tally, " | ")
+	rest := tally[divider+3:]
+	third := rest[strings.Index(rest, " | ")+3:]
+	if !strings.Contains(third, "live") {
+		t.Errorf("row 7 third column = %q, want the live tally", third)
 	}
 	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
 		t.Errorf("row 2 = %q", rows[1])
