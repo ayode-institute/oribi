@@ -647,6 +647,11 @@ the row, not to the leaf's collections, and the pane's title names it. It is the
 agent's log, so the pane keeps its newest-first order. A legacy instance whose
 ready row records no storage has no log to read.
 
+A tool row carries the call's progress while its input streams
+(`chars=… elapsed=…`) and its outcome when it ends (`status=… duration=… in=…B
+out=…B`, plus `truncated` or `exit` when recorded). The tool's **arguments** are
+not in `tools.jsonl`; they live in the run's raw capture journal.
+
 An `archivist` row is the exception: the archivist writes a **report**, not
 a tool log, and may archive the issue more than once. Its row selects
 `history/<instance>.md`, the step evidence that instance's own `@state` row

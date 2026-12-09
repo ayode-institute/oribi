@@ -119,3 +119,29 @@ func TestArchivistReportReadsTheStepEvidence(t *testing.T) {
 		t.Fatalf("report = %v, want the step evidence, not the legacy file", lines)
 	}
 }
+
+// A tool's input streams: the log shows the progress it recorded, and the
+// completed row shows the outcome fields, so a long call is not blank.
+func TestHistoryLogShowsToolProgressAndOutcome(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "21", "proj-00000021")
+	runDir := filepath.Join(t.TempDir(), "run")
+	logDir := filepath.Join(t.TempDir(), "logs")
+	instance := "120000s000021Z-100-deliverer"
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-08T12:00:00Z","kind":"ready","issue":"o/proj#21","instance":"`+instance+`","agent":"deliverer","step":"pull-request-7","storage":{"runDir":"`+runDir+`","logDir":"`+logDir+`"}}`)
+	writePlain(t, filepath.Join(logDir, "telemetry", "tools.jsonl"),
+		`{"ts":"2026-12-08T12:05:00Z","instance":"`+instance+`","tool":"patch","phase":"input","callId":"c1","inputCharsSoFar":4482,"elapsedMs":93521}`+"\n"+
+			`{"ts":"2026-12-08T12:06:00Z","instance":"`+instance+`","tool":"patch","phase":"end","callId":"c1","inputBytes":7284,"outputBytes":449,"status":"ok","durationMs":66}`)
+	leaf := openIssue(t, registryRoot, 21)
+	lines, err := leaf.Log("history/"+instance+".log", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"phase=input callId=c1 chars=4482", "elapsed=1m33.521s", "status=ok", "duration=66ms", "in=7284B", "out=449B"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("log lacks %q:\n%s", want, joined)
+		}
+	}
+}

@@ -111,18 +111,26 @@ func readTelemetry(dir, instance string) []string {
 		for scanner.Scan() {
 			raw := scanner.Bytes()
 			var event struct {
-				TS            string `json:"ts"`
-				Instance      string `json:"instance"`
-				Agent         string `json:"agent"`
-				Step          string `json:"step"`
-				Tool          string `json:"tool"`
-				Phase         string `json:"phase"`
-				CallID        string `json:"callId"`
-				Turns         int    `json:"turns"`
-				ModelCalls    int    `json:"modelCalls"`
-				ToolCalls     int    `json:"toolCalls"`
-				LongestTurnMs int64  `json:"longestTurnMs"`
-				LongestGapMs  int64  `json:"longestGapMs"`
+				TS              string `json:"ts"`
+				Instance        string `json:"instance"`
+				Agent           string `json:"agent"`
+				Step            string `json:"step"`
+				Tool            string `json:"tool"`
+				Phase           string `json:"phase"`
+				CallID          string `json:"callId"`
+				Turns           int    `json:"turns"`
+				ModelCalls      int    `json:"modelCalls"`
+				ToolCalls       int    `json:"toolCalls"`
+				LongestTurnMs   int64  `json:"longestTurnMs"`
+				LongestGapMs    int64  `json:"longestGapMs"`
+				InputCharsSoFar int64  `json:"inputCharsSoFar"`
+				ElapsedMs       int64  `json:"elapsedMs"`
+				InputBytes      int64  `json:"inputBytes"`
+				OutputBytes     int64  `json:"outputBytes"`
+				Status          string `json:"status"`
+				DurationMs      int64  `json:"durationMs"`
+				Truncated       bool   `json:"truncated"`
+				ExitCode        *int   `json:"exitCode"`
 			}
 			if json.Unmarshal(raw, &event) != nil || event.Instance != instance {
 				continue
@@ -132,8 +140,38 @@ func readTelemetry(dir, instance string) []string {
 				rows = append(rows, row{at: event.TS, line: fmt.Sprintf("%s turn summary turns=%d modelCalls=%d toolCalls=%d longestTurnMs=%d longestGapMs=%d",
 					event.TS, event.Turns, event.ModelCalls, event.ToolCalls, event.LongestTurnMs, event.LongestGapMs)})
 			case "tools.jsonl":
-				rows = append(rows, row{at: event.TS, line: fmt.Sprintf("%s tool=%s phase=%s callId=%s",
-					event.TS, valueOrDash(event.Tool), valueOrDash(event.Phase), valueOrDash(event.CallID))})
+				line := fmt.Sprintf("%s tool=%s phase=%s callId=%s",
+					event.TS, valueOrDash(event.Tool), valueOrDash(event.Phase), valueOrDash(event.CallID))
+				if event.Phase == "input" {
+					// A tool's input streams: show the progress the record has, so a
+					// long patch is not mistaken for a stuck call.
+					if event.InputCharsSoFar > 0 {
+						line += fmt.Sprintf(" chars=%d", event.InputCharsSoFar)
+					}
+					if event.ElapsedMs > 0 {
+						line += " elapsed=" + (time.Duration(event.ElapsedMs) * time.Millisecond).String()
+					}
+				} else {
+					if event.Status != "" {
+						line += " status=" + event.Status
+					}
+					if event.DurationMs > 0 {
+						line += " duration=" + (time.Duration(event.DurationMs) * time.Millisecond).String()
+					}
+					if event.InputBytes > 0 {
+						line += fmt.Sprintf(" in=%dB", event.InputBytes)
+					}
+					if event.OutputBytes > 0 {
+						line += fmt.Sprintf(" out=%dB", event.OutputBytes)
+					}
+					if event.Truncated {
+						line += " truncated"
+					}
+					if event.ExitCode != nil {
+						line += fmt.Sprintf(" exit=%d", *event.ExitCode)
+					}
+				}
+				rows = append(rows, row{at: event.TS, line: line})
 			}
 		}
 		_ = file.Close()
