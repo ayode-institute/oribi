@@ -58,8 +58,9 @@ func TestHistoryLogReadsOneInstancesTelemetry(t *testing.T) {
 	}
 }
 
-// Each archivist history line shows that instance's section of the append-only
-// archive, not the whole issue report.
+// A leaf written before @state carried evidence still keeps its archive in one
+// append-only file; each line shows that instance's section, matched by step and
+// run, newest first.
 func TestArchivistReportSelectsTheInstancesSection(t *testing.T) {
 	storage, registryRoot := storageTree(t)
 	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "13", "proj-00000013")
@@ -89,5 +90,32 @@ func TestArchivistReportSelectsTheInstancesSection(t *testing.T) {
 	}
 	if len(lines) != 3 || !strings.Contains(lines[1], "Second archive") || strings.Contains(strings.Join(lines, "\n"), "First archive") {
 		t.Fatalf("second report = %v", lines)
+	}
+}
+
+// The archive record is the step's evidence artifact, the same artifact every
+// agent produces, named by the leaf's own @state row. A stale section in the
+// legacy append-only file must not win over it.
+func TestArchivistReportReadsTheStepEvidence(t *testing.T) {
+	storage, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "14", "proj-00000014")
+	instance := "120000s000014Z-100-archivist"
+	runDir := filepath.Join(issueDir(storage, "14"), "logs", "run-a")
+	record := filepath.Join(runDir, "steps", "abandoned-1", "work.abandoned.md")
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-08T12:00:00Z","kind":"ready","issue":"o/proj#14","instance":"`+instance+`","agent":"archivist","step":"abandoned-1","run":"host/20261208/120000s000014Z-100-archivist","storage":{"runDir":"`+runDir+`","logDir":"`+runDir+`"}}`)
+	write(t, filepath.Join(leafDir, "@state"),
+		`{"v":1,"seq":1,"ts":"2026-12-08T12:01:00Z","issue":"o/proj#14","run":"run-a","host":"h","step":"abandoned-1","agent":"archivist","instance":"`+instance+`","from":"abandoned","to":"abandoned","outcome":"completed","terminal":true,"evidence":["`+record+`"]}`)
+	writePlain(t, record, "# Route archive record\nwork.abandoned.md body")
+	writePlain(t, filepath.Join(issueDir(storage, "14"), "state", "archivist.md"),
+		"===== 2026-12-08T11:00:00Z route=old step=abandoned-1 sha256=aaa =====\n# Stale section")
+	leaf := openIssue(t, registryRoot, 14)
+	lines, err := leaf.Log("history/"+instance+".md", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "work.abandoned.md body") || strings.Contains(joined, "Stale section") {
+		t.Fatalf("report = %v, want the step evidence, not the legacy file", lines)
 	}
 }

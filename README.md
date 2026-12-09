@@ -645,10 +645,11 @@ ready row records no storage has no log to read.
 
 An `archivist` row is the exception: the archivist writes a **report**, not
 a tool log, and may archive the issue more than once. Its row selects
-`history/<instance>.md`, the instance's own banner-delimited section of the
-append-only `state/archivist.md`, and the pane draws it **top-to-bottom** — the
-banner, then the report — with the cursor starting on the banner. The whole
-issue archive is never a strip entry.
+`history/<instance>.md`, the step evidence that instance's own `@state` row
+names — the same artifact every other agent produces — and the pane draws it
+**top-to-bottom** with the cursor at the top. A leaf written before `@state`
+carried evidence falls back to the instance's banner-delimited section of the
+append-only `state/archivist.md`. The whole issue archive is never a strip entry.
 
 The selected history row also adds the instance's **measured metrics** to the
 right pane: start, end and wall time, cost, input, cached, output and reasoning
@@ -722,9 +723,10 @@ even though they live outside the registry. They render through the same field
 formatter as the legacy collections, so the two cannot state different units.
 
 The archivist's report is **not** a collection in the strip. It is reached from
-the archivist's history row, one section per instance, so a suspended or
-abandoned job carries the record of why it stopped without a single
-`local/archivist.md` claiming to be the whole issue's archive.
+the archivist's history row, one record per instance, read from the step evidence
+the leaf's `@state` row names, so a suspended or abandoned job carries the record
+of why it stopped without a single `local/archivist.md` claiming to be the whole
+issue's archive.
 
 **The choice is a name, not a position.** Picking `@state` and then moving
 through the tree keeps showing `@state`, job after job, as long as that leaf

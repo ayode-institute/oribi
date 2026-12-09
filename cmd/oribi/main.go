@@ -692,7 +692,8 @@ func (s liveState) recordsOf(key string) tui.Record {
 				continue
 			}
 			// The archivist writes a report, not a tool log: its history line
-			// selects that instance's own section of the append-only archive.
+			// selects that instance's archive record, the step evidence the
+			// leaf's @state row names.
 			if span.Agent == "archivist" {
 				historyLogs = append(historyLogs, "history/"+span.Instance+".md")
 				continue

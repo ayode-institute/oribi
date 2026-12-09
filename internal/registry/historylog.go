@@ -165,10 +165,12 @@ func readTail(path string, n int) []string {
 	return lines
 }
 
-// archivistReport returns the archive section a specific archivist instance
-// wrote. The leaf keeps one append-only `state/archivist.md` with a banner per
-// run, because the archivist may run many times; the history line shows only its
-// own section, not the whole issue's archive.
+// archivistReport returns the archive record a specific archivist instance
+// wrote. The record is the step's evidence artifact, the same artifact every
+// agent produces; the leaf's own `@state` row names its path, so there is no
+// second place to write and no convention for an agent to infer. Leaves written
+// before `@state` carried evidence kept one append-only `state/archivist.md`
+// with a banner per run; that file remains the fallback for those runs.
 func (l *Leaf) archivistReport(instance string) ([]string, error) {
 	spans, _, err := l.Sessions(0)
 	if err != nil {
@@ -186,6 +188,9 @@ func (l *Leaf) archivistReport(instance string) ([]string, error) {
 	}
 	if span.Agent != "archivist" {
 		return nil, fmt.Errorf("instance %q is not an archivist", instance)
+	}
+	if lines, ok := l.archivistEvidence(instance, span); ok {
+		return lines, nil
 	}
 	stateDir, _, err := l.currentStateDir()
 	if err != nil {
@@ -218,6 +223,36 @@ func (l *Leaf) archivistReport(instance string) ([]string, error) {
 		return matched.lines, nil
 	}
 	return nil, fmt.Errorf("no archive record for step %q of %s", span.Step, instance)
+}
+
+// archivistEvidence reads the artifact this instance's `@state` row names. The
+// instance is the exact match; the run field differs between the session and
+// route collections, so it is not compared. A row written before the instance
+// field existed is matched by step and agent, newest first.
+func (l *Leaf) archivistEvidence(instance string, span *SessionSpan) ([]string, bool) {
+	states, _, err := l.RouteStates(0)
+	if err != nil {
+		return nil, false
+	}
+	for _, row := range states {
+		switch {
+		case row.Instance != "":
+			if row.Instance != instance {
+				continue
+			}
+		case row.Step == span.Step && (row.Agent == "" || row.Agent == span.Agent):
+		default:
+			continue
+		}
+		for _, artifact := range row.Evidence {
+			body, err := os.ReadFile(artifact)
+			if err != nil || strings.TrimSpace(string(body)) == "" {
+				continue
+			}
+			return strings.Split(strings.TrimRight(string(body), "\n"), "\n"), true
+		}
+	}
+	return nil, false
 }
 
 // archivistSection is one banner-delimited record in state/archivist.md.
