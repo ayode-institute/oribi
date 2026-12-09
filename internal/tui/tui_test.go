@@ -1767,3 +1767,26 @@ func TestTabToDetailsChoosesTheFirstCollection(t *testing.T) {
 		t.Fatalf("log = %q, a chosen collection must survive the tab", model.SelectedLog())
 	}
 }
+
+// The selected history row is bracketed in its indent and its pad, so the
+// instance/agent/status columns keep their positions. The bracket survives the
+// cursor leaving the pane; inverse is only the cursor.
+func TestSelectedHistoryRowIsBracketed(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"history   2 instance(s), newest first",
+		"          plan  agent  instance-one  running",
+		"          plan  agent  instance-two  stopped",
+	}}
+	model.Focus = FocusDetails
+	model.DetailCursor = 2
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	joined := strings.Join(rows, "\n")
+	if !strings.Contains(joined, "[") || !strings.Contains(joined, "]") {
+		t.Fatalf("selected history row is not bracketed:\n%s", joined)
+	}
+	// The unselected sibling keeps its plain row.
+	if strings.Contains(joined, "instance-two") && strings.Contains(joined, "[plan  agent  instance-two") {
+		t.Fatalf("an unselected history row was bracketed:\n%s", joined)
+	}
+}

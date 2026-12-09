@@ -976,6 +976,37 @@ const (
 	jqNull   = "\x1b[0;90m"
 )
 
+// bracketIndented marks a row as selected without moving its text: the opening
+// bracket takes the last indent cell and the closing one the first pad after
+// the content. The row keeps its width, so the history columns still line up.
+func bracketIndented(text string, width int) string {
+	fitted := line(text, width)
+	runes := []rune(fitted)
+	if len(runes) < 2 {
+		return fitted
+	}
+	open := 0
+	for open < len(runes) && runes[open] == ' ' {
+		open++
+	}
+	if open == 0 || open >= len(runes) {
+		return fitted
+	}
+	runes[open-1] = '['
+	close := len(runes) - 1
+	for close > open && runes[close] == ' ' {
+		close--
+	}
+	if close+1 < len(runes) {
+		close++
+	}
+	if close <= open-1 {
+		close = len(runes) - 1
+	}
+	runes[close] = ']'
+	return string(runes)
+}
+
 // logLine renders one log row in the log pane.
 //
 // The text is fitted first and coloured after, because line() sanitises control
@@ -1812,8 +1843,17 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			at := m.DetailOffset + index - 1
 			if at < len(details) {
 				record = line(details[at].text, recordWidth)
+				selected := at == m.DetailCursor-1
+				// The history rows are indented continuations of the history
+				// field. Bracket the selected one in its indent and its first
+				// pad, so the instance/agent/status columns do not shift. The
+				// bracket stays when the cursor moves to another pane; inverse
+				// is only the cursor.
+				if selected && strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history" {
+					record = bracketIndented(details[at].text, recordWidth)
+				}
 				switch {
-				case m.Focus == FocusDetails && at == m.DetailCursor-1:
+				case selected && m.Focus == FocusDetails:
 					record = style(record, selectStyle, colour)
 				case m.marks.detail[details[at].label]:
 					record = style(record, boldStyle, colour)
