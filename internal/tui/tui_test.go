@@ -1259,7 +1259,7 @@ func TestLogPaneSaysWhenACollectionIsEmpty(t *testing.T) {
 
 func TestColumnsFitThePane(t *testing.T) {
 	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
-	rendered := columns(row, 70)
+	rendered := columns(row, 70, time.Now())
 	if got := displayWidth(rendered); got != 70 {
 		t.Fatalf("columns width = %d, want 70 (%q)", got, rendered)
 	}
@@ -1514,7 +1514,7 @@ func TestHistoryStatBlockAlignsValues(t *testing.T) {
 		Wall: 12*time.Hour + 34*time.Minute + 12*time.Second, CostUSD: &cost, CostEstimated: true,
 		InputTokens: 1000, CachedTokens: 10, OutputTokens: 0, ReasoningTokens: 1234567, ToolCalls: 15,
 	}
-	lines := historyStatLines(stat, 70)
+	lines := historyStatLines(stat, 70, time.Now())
 	want := []string{
 		"Start time:", "End time:", "Wall time:", "Cost:", "Input tokens:",
 		"Cached tokens:", "Cache rate:", "Output tokens:", "Reasoning tokens:", "Tool calls:",
@@ -1543,7 +1543,7 @@ func TestHistoryStatBlockAlignsValues(t *testing.T) {
 // A fully recorded provider cost carries no estimate marker.
 func TestHistoryStatRecordedCostHasNoMarker(t *testing.T) {
 	cost := 12.34
-	lines := historyStatLines(HistoryStat{CostUSD: &cost, CostEstimated: false}, 70)
+	lines := historyStatLines(HistoryStat{CostUSD: &cost, CostEstimated: false}, 70, time.Now())
 	if !strings.HasSuffix(lines[3], "$12.34") || strings.Contains(lines[3], "estimated") {
 		t.Fatalf("cost line = %q", lines[3])
 	}
@@ -1601,7 +1601,7 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 	}
 	cost := 0.28
 	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
-		Usage: &JobUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left)
+		Usage: &JobUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left, time.Now())
 	cells := map[string]string{
 		"TTOK": body[positions["TTOK"] : positions["TTOK"]+ttokWidth],
 		"TOOL": body[positions["TOOL"] : positions["TOOL"]+toolWidth],
@@ -1614,7 +1614,7 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 		t.Fatalf("key cell = %q, want the issue number kept and the head elided", key)
 	}
 
-	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking"}, left)
+	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking"}, left, time.Now())
 	for label, width := range map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth} {
 		if got := unknown[positions[label] : positions[label]+width]; strings.TrimSpace(got) != "-" {
 			t.Fatalf("%s cell without a readable log = %q, want a dash", label, got)
@@ -1625,11 +1625,11 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 // The cost star is the estimate marker: a measured charge has none.
 func TestCostColumnMarksOnlyEstimatedCharges(t *testing.T) {
 	cost := 1.5
-	measured := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost}}, 66)
+	measured := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost}}, 66, time.Now())
 	if strings.Contains(measured, "*") || !strings.Contains(measured, "$1.50") {
 		t.Fatalf("measured charge = %q", measured)
 	}
-	estimated := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66)
+	estimated := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66, time.Now())
 	if !strings.Contains(estimated, "$1.50*") {
 		t.Fatalf("estimated charge = %q", estimated)
 	}
@@ -1684,11 +1684,47 @@ func TestAgentTotalsColumns(t *testing.T) {
 	cost := 0.26
 	wall := 9*time.Hour + 12*time.Minute
 	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
-		Usage: &JobUsage{TotalTokens: 1_100_000, ToolCalls: 20, Agents: 34, Wall: wall, CostUSD: &cost}}, left)
-	for label, want := range map[string]string{"AGENTS": "    34", "WALL": " 9h12m"} {
+		Usage: &JobUsage{TotalTokens: 1_100_000, ToolCalls: 20, Agents: 34, Wall: wall, CostUSD: &cost}}, left, time.Now())
+	for label, want := range map[string]string{"AGENTS": "    34", "WALL": " 9h12m00s"} {
 		width := widths[label]
 		if got := body[positions[label] : positions[label]+width]; got != want {
 			t.Fatalf("%s cell = %q, want %q in %q", label, got, want, body)
 		}
+	}
+}
+
+// The left WALL and the right history wall advance while the instance is
+// running, without waiting for a registry refresh.
+func TestRunningWallsTickWithTheClock(t *testing.T) {
+	const left = 84
+	base := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
+	usage := &JobUsage{
+		TotalTokens: 1_100_000, ToolCalls: 20, Agents: 69,
+		Wall: 49*time.Minute + 33*time.Second, WallAt: base, Running: true,
+	}
+	heading := columnHeading(left)
+	wallAt := strings.Index(heading, "WALL") - (wallWidth - len("WALL"))
+	cell := func(now time.Time) string {
+		body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking", Usage: usage}, left, now)
+		return body[wallAt : wallAt+wallWidth]
+	}
+	if got := cell(base); got != "   49m33s" {
+		t.Fatalf("WALL at base = %q", got)
+	}
+	if got := cell(base.Add(5 * time.Second)); got != "   49m38s" {
+		t.Fatalf("WALL after five seconds = %q", got)
+	}
+
+	stat := HistoryStat{Start: base.Add(-49*time.Minute - 33*time.Second), Wall: 49*time.Minute + 33*time.Second, Running: true}
+	lines := historyStatLines(stat, 70, base.Add(5*time.Second))
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "49m 38s") {
+		t.Fatalf("history wall did not tick: %q", joined)
+	}
+	// A stopped instance's wall is its recorded total, not the clock.
+	stat.Running = false
+	lines = historyStatLines(stat, 70, base.Add(time.Hour))
+	if !strings.Contains(strings.Join(lines, "\n"), "49m 33s") {
+		t.Fatalf("stopped wall moved: %q", strings.Join(lines, "\n"))
 	}
 }

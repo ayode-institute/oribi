@@ -60,7 +60,7 @@ const (
 	// AGENTS and WALL follow COST when the pane can fit them without collapsing
 	// the key; the 160-column review frame keeps the six-column layout.
 	agentsWidth = 6
-	wallWidth   = 6
+	wallWidth   = 9
 	keyFloor    = 10
 
 	minTreeWidth = 70
@@ -227,6 +227,9 @@ type Row struct {
 	State   string
 	Agent   string
 	Step    string
+	// Instance is the current agent instance of the job, so the history block
+	// can tell whether a selected history row is the one still running.
+	Instance string
 	// Usage is what every agent log in the job measured, summed. Nil means the
 	// leaf or its journals could not be read, which is not the same as zero use.
 	Usage *JobUsage
@@ -245,9 +248,13 @@ type JobUsage struct {
 	TotalTokens int64
 	ToolCalls   int
 	// Agents is the number of history rows (agent instances) the job has, and
-	// Wall their elapsed time summed, with the running instance to now.
+	// Wall their elapsed time summed to WallAt. Running says the newest
+	// instance contributed live elapsed time, so the display adds the time
+	// since WallAt on every frame.
 	Agents        int
 	Wall          time.Duration
+	WallAt        time.Time
+	Running       bool
 	CostUSD       *float64
 	CostEstimated bool
 }
@@ -501,14 +508,14 @@ func (m *Model) setOpen(id string, open bool) {
 }
 
 // flatten turns the tree into the visible lines, honouring every fold.
-func (m *Model) flatten(left int) []entry {
+func (m *Model) flatten(left int, now time.Time) []entry {
 	var out []entry
 	for _, row := range m.Rows {
 		marker := treeBlankMarker
 		if len(row.Children) > 0 {
 			marker = foldMarker(m.nodeOpen(row.Key))
 		}
-		content := columns(row, left-statusWidth-markerWidth)
+		content := columns(row, left-statusWidth-markerWidth, now)
 		out = append(out, entry{id: row.Key, key: row.Key, status: statusGlyph(row.Verdict),
 			text: marker + content, content: content, job: true})
 		if !m.nodeOpen(row.Key) {
@@ -651,7 +658,7 @@ func scrollbarCell(row, start, size int) string {
 // on, wrapped to the description column. It is reference text keyed by the
 // line's label: the column says what the field is, never what this instance's
 // value happens to be, so it cannot be read as a second conclusion.
-func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
+func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time) []string {
 	text := logStripDescription
 	label := ""
 	if m.DetailCursor > 0 {
@@ -672,8 +679,12 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 	if instance := m.selectedHistoryInstance(); instance != "" {
 		switch {
 		case m.HistoryStat != nil && m.HistoryStatInstance == instance:
+			stat := *m.HistoryStat
+			if !m.historyInstanceIsRunning(instance) {
+				stat.Running = false
+			}
 			lines = append(lines, "")
-			lines = append(lines, historyStatLines(*m.HistoryStat, width)...)
+			lines = append(lines, historyStatLines(stat, width, now)...)
 		case m.HistoryStatPending && m.HistoryStatInstance == instance:
 			lines = append(lines, "")
 			lines = append(lines, wrapWords("Reading instance metrics…", width)...)
@@ -692,7 +703,7 @@ func (m *Model) descriptionLines(details []wrappedLine, width int) []string {
 
 // historyStatLines renders the metric block for one instance. Labels are left
 // aligned and values right aligned to a common cell, matching the log tables.
-func historyStatLines(stat HistoryStat, width int) []string {
+func historyStatLines(stat HistoryStat, width int, now time.Time) []string {
 	if stat.Err != "" {
 		return wrapWords("Instance metrics unavailable: "+stat.Err, width)
 	}
@@ -725,10 +736,17 @@ func historyStatLines(stat HistoryStat, width int) []string {
 	if stat.InputTokens > 0 {
 		cacheRate = fmt.Sprintf("%d%%", (stat.CachedTokens*100+stat.InputTokens/2)/stat.InputTokens)
 	}
+	wall := stat.Wall
+	if stat.Running && !stat.Start.IsZero() {
+		wall = now.Sub(stat.Start)
+		if wall < 0 {
+			wall = 0
+		}
+	}
 	rows := []struct{ label, value string }{
 		{"Start time", start},
 		{"End time", end},
-		{"Wall time", historyWall(stat.Wall)},
+		{"Wall time", historyWall(wall)},
 		{"Cost", cost},
 		{"Input tokens", commas(stat.InputTokens)},
 		{"Cached tokens", commas(stat.CachedTokens)},
@@ -802,6 +820,17 @@ func (m *Model) selectedHistoryInstance() string {
 		return ""
 	}
 	return fields[2]
+}
+
+// historyInstanceIsRunning reports whether the selected history row is the
+// job's current instance and that instance is still live. Only that row's wall
+// ticks; an older row, even one with no stop row, is history.
+func (m *Model) historyInstanceIsRunning(instance string) bool {
+	if instance == "" || m.Selected < 0 || m.Selected >= len(m.Rows) {
+		return false
+	}
+	row := m.Rows[m.Selected]
+	return row.Instance == instance && (row.Verdict == "working" || row.Verdict == "stalled")
 }
 
 // adoptHistoryLog points the log pane at the selected history instance's log.
@@ -1425,22 +1454,26 @@ func columnHeading(left int) string {
 // it, so the two views never describe the same instance differently. The
 // measured-use cells are right aligned so a shorter count never shifts its
 // neighbours, and an unreadable log reads as a dash rather than a zero.
-func columns(row Row, left int) string {
+func columns(row Row, left int, now time.Time) string {
 	return line(orDash(row.Verdict), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
-		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left) + " " +
+		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left, now) + " " +
 		keyCell(row.Key, keyWidth(left))
 }
 
 // usageColumns renders the measured-use cells: total tokens, tool calls and
 // cost. A cost priced from the catalog rather than reported by the provider
 // carries a star, so an estimate is never read as a measured charge.
-func usageColumns(usage *JobUsage, left int) string {
+func usageColumns(usage *JobUsage, left int, now time.Time) string {
 	tokens, tools, cost, agents, wall := "-", "-", "-", "-", "-"
 	if usage != nil {
 		tokens = tokenCount(usage.TotalTokens)
 		tools = strconv.Itoa(usage.ToolCalls)
 		agents = strconv.Itoa(usage.Agents)
-		wall = compactWall(usage.Wall)
+		elapsed := usage.Wall
+		if usage.Running && !usage.WallAt.IsZero() && now.After(usage.WallAt) {
+			elapsed += now.Sub(usage.WallAt)
+		}
+		wall = compactWall(elapsed)
 		if usage.CostUSD != nil {
 			cost = fmt.Sprintf("$%.2f", *usage.CostUSD)
 			if usage.CostEstimated {
@@ -1463,18 +1496,21 @@ func compactWall(d time.Duration) string {
 	if d <= 0 {
 		return "0"
 	}
-	minutes := int64(d / time.Minute)
+	total := int64(d / time.Second)
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	seconds := total % 60
 	switch {
-	case minutes < 1:
-		return "<1m"
-	case minutes < 60:
-		return fmt.Sprintf("%dm%02ds", minutes, int64(d/time.Second)%60)
-	case minutes < 24*60:
-		return fmt.Sprintf("%dh%02dm", minutes/60, minutes%60)
-	case minutes < 100*24*60:
-		return fmt.Sprintf("%dd%dh", minutes/(24*60), (minutes/60)%24)
+	case total < 60:
+		return fmt.Sprintf("%ds", total)
+	case total < 3600:
+		return fmt.Sprintf("%dm%02ds", minutes, seconds)
+	case total < 100*3600:
+		return fmt.Sprintf("%dh%02dm%02ds", hours, minutes, seconds)
+	case total < 100*24*3600:
+		return fmt.Sprintf("%dd%02dh%02dm", hours/24, hours%24, minutes)
 	default:
-		return fmt.Sprintf("%dd", minutes/(24*60))
+		return fmt.Sprintf("%dd", hours/24)
 	}
 }
 
@@ -1616,7 +1652,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if detailRows < 1 {
 		detailRows = 1
 	}
-	m.entries = m.flatten(left)
+	m.entries = m.flatten(left, now)
 	// The records pane's first row is the log strip, so its record lines have one
 	// row fewer than the pane.
 	m.paneRows = detailRows - 1
@@ -1677,7 +1713,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	// The description is static text for the line the cursor is on. It is chosen
 	// by the line's label alone, so it never paraphrases the value beside it.
-	description := m.descriptionLines(details, detailRight)
+	description := m.descriptionLines(details, detailRight, now)
 	barStart, barSize := 0, 0
 	if scrollbar {
 		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)

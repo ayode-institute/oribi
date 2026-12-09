@@ -102,9 +102,12 @@ type UsageStat struct {
 	ReasoningTokens int64
 	ToolCalls       int
 	// Agents is how many instances the leaf's history lists; Wall is their
-	// elapsed time summed, with the running instance measured to now.
+	// elapsed time summed, with the running instance measured to WallAt.
+	// Running says the newest instance contributed live elapsed time.
 	Agents        int
 	Wall          time.Duration
+	WallAt        time.Time
+	Running       bool
 	CostUSD       *float64
 	CostEstimated bool
 }
@@ -223,6 +226,7 @@ func (l *Leaf) UsageStat() (UsageStat, error) {
 			// measured wall and must not grow forever.
 			if start := parseInstant(span.StartedAt); !start.IsZero() {
 				total.Wall += time.Since(start)
+				total.Running = true
 			}
 		}
 		usage := rawUsage{}
@@ -246,6 +250,7 @@ func (l *Leaf) UsageStat() (UsageStat, error) {
 		total.CostUSD = nil
 		total.CostEstimated = false
 	}
+	total.WallAt = time.Now()
 	return total, nil
 }
 

@@ -151,7 +151,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			return
 		}
 		statWanted = id
-		model.HistoryStat, model.HistoryStatInstance = nil, instance
+		// Keep the previous read on screen while a refresh is in flight: the
+		// running wall keeps ticking, and the block does not blink every refresh.
+		if model.HistoryStat == nil || model.HistoryStatInstance != instance {
+			model.HistoryStat, model.HistoryStatInstance = nil, instance
+		}
 		model.HistoryStatPending = true
 		go func(id, key, instance string) {
 			statReads <- statMsg{id: id, stat: historyStats(key, instance)}
@@ -187,6 +191,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	defer hostTicker.Stop()
 	historyTicker := time.NewTicker(historyInterval)
 	defer historyTicker.Stop()
+	// The left WALL and the selected history wall count live seconds; redraw
+	// once a second so they advance without waiting for a registry refresh.
+	wallTicker := time.NewTicker(time.Second)
+	defer wallTicker.Stop()
 	// The CPU percentage is a delta between two readings, so a single sample on
 	// the draw path can only ever say "warming up". One early second reading
 	// makes the gauge live almost immediately, without delaying the first frame:
@@ -208,6 +216,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		case msg := <-snapshots:
 			fetching = false
 			model.Rows, model.ReadAt, model.Err = msg.rows, msg.readAt, msg.failure
+			// A running history block must learn when its instance stops, or its
+			// wall would keep counting past the stop. Re-read that one stat; a
+			// read already in flight is not duplicated.
+			if model.HistoryStat != nil && model.HistoryStat.Running && model.HistoryStatInstance != "" {
+				delete(statCached, model.SelectedKey()+"\x00"+model.HistoryStatInstance)
+				wantStat(model.HistoryStatInstance)
+			}
 			wantRecord()
 			wantLog()
 		case msg := <-logReads:
@@ -270,6 +285,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		case <-historyTicker.C:
 			stats = sampler.sample()
 			sampler.recordHistory(stats, time.Now())
+		case <-wallTicker.C:
 		case key, ok := <-keys:
 			if !ok {
 				return fmt.Errorf("terminal input closed")

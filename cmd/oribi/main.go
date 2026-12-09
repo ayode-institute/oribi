@@ -581,16 +581,19 @@ func (s liveState) rowsOf() []tui.Row {
 		row := tui.Row{
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Idle: instance.Idle, State: instance.State,
-			Agent: instance.Agent, Step: instance.Step,
+			Agent: instance.Agent, Step: instance.Step, Instance: instance.Instance,
 			Children: jobTree(instance, s.leaves[instance.Key]),
 		}
 		if leaf := s.leaves[instance.Key]; leaf != nil {
 			if measured, err := leaf.UsageStat(); err == nil {
+				running := measured.Running && (instance.Verdict == "working" || instance.Verdict == "stalled")
 				row.Usage = &tui.JobUsage{
 					TotalTokens:   measured.InputTokens + measured.OutputTokens,
 					ToolCalls:     measured.ToolCalls,
 					Agents:        measured.Agents,
 					Wall:          measured.Wall,
+					WallAt:        measured.WallAt,
+					Running:       running,
 					CostUSD:       measured.CostUSD,
 					CostEstimated: measured.CostEstimated,
 				}
