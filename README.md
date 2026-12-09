@@ -418,19 +418,25 @@ ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTE
       ▾ Klipspringer  (no session recorded)                            |                                            |                                           
           Blesbok  - · unmeasured · idle -                             |                                            |                                           
 ▶ ▾ dead        1h0m0s  idle             0     0        - …ok-00000011 |                                            |                                           
-·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab (tree) · q quit                                        
+·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit                                          
 ```
 
 | Row | Left column | Centre column | Right column |
 |---|---|---|---|
 | 1 | title, root and read state | (spans the rest) | |
-| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` | |
-| 5 | process-count history | `Disk` gauge | |
-| 6 | load history | disk-busy history | |
-| 7 | machine-total `Net … KB/s` band | verdict tally | |
+| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` | (blank; reserved) |
+| 5 | process-count history | `Disk` gauge | (blank; reserved) |
+| 6 | load history | disk-busy history | (blank; reserved) |
+| 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
 | 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
 | 9 … | one job per live or finished instance, with its status glyph and producer tree | the selected instance's records on top and one collection of its log below; the log strip is the records pane's first row | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
-| last | control legend | | |
+| last | control legend for the pane holding the cursor | | |
+
+The last row is the **control legend**, and it follows the cursor: every pane
+names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tree,
+`←/→ log` only in the log strip and the records pane's first row, and the `Tab`
+direction names the pane it reaches. The two non-key legends — the no-sample
+mark and the selection brackets — stay wherever the cursor is.
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different

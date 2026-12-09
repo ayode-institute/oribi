@@ -2356,8 +2356,25 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, tree+divider+centerText+" | "+rightCell)
 	}
 
-	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))
+	lines = append(lines, line(m.hintBar(), width))
 	return strings.Join(lines, "\r\n")
+}
+
+// hintBar says what the keys do where the cursor is. Every pane moves and pages;
+// only the tree folds, only the log strip chooses a collection, and only the
+// records pane's first row does. The two legends are not keys, so they stay
+// wherever the cursor is.
+func (m *Model) hintBar() string {
+	const legends = "·=no sample · [brackets]=selection"
+	switch m.Focus {
+	case FocusDetails:
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit"
+	case FocusLogs:
+		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · Tab→details · r refresh · q quit"
+	case FocusSelection:
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
+	}
+	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit"
 }
 
 // selectedBlock finds the job line that owns the selected entry and the last

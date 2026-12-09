@@ -2254,3 +2254,50 @@ func TestSelectedJobAtBottomKeepsHartebeestVisible(t *testing.T) {
 		t.Fatalf("tree offset = %d, want job-11 and all three producers in the window", model.TreeOffset)
 	}
 }
+
+// The hint bar states the keys that act where the cursor is. Paging works in
+// every pane, so it is always named; folding, choosing a collection and the
+// records pane's top row are each named only where they act.
+func TestHintBarFollowsTheCursor(t *testing.T) {
+	const width, height = 160, 30
+	cases := []struct {
+		focus   int
+		want    []string
+		notWant []string
+	}{
+		{FocusTree, []string{"PgUp/PgDn page", "Space fold", "Tab→logs"}, []string{"←/→ log"}},
+		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log at top", "Tab→selection"}, []string{"Space fold"}},
+		{FocusLogs, []string{"PgUp/PgDn page", "←/→ log", "Tab→details"}, []string{"Space fold"}},
+		{FocusSelection, []string{"PgUp/PgDn page", "⇧Tab→details"}, []string{"Space fold", "←/→ log"}},
+	}
+	for _, item := range cases {
+		model := testModel()
+		model.Focus = item.focus
+		rows := split(model.Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
+		hint := rows[len(rows)-1]
+		for _, want := range item.want {
+			if !strings.Contains(hint, want) {
+				t.Errorf("%s hint lacks %q: %q", model.focusName(), want, hint)
+			}
+		}
+		for _, unwanted := range item.notWant {
+			if strings.Contains(hint, unwanted) {
+				t.Errorf("%s hint names %q, which does not act there: %q", model.focusName(), unwanted, hint)
+			}
+		}
+	}
+}
+
+// The bar is the widest it can be at the narrowest supported screen, so the
+// last hint must survive it: a truncated bar would lose the way out.
+func TestHintBarFitsTheMinimumWidth(t *testing.T) {
+	for _, focus := range []int{FocusTree, FocusDetails, FocusLogs, FocusSelection} {
+		model := testModel()
+		model.Focus = focus
+		rows := split(model.Render(MinimumWidth, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		hint := rows[len(rows)-1]
+		if !strings.Contains(hint, "q quit") {
+			t.Fatalf("%s hint truncated at the minimum width: %q", model.focusName(), hint)
+		}
+	}
+}
