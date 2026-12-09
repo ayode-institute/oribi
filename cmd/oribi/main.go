@@ -451,7 +451,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), interval, noColour)
+	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), journalFunc(&current), interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -631,6 +631,13 @@ func statsFunc(current *liveState) tui.Stats {
 	}
 }
 
+// journalFunc binds the raw journal reader to the state a refresh replaces.
+func journalFunc(current *liveState) tui.Journal {
+	return func(key, instance, callID string) []string {
+		return current.journalOf(key, instance, callID)
+	}
+}
+
 // recordsFunc binds the record reader to the state a refresh replaces.
 //
 // A method value will not do: x.M evaluates and saves its receiver, so
@@ -643,6 +650,19 @@ func recordsFunc(current *liveState) tui.Details {
 
 // logLimit bounds how many rows of each collection the log pane reads.
 const logLimit = 40
+
+// journalOf reads the journal entry for one tool call of the selected job.
+func (s liveState) journalOf(key, instance, callID string) []string {
+	leaf := s.leaves[key]
+	if leaf == nil {
+		return nil
+	}
+	lines, err := leaf.JournalEntry(instance, callID)
+	if err != nil {
+		return []string{"journal unreadable: " + err.Error()}
+	}
+	return lines
+}
 
 // logsOf reads one collection of the selected job.
 func (s liveState) logsOf(key, collection string) []string {

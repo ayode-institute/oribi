@@ -50,6 +50,19 @@ func line(value string, width int) string {
 	return padEllipsis(clean(value), width)
 }
 
+// padVisible fits text that already carries style escapes to width without
+// sanitising it: clean() would strip the escapes. The text must already be
+// sanitised and measured; only the padding is added here.
+func padVisible(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if used := displayWidth(text); used < width {
+		return text + strings.Repeat(" ", width-used)
+	}
+	return text
+}
+
 // clean replaces control characters, which would otherwise move the cursor.
 func clean(value string) string {
 	return strings.Map(func(r rune) rune {
@@ -192,4 +205,33 @@ func padEllipsisTail(text string, width int) string {
 		kept[left], kept[right] = kept[right], kept[left]
 	}
 	return "…" + strings.Join(kept, "") + strings.Repeat(" ", width-1-used)
+}
+
+// wrapHard preserves every character: it breaks a line at the column width even
+// inside a long token, so a details column shows the complete value rather than
+// truncating it. Breaks fall on grapheme clusters, so a combining sequence or an
+// emoji is never split between rows.
+func wrapHard(text string, width int) []string {
+	if width <= 0 {
+		return nil
+	}
+	var out []string
+	var current strings.Builder
+	used := 0
+	clusters := graphemes.FromString(text)
+	for clusters.Next() {
+		cluster := clusters.Value()
+		clusterWidth := displayWidth(cluster)
+		if used+clusterWidth > width && current.Len() > 0 {
+			out = append(out, current.String())
+			current.Reset()
+			used = 0
+		}
+		current.WriteString(cluster)
+		used += clusterWidth
+	}
+	if current.Len() > 0 {
+		out = append(out, current.String())
+	}
+	return out
 }

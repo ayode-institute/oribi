@@ -11,14 +11,17 @@
 // Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
 // gauges on the right; row 5 carries the process history beside the disk gauge;
 // row 6 the load history beside a blank; row 7 the tree column headings beside
-// SELECTED DETAILS and LINE DESCRIPTION; row 8 the verdict tally beside a blank.
+// SELECTED DETAILS and SELECTION DETAILS; row 8 the verdict tally beside a blank.
 // The last row is the control legend. Host metrics are host-local, so they stay
 // live when the registry is stale or unreadable.
 //
-// The body is the live-instance list on the left and the selected instance's
-// record on the right. The record itself is split into two columns: the record
-// line by line on the left, and a static description of the selected line on the
-// right. Nothing here is decorated with data it did not read.
+// The body has three columns: the live-instance tree on the left, the selected
+// instance's records over the log below them in the centre, and the details of
+// the centre selection on the right. When the records pane holds the cursor the
+// details describe the selected record line; when the log holds it they show the
+// complete selected log line and, for a tool call, the raw journal entry the
+// telemetry measured but does not carry. Nothing here is decorated with data it
+// did not read.
 package tui
 
 import (
@@ -33,8 +36,8 @@ import (
 
 const (
 	// MinimumWidth is the narrowest screen this view renders. At this width the
-	// two panes are 70 columns each, and the 70-column pane floor is never
-	// lowered.
+	// tree keeps its 70-column floor and the centre and details columns share
+	// what is left.
 	MinimumWidth = 143
 	// MinimumHeight keeps enough body rows below the fixed header band.
 	MinimumHeight = 14
@@ -327,7 +330,8 @@ type Model struct {
 	HistoryStatPending  bool
 	// Selected is the index of the highlighted row.
 	Selected int
-	// TreeOffset and DetailOffset are the scroll positions of the two panes.
+	// TreeOffset and DetailOffset are the scroll positions of the tree and
+	// records panes.
 	TreeOffset   int
 	DetailOffset int
 	// DetailCursor is the line of the details pane the cursor is on. Exactly one
@@ -351,6 +355,18 @@ type Model struct {
 	// through the tree does not change which log is being read.
 	LogNames []string
 	LogName  string
+	// DetailLogs names the centre selection the details column follows: true
+	// for the log pane, false for the records pane. It survives focus moving to
+	// the tree, so the details keep describing the last centre selection.
+	DetailLogs bool
+	// Journal is the raw journal entry for the selected tool call. JournalFor
+	// names the call it belongs to and JournalPhase the phase it was read for,
+	// so a late read is not shown against another line and a call that finishes
+	// is read again; JournalPending is true while that read is in flight.
+	Journal        []string
+	JournalFor     string
+	JournalPhase   string
+	JournalPending bool
 	// Log is the chosen collection's rows, oldest first; the pane draws it newest
 	// first. LogCursor is the line the cursor is on and LogOffset the first line
 	// the pane shows, both counted back from the newest row, so selecting and
@@ -671,6 +687,170 @@ func scrollbarCell(row, start, size int) string {
 	return "│"
 }
 
+// detailsColumn renders the right column: the records cursor's description, or
+// the selected log line and its recorded fields. It is exactly rows tall, so the
+// column runs the full height of the body. Content longer than the column ends
+// with the count of lines it could not show, rather than a silent cut.
+func (m *Model) detailsColumn(width, rows int, now time.Time) []string {
+	var lines []string
+	if m.DetailLogs {
+		lines = m.logDetailLines(width)
+	} else {
+		lines = m.descriptionLines(m.details, width, now)
+	}
+	out := make([]string, rows)
+	if rows > 0 && len(lines) > rows {
+		hidden := len(lines) - rows + 1
+		copy(out, lines[:rows-1])
+		out[rows-1] = fmt.Sprintf("… (+%d more lines)", hidden)
+		return out
+	}
+	for index := 0; index < rows && index < len(lines); index++ {
+		out[index] = lines[index]
+	}
+	return out
+}
+
+// selectedLogIndex is the index in m.Log of the line under the log cursor. The
+// pane draws newest-first unless the log is a markdown report.
+func (m *Model) selectedLogIndex() int {
+	if len(m.Log) == 0 {
+		return -1
+	}
+	at := m.LogCursor
+	if at < 0 {
+		at = 0
+	}
+	if at >= len(m.Log) {
+		at = len(m.Log) - 1
+	}
+	if m.logTopDown() {
+		return at
+	}
+	return len(m.Log) - 1 - at
+}
+
+// historyInstance names the instance whose history log is being shown, or "".
+func (m *Model) historyInstance() string {
+	if !strings.HasPrefix(m.LogName, "history/") || !strings.HasSuffix(m.LogName, ".log") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(m.LogName, "history/"), ".log")
+}
+
+// toolCallID finds the call a tool log line names.
+func toolCallID(text string) string {
+	for _, field := range strings.Fields(text) {
+		if value, ok := strings.CutPrefix(field, "callId="); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// journalID names the journal read the selected line needs. It matches the key
+// the run loop caches by, so a late read for another line is never shown.
+func (m *Model) journalID(callID string) string {
+	return m.SelectedKey() + "\x00" + m.historyInstance() + "\x00" + callID
+}
+
+// selectedToolCallID names the call under the log cursor, or "" when the line is
+// not a tool call in a history log.
+func (m *Model) selectedToolCallID() string {
+	if m.historyInstance() == "" {
+		return ""
+	}
+	index := m.selectedLogIndex()
+	if index < 0 {
+		return ""
+	}
+	return toolCallID(m.Log[index])
+}
+
+// selectedToolPhase names the phase of the tool line under the log cursor. A
+// call's entry is read again when the phase changes, so a call that finishes
+// while selected shows its completed input without another cursor move.
+func (m *Model) selectedToolPhase() string {
+	index := m.selectedLogIndex()
+	if index < 0 {
+		return ""
+	}
+	for _, field := range strings.Fields(m.Log[index]) {
+		if value, ok := strings.CutPrefix(field, "phase="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// logDetailLines shows the complete selected log line, the fields the record
+// carries for it, and — for a tool line named in a history log — the raw journal
+// entry for the call.
+func (m *Model) logDetailLines(width int) []string {
+	index := m.selectedLogIndex()
+	if index < 0 {
+		if m.LogPending {
+			return []string{"Reading the log…"}
+		}
+		return []string{"No log line selected."}
+	}
+	text := clean(m.Log[index])
+	lines := []string{"SELECTED LINE", ""}
+	lines = append(lines, wrapHard(text, width)...)
+	if fields := recordedFields(text); len(fields) > 0 {
+		lines = append(lines, "", "RECORDED FIELDS")
+		for _, field := range fields {
+			lines = append(lines, wrapHard(field, width)...)
+		}
+	}
+	if callID := toolCallID(text); callID != "" && m.historyInstance() != "" {
+		id := m.journalID(callID)
+		if m.JournalFor == id {
+			lines = append(lines, "", "JOURNAL ENTRY")
+			switch {
+			case m.JournalPending:
+				lines = append(lines, "reading…")
+			case len(m.Journal) == 0:
+				lines = append(lines, "(no entry recorded for this call)")
+			default:
+				for _, entry := range m.Journal {
+					lines = append(lines, wrapHard(entry, width)...)
+				}
+			}
+		}
+	}
+	return lines
+}
+
+// recordedFields turns a log line's key=value tokens into labelled rows. The
+// leading clock or instant is kept as "at"; a line with no fields has none.
+func recordedFields(text string) []string {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return nil
+	}
+	out := []string{}
+	at := fields[0]
+	if isClock(at) || isInstant(at) {
+		out = append(out, "at: "+at)
+		fields = fields[1:]
+	}
+	for _, field := range fields {
+		name, value, ok := strings.Cut(field, "=")
+		if !ok || name == "" {
+			continue
+		}
+		out = append(out, name+": "+value)
+	}
+	return out
+}
+
+// isInstant recognises the RFC3339 stamps the history log writes.
+func isInstant(field string) bool {
+	_, err := time.Parse(time.RFC3339Nano, field)
+	return err == nil
+}
+
 // descriptionLines is the static description of the line the details cursor is
 // on, wrapped to the description column. It is reference text keyed by the
 // line's label: the column says what the field is, never what this instance's
@@ -958,6 +1138,19 @@ var detailDescriptions = map[string]string{
 	"lost":        "Writes this instance could not keep; a non-zero count means the record is incomplete.",
 	"unreadable:": "The reader could not read this record; the reason follows the field.",
 	"reading…":    "The record has not been read yet.",
+}
+
+// setFocus moves the cursor between the panes. The details column follows the
+// centre pane that last held it: the records cursor or the log cursor.
+func (m *Model) setFocus(focus int) {
+	m.Focus = focus
+	switch focus {
+	case FocusDetails:
+		m.DetailLogs = false
+	case FocusLogs:
+		m.DetailLogs = true
+	}
+	m.ensureLogChoice()
 }
 
 // focusName is the pane the cursor is in.
@@ -1400,21 +1593,24 @@ func titleBarRow(cells []string, colour bool) string {
 	return titleBarStyle + row + resetStyle
 }
 
-// treeWidth splits the screen into the two panes.
-func treeWidth(width int) int {
-	left := (width - 3) / 2
+// columnWidths splits the screen into its three columns. At a width that fits
+// them, each is a third; below that the tree keeps its minimum and the centre
+// and details share the rest. Two " | " dividers separate the columns.
+func columnWidths(width int) (left, center, right int) {
+	usable := width - 6
+	left = usable / 3
 	if left < minTreeWidth {
 		left = minTreeWidth
 	}
-	return left
+	center = (width - left - 6) / 2
+	right = width - left - 6 - center
+	return left, center, right
 }
 
-// detailWidths splits the records pane into its two columns: the record on the
-// left and the selected line's description on the right. They share one divider,
-// so the two cells and the three divider columns are exactly the pane's width.
-func detailWidths(width int) (int, int) {
-	left := (width - 3) / 2
-	return left, width - 3 - left
+// treeWidth is the left column's width, kept for callers that only need it.
+func treeWidth(width int) int {
+	left, _, _ := columnWidths(width)
+	return left
 }
 
 // titleText renders the view title, plus the style that marks stale data.
@@ -1604,7 +1800,7 @@ func orDash(text string) string {
 
 // headerBand renders exactly HeaderBandRows lines. Row 1 is the title. Rows 2-8
 // are split at the pane divider.
-func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
+func (m *Model) headerBand(width, left, center, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
 	title, titleStyle := m.titleText()
 	cpu, swap := "", ""
 	if stats.CPUWarming {
@@ -1639,21 +1835,21 @@ func (m *Model) headerBand(width, left, right int, stats hostStats, sampler *hos
 	// so its heading and the description column's heading sit in their own cells.
 	// The bar is an SGR attribute, so it is gated on colour exactly as the
 	// selection marker is.
-	detailLeft, detailRight := detailWidths(right)
+	rightSpan := width - left - 3
 	return []string{
 		style(line(title, width), titleStyle, colour),
-		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
-		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), colour),
-		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
-		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", right), cyanStyle, usageStyle(stats.Disk), colour),
-		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, right, 100, historyInterval), cyanStyle, cyanStyle, colour),
+		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", rightSpan), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), colour),
+		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", rightSpan), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), colour),
+		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", rightSpan), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), colour),
+		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", rightSpan), cyanStyle, usageStyle(stats.Disk), colour),
+		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, rightSpan, 100, historyInterval), cyanStyle, cyanStyle, colour),
 		// The machine-total byte band: full left half, its own ten-second cadence and
 		// fixed scale, so a column's height is a rate.
-		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), right), cyanStyle, cyanStyle, colour),
+		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), line(m.tally(), rightSpan), cyanStyle, cyanStyle, colour),
 		titleBarRow([]string{
 			line("ST", statusWidth) + strings.Repeat(" ", markerWidth) + columnHeading(left-statusWidth-markerWidth),
-			line(m.detailsHeading(), detailLeft),
-			line("LINE DESCRIPTION", detailRight),
+			line(m.detailsHeading(), center),
+			line("SELECTION DETAILS", right),
 		}, colour),
 	}
 }
@@ -1678,9 +1874,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if height < MinimumHeight {
 		return line(fmt.Sprintf("oribi TUI requires at least %d rows (current %d)", MinimumHeight, height), width)
 	}
-	left := treeWidth(width)
-	right := width - left - 3
-	lines := m.headerBand(width, left, right, stats, sampler, now, colour)
+	left, center, right := columnWidths(width)
+	lines := m.headerBand(width, left, center, right, stats, sampler, now, colour)
 
 	rows := height - HeaderBandRows - 1
 	// The right side is split: the records on top, the log below it. The log gets a
@@ -1712,16 +1907,15 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	m.reconcile(rows)
 
-	detailLeft, detailRight := detailWidths(right)
 	// The scrollbar is the record column's last cell when the record outgrows the
 	// pane. Measure at the full width first; when the bar is needed, re-wrap one
 	// column narrower. The narrower width can only add lines, so the decision
 	// stands.
-	recordWidth := detailLeft
+	recordWidth := center
 	details := wrapLabelled(m.paneLines(), recordWidth)
 	scrollbar := len(details) > m.paneRows
 	if scrollbar {
-		recordWidth = detailLeft - 1
+		recordWidth = center - 1
 		details = wrapLabelled(m.paneLines(), recordWidth)
 	}
 	m.details = details
@@ -1762,9 +1956,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.DetailCursor < 0 {
 		m.DetailCursor = 0
 	}
-	// The description is static text for the line the cursor is on. It is chosen
-	// by the line's label alone, so it never paraphrases the value beside it.
-	description := m.descriptionLines(details, detailRight, now)
+	// The details column follows the centre pane's last selection: the records
+	// cursor's description, or the selected log line and its recorded fields.
+	rightLines := m.detailsColumn(right, rows, now)
 	barStart, barSize := 0, 0
 	if scrollbar {
 		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)
@@ -1774,6 +1968,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		// the log pane's rows must not blank the tree beside them.
 		position := m.TreeOffset + index
 		tree := line("", left)
+		extraTree := false
 		if position < len(m.entries) {
 			visible := m.entries[position]
 			prefix := line(visible.status, statusWidth)
@@ -1783,14 +1978,19 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				// cursor; inverse is only the cursor. The opening bracket takes
 				// the status pad, so the text keeps its column. The closing one
 				// follows the last non-space character, so a wide pane does not
-				// leave it stranded at the far edge.
+				// leave it stranded at the far edge. A row that fills the column
+				// takes the divider's leading space for the bracket: the full
+				// key stays readable and the row keeps its width.
 				prefix = line(visible.status, statusWidth-1) + "["
 				available := left - statusWidth
 				content := strings.TrimRight(visible.text, " ")
 				if displayWidth(content) >= available {
-					content = line(content, available-1)
+					content = line(content, available)
+					rest = content + "]"
+					extraTree = true
+				} else {
+					rest = line(content+"]", available)
 				}
-				rest = line(content+"]", available)
 			}
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
@@ -1814,12 +2014,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			}
 		}
 
-		var detail string
+		var centerText string
 		switch {
 		case logRows > 0 && index == detailRows:
 			// The log pane's title bar, in the same black-on-cyan band as every
 			// other pane heading.
-			detail = bar(m.logHeading(right), right, colour)
+			centerText = bar(m.logHeading(center), center, colour)
 		case logRows > 0 && index > detailRows:
 			// A markdown log is a report: it reads top-to-bottom, header first.
 			// Every other log is a history: the newest row is the top of the pane.
@@ -1839,11 +2039,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				// The cursor is one surface: the line drops the jq palette, because
 				// colours inside an inverse line made the highlight look ragged
 				// rather than selected.
-				detail = style(line(text, right), selectStyle, colour)
+				centerText = style(line(text, center), selectStyle, colour)
 			case text == noRowsText:
-				detail = line(text, right)
+				centerText = line(text, center)
 			default:
-				detail = logLine(text, right, colour)
+				centerText = logLine(text, center, colour)
 			}
 		case index == 0:
 			// The records pane's first row is the log strip: the leaf's
@@ -1853,7 +2053,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			if scrollbar {
 				record += " "
 			}
-			detail = record + " | " + descriptionAt(description, index, detailRight)
+			centerText = padVisible(record, center)
 		default:
 			// Fit first, then style: line() sanitises control characters, which
 			// would strip an escape sequence applied before it.
@@ -1882,9 +2082,17 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			if scrollbar {
 				record += scrollbarCell(index-1, barStart, barSize)
 			}
-			detail = record + " | " + descriptionAt(description, index, detailRight)
+			centerText = padVisible(record, center)
 		}
-		lines = append(lines, tree+" | "+detail)
+		rightText := ""
+		if index < len(rightLines) {
+			rightText = rightLines[index]
+		}
+		divider := " | "
+		if extraTree {
+			divider = "| "
+		}
+		lines = append(lines, tree+divider+centerText+" | "+line(rightText, right))
 	}
 
 	lines = append(lines, line("·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab ("+m.focusName()+") · q quit", width))

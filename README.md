@@ -384,52 +384,53 @@ legacy leaves that still carry `@liveness`/`@supervision`.
 
 `--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
 band** that never scrolls, the live instances below it, and the selected
-instance's record beside them. The record pane is itself split: the record line
-by line on the left, and a description of the selected line on the right.
+instance's record beside them. The body has **three columns**: the tree on the
+left, the selected instance's records over its chosen log in the centre, and a
+details column on the right that follows the centre cursor.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:12:16 UTC                                                                                           
-CPU     [warming up                                                          ] | /       [ 39.1% ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Memory  [ 24.4% ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░░] | /home   [ 61.6% ██████████████████████████████████████░░░░░░░░░░░░|░░░░░|░░░░░]
-Swap    [ 88.7% █████████████████████████████████████████████████|████░|░░░░░] | /tmp    [ 54.6% ██████████████████████████████████░░░░░░░░░░░░░░░░|░░░░░|░░░░░]
-Processes 367/1000 (5s)   [·················································▃] | Disk    [Unavailable                                                          ]
-Load 2.1/1.9/1.8 /16 (5s) [·················································▁] | Disk unavailable          [···················································]
-Net KB/s unavailable      [··················································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured                        
-ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY                  | SELECTED DETAILS                       | LINE DESCRIPTION                      
-▶ ▾ working     5s      tool_input  263.4K    12    $0.03 blesbok-00000002     | LOGS  [@liveness]  @provider           | The leaf's collections. With this pane
-    ▾ Hartebeest  ayode-institute/blesbok#2                                    | issue     ayode-institute/blesbok#2    | focused, Left and Right choose the    
-      ▾ Klipspringer  implementer · step-2                            | leaf      blesbok/00/00/00/02/blesbok- | collection the log pane below shows;  
-          Blesbok  tool_input · working · idle 5s                              | 00000002                               | the chosen one is marked.             
-▶ ▾ stalled     20m0s   thinking      1.2M   341   $0.42* blesbok-00000003     | role      implementer         |                                       
-    ▾ Hartebeest  ayode-institute/blesbok#3                                    | step      step-2                       |                                       
-      ▾ Klipspringer  implementer · step-3                            | instance  063005s000000Z-500002        |                                       
-          Blesbok  thinking · stalled · idle 20m0s                             | pid       500002 alive=true rss=0.1MiB |                                       
-▶ ▾ dead        0s      thinking     84.0K     7    $0.01 blesbok-00000006     |  cpu=0.420s openFiles=11               |                                       
-    ▾ Hartebeest  ayode-institute/blesbok#6                                    | journal   seq=1204 age=0s              |                                       
-      ▾ Klipspringer  implementer · step-6                            | opencode  ses_corpus                   |                                       
-          Blesbok  thinking · dead · idle 0s                                   | evidence  corpus-host/20261205/000000s |                                       
-▶ ▾ working     1s      thinking       512     3        - blesbok-00000007     | 000000Z-500000-implementer    |                                       
-    ▾ Hartebeest  ayode-institute/blesbok#7                                    | ── LOGS · @liveness ───────────────────────────────────────────────────────────
-      ▾ Klipspringer  implementer · step-7                            | 00:00:00 liveness tool_input verdict=working idleMs=5000 progress=412          
-          Blesbok  thinking · working · idle 1s                                |                                                                                
-▶ ▾ unmeasured  -       -                -     -        - blesbok-00000008     |                                                                                
-    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                         |                                                                                
-      ▾ Klipspringer  (no session recorded)                                    |                                                                                
-          Blesbok  - · unmeasured · idle -                                     |                                                                                
-▶ ▾ dead        1h0m0s  idle             0     0        - blesbok-00000011     |                                                                                
-·=no sample | ↑/↓ move · Space fold · ←/→ on LOGS picks the log · Tab/⇧Tab (tree) · q quit                                                                      
+ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
+CPU     [warming up                                                  ] | /       [ 39.4% ████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
+Memory  [ 24.8% █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /home   [ 62.2% ████████████████████████████████████████████░░░░░░░░░░░░|░░░░░░|░░░░░░]
+Swap    [ 62.6% █████████████████████████████████░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 54.8% ██████████████████████████████████████░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
+Processes 358/1000 (5s)   [·········································▃] | Disk    [Unavailable                                                                  ]
+Load 4.1/3.7/3.3 /16 (5s) [·········································▂] | Disk unavailable          [···························································]
+Net KB/s unavailable      [··········································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured                                
+ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTED DETAILS                           | SELECTION DETAILS                         
+▶[▾ working     5s      tool_input       0     0        - …ok-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
+    ▾ Hartebeest  ayode-institute/blesbok#2                            | verdict   working (verdict-working)      █ | focused, Left and Right choose the        
+      ▾ Klipspringer  implementer · step-2                    | state     tool_input · idle 5s           █ | collection the log pane below shows; the  
+          Blesbok  tool_input · working · idle 5s                      | model     openrouter/openai/gpt-6-luna ef█ | chosen one is marked.                     
+▶ ▾ stalled     20m0s   thinking         0     0        - …ok-00000003 | fort=high                                █ |                                           
+    ▾ Hartebeest  ayode-institute/blesbok#3                            | progress  reasoning=10963 content=0 toolA│ |                                           
+      ▾ Klipspringer  implementer · step-3                    | rgs=5579 endedToolCalls=6 turns=0 frames=│ |                                           
+          Blesbok  thinking · stalled · idle 20m0s                     | 0 seq=412                                │ |                                           
+▶ ▾ dead        0s      thinking         0     0        - …ok-00000006 | message   turns=1 bytes=1000 parts{reason│ |                                           
+    ▾ Hartebeest  ayode-institute/blesbok#6                            | ing=1}                                   │ |                                           
+      ▾ Klipspringer  implementer · step-6                    | session   ready                          │ |                                           
+          Blesbok  thinking · dead · idle 0s                           | tools     bash phase=input callId=call_co│ |                                           
+▶ ▾ working     1s      thinking         0     0        - …ok-00000007 | rpus inputCharsSoFar=2216                │ |                                           
+    ▾ Hartebeest  ayode-institute/blesbok#7                            | ── LOGS · @liveness ────────────────────── |                                           
+      ▾ Klipspringer  implementer · step-7                    | 00:00:00 liveness tool_input verdict=work… |                                           
+          Blesbok  thinking · working · idle 1s                        |                                            |                                           
+▶ ▾ unmeasured  -       -                0     0        - …ok-00000008 |                                            |                                           
+    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                 |                                            |                                           
+      ▾ Klipspringer  (no session recorded)                            |                                            |                                           
+          Blesbok  - · unmeasured · idle -                             |                                            |                                           
+▶ ▾ dead        1h0m0s  idle             0     0        - …ok-00000011 |                                            |                                           
+·=no sample | ↑/↓ move · Space fold (tree) · ←/→ on LOGS picks the log · [brackets]=selection · Tab/⇧Tab (tree) · q quit                                        
 ```
 
-| Row | Left pane | Right pane |
-|---|---|---|
-| 1 | title, root and read state | (spans both) |
-| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` |
-| 5 | process-count history | `Disk` gauge |
-| 6 | load history | disk-busy history |
-| 7 | machine-total `Net … KB/s` band | verdict tally |
-| 8 | column headings — the title bar | `SELECTED DETAILS` \| `LINE DESCRIPTION` |
-| 9 … | one job per live or finished instance, with its status glyph and producer tree | the selected instance's records on the left and the description of the selected line on the right; the log strip is the pane's first row, above the chosen log |
-| last | control legend | |
+| Row | Left column | Centre column | Right column |
+|---|---|---|---|
+| 1 | title, root and read state | (spans the rest) | |
+| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` | |
+| 5 | process-count history | `Disk` gauge | |
+| 6 | load history | disk-busy history | |
+| 7 | machine-total `Net … KB/s` band | verdict tally | |
+| 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
+| 9 … | one job per live or finished instance, with its status glyph and producer tree | the selected instance's records on top and one collection of its log below; the log strip is the records pane's first row | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
+| last | control legend | | |
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different
@@ -470,18 +471,23 @@ advance once a second while the instance is running, without waiting for the
 registry refresh; a stopped instance keeps its recorded total. The narrower
 layout above omits the two columns so the key stays readable.
 
-The records pane is split **vertically**. The left half is the record, line by
-line, with the cursor; the right half is a **description** of the line the
-cursor is on. The description is chosen by the line's field label — its first
-word — and says what that field is, not what most of this instance's values
-happen to be, so it cannot be read as a second conclusion. The log strip is the
-pane's first line and has its own description; an indented continuation keeps the
-description of the section it continues; and a label the reader does not know is
-reported as having no description rather than given a plausible one. The column
-does not scroll: it always starts at the top of the pane. Three paragraphs add one
-instance fact each, all described below: the purpose of a role the selected line
-names, why a suspended job is parked, and the measured metrics of a selected
-history instance.
+The **centre column** is split horizontally: the records pane on top, the chosen
+log below it. The records pane is the record line by line, with the cursor. The
+**right column** follows the centre cursor. While the records pane holds it, the
+right column is a **description** of the line the cursor is on. The description
+is chosen by the line's field label — its first word — and says what that field
+is, not what most of this instance's values happen to be, so it cannot be read as
+a second conclusion. The log strip is the pane's first line and has its own
+description; an indented continuation keeps the description of the section it
+continues; and a label the reader does not know is reported as having no
+description rather than given a plausible one. When the log pane holds the
+cursor, the right column shows the selected log line **in full** — including the
+part the centre had to truncate — its named fields, and, for a tool call, the
+raw journal entry. The column does not scroll: it always starts at the top of the
+pane, and content taller than the pane ends with the number of lines it could not
+show. Three paragraphs add one instance fact each, all described below: the
+purpose of a role the selected line names, why a suspended job is parked, and the
+measured metrics of a selected history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -650,7 +656,11 @@ ready row records no storage has no log to read.
 A tool row carries the call's progress while its input streams
 (`chars=… elapsed=…`) and its outcome when it ends (`status=… duration=… in=…B
 out=…B`, plus `truncated` or `exit` when recorded). The tool's **arguments** are
-not in `tools.jsonl`; they live in the run's raw capture journal.
+not in `tools.jsonl`; they live in the run's raw capture journal. Tab to the log
+pane and the details column reads that journal entry for the selected call: the
+tool, its status, the permission decisions, the input (the patch text, the shell
+command, the path) and the result. A call whose input was still streaming when
+the run ended shows the partial input the session stream recorded instead.
 
 An `archivist` row is the exception: the archivist writes a **report**, not
 a tool log, and may archive the issue more than once. Its row selects
@@ -670,7 +680,7 @@ the selected history row had chosen a `history/<instance>` log, which is not a
 strip entry.
 
 The selected history row also adds the instance's **measured metrics** to the
-right pane: start, end and wall time, cost, input, cached, output and reasoning
+details column: start, end and wall time, cost, input, cached, output and reasoning
 tokens, cache rate (cached / input) and tool calls. Tokens are summed from the
 measured provider attempts in the gateway journal; cost uses the provider's
 published per-token price for those attempts when the gateway did not record
@@ -710,9 +720,8 @@ proof the cached turn is still current, and moving the cursor back to a job cost
 one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
 already needs.
 
-**The log pane.** The right side is split horizontally: the records pane on top
-— itself split into the record and the description of its selected line — and one
-collection of the selected job's leaf below it.
+**The log pane.** The centre column is split horizontally: the records pane on
+top, and one collection of the selected job's leaf below it.
 
 Which collection is chosen **explicitly**, not inferred from the tree. The records
 pane's first row, in the record column, is the log strip: the leaf's collections
@@ -732,7 +741,7 @@ leaf      blesbok/00/00/00/02/blesbok-00000002
 ```
 
 The heading names the pane and the collection it is showing, in the same
-black-on-cyan band as every other pane heading, so the right side reads as two
+black-on-cyan band as every other pane heading, so the centre reads as two
 panes rather than one long list.
 
 When the storage root resolves, the strip also lists `local/liveness.json` and

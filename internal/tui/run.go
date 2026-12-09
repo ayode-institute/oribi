@@ -37,6 +37,10 @@ type Logs func(key, collection string) []string
 // Stats reads one past instance's measured metrics for the selected history row.
 type Stats func(key, instance string) HistoryStat
 
+// Journal reads the raw journal entry for one tool call: the arguments the
+// telemetry measured but does not carry.
+type Journal func(key, instance, callID string) []string
+
 // Details reads one instance's records for the pane.
 //
 // It is called for the SELECTION only — once when the view starts, and again
@@ -49,7 +53,7 @@ type Details func(key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -94,6 +98,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	statCached := map[string]HistoryStat{}
 	statWanted := ""
 	statReads := make(chan statMsg, 1)
+	// Journal entries are read for the line under the log cursor only, and kept
+	// per call: a cursor that passes over a line again paints at once.
+	journalCached := map[string][]string{}
+	journalWanted := ""
+	journalReads := make(chan journalMsg, 1)
 
 	request := func() {
 		if fetching {
@@ -160,6 +169,40 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		go func(id, key, instance string) {
 			statReads <- statMsg{id: id, stat: historyStats(key, instance)}
 		}(id, key, instance)
+	}
+
+	wantJournal := func() {
+		key := model.SelectedKey()
+		instance := model.historyInstance()
+		callID := model.selectedToolCallID()
+		phase := model.selectedToolPhase()
+		// The log can outlive a move to another job for a frame. Wait for that
+		// job's own record, so the instance named by the old log is not looked up
+		// in the new leaf and reported as missing.
+		if model.RecordKey != key {
+			callID = ""
+		}
+		if journal == nil || key == "" || instance == "" || callID == "" {
+			model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = nil, "", "", false
+			return
+		}
+		id := key + "\x00" + instance + "\x00" + callID
+		if id == model.JournalFor && phase == model.JournalPhase {
+			return
+		}
+		cacheID := id + "\x00" + phase
+		if lines, known := journalCached[cacheID]; known {
+			model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = lines, id, phase, false
+			return
+		}
+		model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = nil, id, phase, true
+		if cacheID == journalWanted {
+			return
+		}
+		journalWanted = cacheID
+		go func(id, key, instance, callID string) {
+			journalReads <- journalMsg{id: id, lines: journal(key, instance, callID)}
+		}(cacheID, key, instance, callID)
 	}
 
 	wantRecord := func() {
@@ -233,6 +276,15 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if msg.id == model.SelectedKey()+"\x00"+model.LogName {
 				model.Log = msg.lines
 				model.LogPending = false
+			}
+		case msg := <-journalReads:
+			journalCached[msg.id] = msg.lines
+			if msg.id == journalWanted {
+				journalWanted = ""
+			}
+			if msg.id == model.JournalFor+"\x00"+model.JournalPhase {
+				model.Journal = msg.lines
+				model.JournalPending = false
 			}
 		case msg := <-statReads:
 			statCached[msg.id] = msg.stat
@@ -323,6 +375,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				return nil
 			}
 		}
+		wantJournal()
 		draw()
 	}
 }
@@ -344,6 +397,12 @@ type logMsg struct {
 type statMsg struct {
 	id   string
 	stat HistoryStat
+}
+
+// journalMsg is one completed raw-journal read.
+type journalMsg struct {
+	id    string
+	lines []string
 }
 
 // recordMsg is one completed record read.
@@ -372,11 +431,9 @@ func (m *Model) key(pressed string) bool {
 		return false
 	case "refresh":
 	case "tab", "focus":
-		m.Focus = (m.Focus + 1) % 3
-		m.ensureLogChoice()
+		m.setFocus((m.Focus + 1) % 3)
 	case "back-tab":
-		m.Focus = (m.Focus + 2) % 3
-		m.ensureLogChoice()
+		m.setFocus((m.Focus + 2) % 3)
 	case "up":
 		switch m.Focus {
 		case FocusDetails:

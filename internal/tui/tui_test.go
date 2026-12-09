@@ -96,11 +96,11 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
-	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "LINE DESCRIPTION") {
+	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "SELECTION DETAILS") {
 		t.Errorf("row 8 = %q, want the title bar", rows[7])
 	}
 	// The body starts at row 9 and the legend is the last row.
-	if !strings.Contains(rows[8], "blesbok-00000002") {
+	if !strings.Contains(rows[8], "▶") || !strings.Contains(rows[8], "working") {
 		t.Errorf("row 9 = %q, want the first body row", rows[8])
 	}
 	if !strings.Contains(rows[len(rows)-1], "q quit") {
@@ -406,7 +406,7 @@ func TestLogPaneUsesJQColours(t *testing.T) {
 	model.LogName = "@liveness"
 	model.Log = []string{"00:00:05 liveness thinking verdict=working idleMs=5000"}
 	render := func(colour bool) string {
-		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour)
+		return model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), colour)
 	}
 
 	coloured := render(true)
@@ -562,12 +562,13 @@ func TestLogStripWindowsToTheChosenName(t *testing.T) {
 	if !strings.Contains(rows[8], "[@tools]") {
 		t.Fatalf("row 9 = %q, want the chosen collection on screen", rows[8])
 	}
-	halves := strings.SplitN(rows[8], " | ", 2)
-	if len(halves) != 2 {
-		t.Fatalf("row 9 = %q, want the two panes", rows[8])
+	parts := strings.SplitN(rows[8], " | ", 3)
+	if len(parts) != 3 {
+		t.Fatalf("row 9 = %q, want the three columns", rows[8])
 	}
-	if got, want := displayWidth(halves[1]), MinimumWidth-treeWidth(MinimumWidth)-3; got != want {
-		t.Fatalf("the strip is %d cells, want the pane's %d", got, want)
+	_, want, _ := columnWidths(MinimumWidth)
+	if got := displayWidth(parts[1]); got != want {
+		t.Fatalf("the strip is %d cells, want the centre's %d", got, want)
 	}
 }
 
@@ -616,7 +617,7 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 		"00:00:10 liveness thinking verdict=working idleMs=3",
 	}
 	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+		return split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 
 	// Unfocused: no line in the log pane is inverse.
@@ -648,19 +649,19 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 	// The cursor is one surface: plain inverse across the whole line, with no
 	// palette inside it, so the highlight reads as a bar rather than as ragged
 	// colours.
-	halves := strings.SplitN(rows[cursor], " | ", 2)
-	if len(halves) != 2 {
-		t.Fatalf("row %d = %q, want the two panes", cursor+1, rows[cursor])
+	parts := strings.SplitN(rows[cursor], " | ", 3)
+	if len(parts) != 3 {
+		t.Fatalf("row %d = %q, want the three columns", cursor+1, rows[cursor])
 	}
-	right := halves[1]
-	if !strings.HasPrefix(right, selectStyle) || !strings.HasSuffix(right, resetStyle) {
+	center := parts[1]
+	if !strings.HasPrefix(center, selectStyle) || !strings.HasSuffix(center, resetStyle) {
 		t.Fatalf("row %d = %q, want the whole line inverse", cursor+1, rows[cursor])
 	}
-	if count := strings.Count(right, selectStyle); count != 1 {
+	if count := strings.Count(center, selectStyle); count != 1 {
 		t.Fatalf("row %d = %q, want one inverse span, got %d", cursor+1, rows[cursor], count)
 	}
 	for _, escape := range []string{jqKey, jqString, jqNull} {
-		if strings.Contains(right, escape) {
+		if strings.Contains(center, escape) {
 			t.Fatalf("row %d = %q, the cursor must not carry %q", cursor+1, rows[cursor], escape)
 		}
 	}
@@ -1200,17 +1201,18 @@ func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
 	if heading == "" {
 		t.Fatal("the log pane has no heading")
 	}
-	halves := strings.SplitN(heading, " | ", 2)
-	if len(halves) != 2 {
-		t.Fatalf("heading = %q, want the two panes", heading)
+	parts := strings.SplitN(heading, " | ", 3)
+	if len(parts) != 3 {
+		t.Fatalf("heading = %q, want the three columns", heading)
 	}
-	right := halves[1]
-	if !strings.HasPrefix(right, titleBarStyle) || !strings.HasSuffix(right, resetStyle) {
-		t.Fatalf("heading = %q, want the black-on-cyan band", right)
+	center := parts[1]
+	if !strings.HasPrefix(center, titleBarStyle) || !strings.HasSuffix(center, resetStyle) {
+		t.Fatalf("heading = %q, want the black-on-cyan band", center)
 	}
-	plain := strings.TrimSuffix(strings.TrimPrefix(right, titleBarStyle), resetStyle)
-	if got, want := displayWidth(plain), 160-treeWidth(160)-3; got != want {
-		t.Fatalf("the title bar is %d cells, want the pane's %d", got, want)
+	plain := strings.TrimSuffix(strings.TrimPrefix(center, titleBarStyle), resetStyle)
+	_, want, _ := columnWidths(160)
+	if got := displayWidth(plain); got != want {
+		t.Fatalf("the title bar is %d cells, want the centre column's %d", got, want)
 	}
 }
 
@@ -1442,7 +1444,7 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 	model.LogName = "history/20261208T000303Z-1-archivist.md"
 	model.Log = []string{"===== header =====", "# Archive record", "finding F2 remains open"}
 	render := func(colour bool) []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+		return split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
 	}
 	rows := render(false)
 	heading := -1
@@ -1837,4 +1839,127 @@ func TestSpaceOutsideTheTreeDoesNotFold(t *testing.T) {
 	if model.nodeOpen("job-1") {
 		t.Fatal("Space in the tree did not fold the selected node")
 	}
+}
+
+// The body is three columns: the tree, the records/log centre, and the details
+// that follow the centre's selection. At a width that fits them the columns are
+// even thirds; the tree never falls below its column floor.
+func TestColumnWidthsAreEvenThirds(t *testing.T) {
+	left, center, right := columnWidths(240)
+	if left != 78 || center != 78 || right != 78 {
+		t.Fatalf("columnWidths(240) = %d, %d, %d, want 78 each", left, center, right)
+	}
+	for width := MinimumWidth; width <= 320; width++ {
+		left, center, right := columnWidths(width)
+		if left < minTreeWidth {
+			t.Fatalf("width %d: tree is %d columns, below its %d floor", width, left, minTreeWidth)
+		}
+		if left+center+right+6 != width {
+			t.Fatalf("width %d: columns %d+%d+%d plus dividers = %d", width, left, center, right, left+center+right+6)
+		}
+	}
+}
+
+// The details column follows the centre cursor: the records line while that pane
+// holds it, the log line after Tab moves there.
+func TestDetailsColumnFollowsTheCentreSelection(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+	model.Log = []string{"00:00:07 liveness marker-only-line"}
+	render := func() []string {
+		return split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	rightOf := func(row string) string {
+		parts := strings.SplitN(row, " | ", 3)
+		if len(parts) != 3 {
+			t.Fatalf("row = %q, want three columns", row)
+		}
+		return parts[2]
+	}
+
+	render()
+	model.key("tab") // records
+	rows := render()
+	if got := rightOf(rows[8]); !strings.Contains(got, "leaf's collections") {
+		t.Fatalf("details = %q, want the records description while the records pane has the cursor", got)
+	}
+
+	model.key("tab") // logs
+	rows = render()
+	var details strings.Builder
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		details.WriteString(rightOf(row))
+		details.WriteString("\n")
+	}
+	if !strings.Contains(details.String(), "SELECTED LINE") || !strings.Contains(details.String(), "marker-only-line") {
+		t.Fatalf("details = %q, want the selected log line after Tab reaches the logs", details.String())
+	}
+}
+
+// A log line is shown whole in the details column even when the log pane had to
+// truncate it.
+func TestLogDetailsShowTheCompleteLine(t *testing.T) {
+	model := treeModel()
+	long := "00:00:01 liveness " + strings.Repeat("word ", 40)
+	model.Log = []string{long}
+	model.LogName = "@liveness"
+	model.DetailLogs = true
+	joined := strings.Join(model.logDetailLines(24), "")
+	if !strings.Contains(joined, strings.TrimSpace(long)) {
+		t.Fatalf("details do not carry the complete line:\n%s", joined)
+	}
+	if strings.Contains(joined, "…") {
+		t.Fatalf("details truncate the line:\n%s", joined)
+	}
+}
+
+// A tool line in a history log names a call; the details column adds the raw
+// journal entry the telemetry measured but does not carry.
+func TestLogDetailsShowTheJournalEntry(t *testing.T) {
+	model := treeModel()
+	instance := "170906s204883Z-3828177-deliverer"
+	model.LogName = "history/" + instance + ".log"
+	model.Log = []string{"2026-12-09T17:14:16.523063226Z tool=patch phase=input callId=call-1 chars=4482"}
+	model.DetailLogs = true
+	model.JournalFor = model.journalID("call-1")
+	model.Journal = []string{"tool: patch", "status: completed", "input:", `  {"file": "a.txt"}`}
+	joined := strings.Join(model.logDetailLines(80), "\n")
+	for _, want := range []string{
+		"at: 2026-12-09T17:14:16.523063226Z", "tool: patch", "chars: 4482",
+		"JOURNAL ENTRY", "status: completed", `"file": "a.txt"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("details lack %q:\n%s", want, joined)
+		}
+	}
+
+	model.Journal, model.JournalPending = nil, false
+	joined = strings.Join(model.logDetailLines(80), "\n")
+	if !strings.Contains(joined, "no entry recorded") {
+		t.Fatalf("an empty journal entry must say so:\n%s", joined)
+	}
+}
+
+// A selected row whose key fills the tree column still shows the whole key tail
+// and the closing bracket: it borrows the divider's leading space rather than
+// truncating either.
+func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
+	model := treeModel()
+	model.Rows[0].Key = "example-project-00004117"
+	rows := split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	for _, row := range rows {
+		if !strings.Contains(row, "00004117") {
+			continue
+		}
+		if !strings.Contains(row, "-00004117]|") {
+			t.Fatalf("row = %q, want the full key tail followed by the closing bracket", row)
+		}
+		if got := displayWidth(row); got != 220 {
+			t.Fatalf("row is %d columns, want 220", got)
+		}
+		return
+	}
+	t.Fatal("the selected row is missing")
 }
