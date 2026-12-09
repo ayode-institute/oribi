@@ -632,8 +632,15 @@ row switches the log pane to `history/<instance>.log`; its identity banner, tool
 calls, turn summaries and the step's launch log are filtered from the run
 telemetry by that instance id. The log is not a LOGS-strip entry: it belongs to
 the row, not to the leaf's collections, and the pane's title names it. It is the
-agent's log, not the archivist's report, so the pane keeps its newest-first
-order. A legacy instance whose ready row records no storage has no log to read.
+agent's log, so the pane keeps its newest-first order. A legacy instance whose
+ready row records no storage has no log to read.
+
+An `archivist` row is the exception: the archivist writes a **report**, not
+a tool log, and may archive the issue more than once. Its row selects
+`history/<instance>.md`, the instance's own banner-delimited section of the
+append-only `state/archivist.md`, and the pane draws it **top-to-bottom** — the
+banner, then the report — with the cursor starting on the banner. The whole
+issue archive is never a strip entry.
 
 The selected history row also adds the instance's **measured metrics** to the
 right pane: start, end and wall time, cost, input, cached, output and reasoning
@@ -706,12 +713,10 @@ When the storage root resolves, the strip also lists `local/liveness.json` and
 even though they live outside the registry. They render through the same field
 formatter as the legacy collections, so the two cannot state different units.
 
-When the archivist has recorded this issue, the strip also lists
-`local/archivist.md`. It is read whole rather than as a one-row snapshot: the
-file is the archivist's report, one section per archive record, so a suspended
-or abandoned job carries the record of why it stopped. A markdown log is drawn
-**top-to-bottom** — header first, then the report — unlike the histories above
-it, and its cursor starts on the header.
+The archivist's report is **not** a collection in the strip. It is reached from
+the archivist's history row, one section per instance, so a suspended or
+abandoned job carries the record of why it stopped without a single
+`local/archivist.md` claiming to be the whole issue's archive.
 
 **The choice is a name, not a position.** Picking `@state` and then moving
 through the tree keeps showing `@state`, job after job, as long as that leaf
@@ -756,8 +761,8 @@ The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
 — `@interventions`, `@pointer`, `@session`, `@state`, and the legacy
 `@liveness`, `@provider`, `@summary`, `@supervision`, `@tools`, whichever the
-writers produced, followed by `local/liveness.json`, `local/supervision.json` and
-`local/archivist.md` when the local state directory resolves and the file exists. A collection with no rows says
+writers produced, followed by `local/liveness.json` and `local/supervision.json`
+when the local state directory resolves and the file exists. A collection with no rows says
 `(no rows)`, which is distinct from a read still in flight.
 
 Units are the details pane's, so the two cannot disagree: memory in MiB, CPU as

@@ -1438,8 +1438,8 @@ func TestDescriptionExplainsWhyASuspendedJobIsParked(t *testing.T) {
 func TestMarkdownLogDrawsTopDown(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{Whole: []string{"alpha"}}
-	model.LogNames = []string{"local/archivist.md"}
-	model.LogName = "local/archivist.md"
+	model.LogNames = []string{"history/20261208T000303Z-1-archivist.md"}
+	model.LogName = "history/20261208T000303Z-1-archivist.md"
 	model.Log = []string{"===== header =====", "# Archive record", "finding F2 remains open"}
 	render := func(colour bool) []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
@@ -1447,7 +1447,7 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 	rows := render(false)
 	heading := -1
 	for index, row := range rows {
-		if strings.Contains(row, "── LOGS · local/archivist.md ") {
+		if strings.Contains(row, "── LOGS · history/20261208T000303Z-1-archivist.md ") {
 			heading = index
 		}
 	}
@@ -1632,5 +1632,29 @@ func TestCostColumnMarksOnlyEstimatedCharges(t *testing.T) {
 	estimated := columns(Row{Usage: &JobUsage{TotalTokens: 1200, CostUSD: &cost, CostEstimated: true}}, 66)
 	if !strings.Contains(estimated, "$1.50*") {
 		t.Fatalf("estimated charge = %q", estimated)
+	}
+}
+
+// An archivist history row selects its own markdown report, not a synthetic
+// tool log.
+func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
+	model := treeModel()
+	instance := "000303s186727Z-2850084-archivist"
+	model.Records = Record{
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          abandoned-1  archivist  " + instance + "  stopped shutdown wall= 3m 7s",
+		},
+		HistoryLogs: []string{"history/" + instance + ".md"},
+	}
+	model.LogNames = []string{"@interventions"}
+	model.LogName = "@interventions"
+	model.DetailCursor = 2
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !model.adoptHistoryLog() {
+		t.Fatal("selecting the archivist history row did not select its report")
+	}
+	if model.LogName != "history/"+instance+".md" {
+		t.Fatalf("LogName = %q", model.LogName)
 	}
 }

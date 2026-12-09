@@ -164,3 +164,95 @@ func readTail(path string, n int) []string {
 	}
 	return lines
 }
+
+// archivistReport returns the archive section a specific archivist instance
+// wrote. The leaf keeps one append-only `state/archivist.md` with a banner per
+// run, because the archivist may run many times; the history line shows only its
+// own section, not the whole issue's archive.
+func (l *Leaf) archivistReport(instance string) ([]string, error) {
+	spans, _, err := l.Sessions(0)
+	if err != nil {
+		return nil, err
+	}
+	var span *SessionSpan
+	for index := range spans {
+		if spans[index].Instance == instance {
+			span = &spans[index]
+			break
+		}
+	}
+	if span == nil {
+		return nil, fmt.Errorf("no instance %q in this leaf's session history", instance)
+	}
+	if span.Agent != "archivist" {
+		return nil, fmt.Errorf("instance %q is not an archivist", instance)
+	}
+	stateDir, _, err := l.currentStateDir()
+	if err != nil {
+		return nil, err
+	}
+	if stateDir == "" {
+		return nil, fmt.Errorf("no state directory resolves for %s", l.Path)
+	}
+	body, err := os.ReadFile(filepath.Join(stateDir, "archivist.md"))
+	if err != nil {
+		return nil, err
+	}
+	route := ""
+	if span.Storage != nil && span.Storage.RunDir != "" {
+		route = filepath.Base(span.Storage.RunDir)
+	}
+	var matched *archivistSection
+	sections := archivistSections(body)
+	for index := range sections {
+		if sections[index].step != span.Step {
+			continue
+		}
+		if route == "" || sections[index].route == "" || sections[index].route == route {
+			// The file is append-only: the newest matching section is this
+			// instance's, even if an older run recorded the same step id.
+			matched = &sections[index]
+		}
+	}
+	if matched != nil {
+		return matched.lines, nil
+	}
+	return nil, fmt.Errorf("no archive record for step %q of %s", span.Step, instance)
+}
+
+// archivistSection is one banner-delimited record in state/archivist.md.
+type archivistSection struct {
+	route string
+	step  string
+	lines []string
+}
+
+// archivistSections splits the append-only report at its `===== ... =====`
+// banners. A file without a banner is returned whole as one unnamed section, so
+// a hand-written report is still readable.
+func archivistSections(body []byte) []archivistSection {
+	var sections []archivistSection
+	var current *archivistSection
+	for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
+		if strings.HasPrefix(line, "===== ") && strings.HasSuffix(line, " =====") {
+			section := archivistSection{}
+			for _, field := range strings.Fields(line) {
+				switch {
+				case strings.HasPrefix(field, "route="):
+					section.route = strings.TrimPrefix(field, "route=")
+				case strings.HasPrefix(field, "step="):
+					section.step = strings.TrimPrefix(field, "step=")
+				}
+			}
+			sections = append(sections, section)
+			current = &sections[len(sections)-1]
+		}
+		if current != nil {
+			current.lines = append(current.lines, line)
+		}
+	}
+	if len(sections) == 0 && strings.TrimSpace(string(body)) != "" {
+		sections = append(sections, archivistSection{lines: strings.Split(strings.TrimRight(string(body), "\n"), "\n")})
+	}
+	return sections
+}

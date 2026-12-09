@@ -683,7 +683,16 @@ func (s liveState) recordsOf(key string) tui.Record {
 	historyLogs := []string{}
 	if spans, _, err := leaf.Sessions(0); err == nil {
 		for _, span := range spans {
-			if span.Instance != "" && span.Storage != nil {
+			if span.Instance == "" {
+				continue
+			}
+			// The archivist writes a report, not a tool log: its history line
+			// selects that instance's own section of the append-only archive.
+			if span.Agent == "archivist" {
+				historyLogs = append(historyLogs, "history/"+span.Instance+".md")
+				continue
+			}
+			if span.Storage != nil {
 				historyLogs = append(historyLogs, "history/"+span.Instance+".log")
 			}
 		}

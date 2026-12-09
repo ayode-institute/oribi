@@ -714,7 +714,10 @@ func (l *Leaf) Log(collection string, limit int) ([]string, error) {
 	}
 	if strings.HasPrefix(collection, "history/") {
 		name := strings.TrimPrefix(collection, "history/")
-		name = strings.TrimSuffix(strings.TrimSuffix(name, ".log"), ".md")
+		if strings.HasSuffix(name, ".md") {
+			return l.archivistReport(strings.TrimSuffix(name, ".md"))
+		}
+		name = strings.TrimSuffix(name, ".log")
 		return l.historyLog(name, limit)
 	}
 	if strings.HasPrefix(collection, "local/") {

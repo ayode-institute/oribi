@@ -189,8 +189,9 @@ type Record struct {
 	// it whichever line is selected. Empty for a route that is not suspended.
 	Suspension string
 	// HistoryLogs are the per-instance logs the history rows can select, named
-	// history/<instance>.log. They are not strip entries: a history row chooses
-	// one, and the log pane's title names it.
+	// history/<instance>.log, or history/<instance>.md for an archivist report.
+	// They are not strip entries: a history row chooses one, and the log pane's
+	// title names it.
 	HistoryLogs []string
 }
 
@@ -803,6 +804,9 @@ func (m *Model) adoptHistoryLog() bool {
 		return false
 	}
 	name := "history/" + instance + ".log"
+	if m.hasHistoryLog("history/" + instance + ".md") {
+		name = "history/" + instance + ".md"
+	}
 	if name == m.LogName {
 		return false
 	}

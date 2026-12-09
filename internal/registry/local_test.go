@@ -219,10 +219,9 @@ func TestADanglingLocalStateFileIsAnError(t *testing.T) {
 	}
 }
 
-// The archivist's record is a local log, listed only when the archivist has
-// written one, and read whole so its comments are not truncated to a snapshot's
-// one-row limit.
-func TestLocalArchivistLogIsListedAndReadable(t *testing.T) {
+// The archivist's report is per history instance, not a strip-wide local log:
+// it is no longer listed beside the leaf's snapshots.
+func TestArchivistReportIsNotALocalStripLog(t *testing.T) {
 	storage, registryRoot := storageTree(t)
 	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "07", "proj-00000007")
 	if err := os.MkdirAll(leafDir, 0o755); err != nil {
@@ -236,22 +235,9 @@ func TestLocalArchivistLogIsListedAndReadable(t *testing.T) {
 		"===== 2026-12-08T20:34:27Z route=run-1 step=abandoned-1 sha256=abc =====\n"+
 			"# Archive record: issue #4117\n"+
 			"F2 remains blocked on operator/delivery substrate.")
-	names := leaf.LocalLogNames()
-	found := false
-	for _, name := range names {
+	for _, name := range leaf.LocalLogNames() {
 		if name == "local/archivist.md" {
-			found = true
+			t.Fatalf("LocalLogNames = %v, the archive must not be a strip entry", leaf.LocalLogNames())
 		}
-	}
-	if !found {
-		t.Fatalf("LocalLogNames = %v, want local/archivist.md", names)
-	}
-	lines, err := leaf.Log("local/archivist.md", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(lines) != 3 || !strings.Contains(lines[1], "# Archive record") ||
-		!strings.Contains(lines[2], "F2 remains blocked") {
-		t.Fatalf("archivist log = %v", lines)
 	}
 }
