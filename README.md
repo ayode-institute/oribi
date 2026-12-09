@@ -174,6 +174,10 @@ still found from the issue string, and the storage tree is read only for the
 issue's `state/` directory. A `@session.storage` reference is preferred over a
 derived path, because it is the path the writer recorded.
 
+## Configuration files
+
+Oribi has no configuration file. `--root` names the registry and `--storage-root` names the storage tree; every other input is a flag.
+
 ## Install
 
 Requirements: Go 1.27.4 or newer on Linux. The reading, console output and
