@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2153,5 +2154,74 @@ func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
 	}
 	if cursors != 1 {
 		t.Fatalf("selection pane cursors = %d, want exactly one", cursors)
+	}
+}
+
+// A producer row keeps the job and Hartebeest nodes that give it meaning in the
+// window, even when the cursor moved up from far below the old scroll position.
+func TestTreeWindowKeepsTheProducersParents(t *testing.T) {
+	model := &Model{}
+	for index := 0; index < 12; index++ {
+		key := fmt.Sprintf("job-%02d", index)
+		model.Rows = append(model.Rows, Row{
+			Key: key, Verdict: "working", Idle: "1s", State: "thinking",
+			Children: []Node{{
+				ID: "hartebeest:" + key, Producer: ProducerHartebeest, Label: "Hartebeest  issue#" + key,
+				Children: []Node{{
+					ID: "klipspringer:" + key, Producer: ProducerKlipspringer, Label: "Klipspringer  agent · step",
+					Children: []Node{{
+						ID: "blesbok:" + key, Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
+					}},
+				}},
+			}},
+		})
+	}
+	model.Selected = 3 // Blesbok of job-00
+	model.TreeOffset = 30
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	for row, want := range map[int]string{
+		8:  "job-00",
+		9:  "Hartebeest  issue#job-00",
+		10: "Klipspringer  agent · step",
+		11: "Blesbok  thinking · working",
+	} {
+		if !strings.Contains(rows[row], want) {
+			t.Fatalf("row %d = %q, want %q", row+1, rows[row], want)
+		}
+	}
+	if model.TreeOffset != 0 {
+		t.Fatalf("tree offset = %d, want the job line at the top", model.TreeOffset)
+	}
+}
+
+// A selected job at the bottom of the window must still show its Hartebeest
+// line; the job line alone is not the block.
+func TestSelectedJobAtBottomKeepsHartebeestVisible(t *testing.T) {
+	model := &Model{}
+	for index := 0; index < 12; index++ {
+		key := fmt.Sprintf("job-%02d", index)
+		model.Rows = append(model.Rows, Row{
+			Key: key, Verdict: "working", Idle: "1s", State: "thinking",
+			Children: []Node{{
+				ID: "hartebeest:" + key, Producer: ProducerHartebeest, Label: "Hartebeest  issue#" + key,
+				Children: []Node{{
+					ID: "klipspringer:" + key, Producer: ProducerKlipspringer, Label: "Klipspringer  agent · step",
+					Children: []Node{{
+						ID: "blesbok:" + key, Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
+					}},
+				}},
+			}},
+		})
+	}
+	model.Selected = 44 // the job line of job-11
+	model.TreeOffset = 30
+	rows := strings.Join(split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)), "\n")
+	for _, want := range []string{"job-11", "Hartebeest  issue#job-11", "Klipspringer  agent · step", "Blesbok  thinking · working"} {
+		if !strings.Contains(rows, want) {
+			t.Fatalf("window lacks %q:\n%s", want, rows)
+		}
+	}
+	if model.TreeOffset > 44 || 47 >= model.TreeOffset+21 {
+		t.Fatalf("tree offset = %d, want job-11 and all three producers in the window", model.TreeOffset)
 	}
 }

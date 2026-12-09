@@ -2356,6 +2356,28 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	return strings.Join(lines, "\r\n")
 }
 
+// selectedBlock finds the job line that owns the selected entry and the last
+// producer line below it. The tree window keeps that whole block visible: a
+// producer is meaningful only under its job and the producers above it, and a
+// selected job should not lose its Hartebeest line below the window.
+func (m *Model) selectedBlock() (root, end int) {
+	if m.Selected < 0 || m.Selected >= len(m.entries) {
+		return m.Selected, m.Selected
+	}
+	root = m.Selected
+	for root > 0 && !m.entries[root].job {
+		root--
+	}
+	if !m.entries[root].job {
+		root = m.Selected
+	}
+	end = root
+	for end+1 < len(m.entries) && !m.entries[end+1].job {
+		end++
+	}
+	return root, end
+}
+
 // reconcile keeps the selection and the tree scroll inside the visible window.
 func (m *Model) reconcile(rows int) {
 	if len(m.entries) == 0 {
@@ -2373,6 +2395,16 @@ func (m *Model) reconcile(rows int) {
 	}
 	if m.Selected >= m.TreeOffset+rows {
 		m.TreeOffset = m.Selected - rows + 1
+	}
+	// Keep the selected job's whole producer block in the window. The selected
+	// row alone is not enough: a producer above the window loses its Hartebeest
+	// parent, and a selected job at the bottom loses the Hartebeest line below.
+	root, end := m.selectedBlock()
+	if root < m.TreeOffset {
+		m.TreeOffset = root
+	}
+	if end >= m.TreeOffset+rows {
+		m.TreeOffset = end - rows + 1
 	}
 	if m.TreeOffset < 0 {
 		m.TreeOffset = 0
