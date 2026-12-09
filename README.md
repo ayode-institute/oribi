@@ -655,13 +655,14 @@ names — the same artifact every other agent produces — and the pane draws it
 carried evidence falls back to the instance's banner-delimited section of the
 append-only `state/archivist.md`. The whole issue archive is never a strip entry.
 
-Selection is marked with **brackets**: the selected tree line keeps its
-brackets when the cursor moves to another pane, the chosen log in the `LOGS`
-strip is bracketed while it is shown, and a selected agent-history row is
+Selection is marked with **brackets in bright white**: the selected tree line
+keeps its brackets when the cursor moves to another pane, the chosen log in the
+`LOGS` strip is bracketed while it is shown, and a selected agent-history row is
 bracketed in its indent and its pad so its step/agent/status columns do not
-shift. Inverse video is the cursor, not the selection. Tabbing into the
-records pane lands on a real collection — the first one when the selected
-history row had chosen a `history/<instance>` log, which is not a strip entry.
+shift. The cursor is **black on a white background**; it is not the selection.
+Tabbing into the records pane lands on a real collection — the first one when
+the selected history row had chosen a `history/<instance>` log, which is not a
+strip entry.
 
 The selected history row also adds the instance's **measured metrics** to the
 right pane: start, end and wall time, cost, input, cached, output and reasoning

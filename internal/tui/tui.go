@@ -73,7 +73,12 @@ const (
 	redStyle    = "\x1b[31m"
 	cyanStyle   = "\x1b[36m"
 	boldStyle   = "\x1b[1m"
-	selectStyle = "\x1b[7m"
+	// selectStyle is the cursor: black on a white background, so the focused
+	// line is unmistakable in a colour terminal.
+	selectStyle = "\x1b[30;47m"
+	// selectionStyle is the stable selection mark (the brackets): bright white
+	// text, readable while the cursor is in another pane.
+	selectionStyle = "\x1b[97m"
 	// titleBarStyle is black on cyan: the pane title bar is one bar with one
 	// colour, not two cells that happen to be inverted.
 	titleBarStyle = "\x1b[30;46m"
@@ -1155,7 +1160,7 @@ func (m *Model) logStrip(width int, colour bool) string {
 		if m.Focus == FocusDetails && m.DetailCursor == 0 {
 			return style(out.String(), selectStyle, colour)
 		}
-		return out.String()
+		return style(out.String(), selectionStyle, colour)
 	}
 	hidden := first > 0
 	if hidden {
@@ -1170,9 +1175,12 @@ func (m *Model) logStrip(width int, colour bool) string {
 		}
 		// Inverse is the cursor, and only the focused pane shows one. The brackets
 		// carry the selection when the cursor is elsewhere, and without colour.
-		if index == chosen && m.Focus == FocusDetails && m.DetailCursor == 0 {
+		switch {
+		case index == chosen && m.Focus == FocusDetails && m.DetailCursor == 0:
 			out.WriteString(style(text, selectStyle, colour))
-		} else {
+		case index == chosen:
+			out.WriteString(style(text, selectionStyle, colour))
+		default:
 			out.WriteString(text)
 		}
 		used += textWidth
@@ -1781,8 +1789,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
 			case position == m.Selected && m.Focus == FocusTree:
-				// One surface: the status cell is inside the inverse row too.
+				// One surface: the status cell is inside the cursor row too.
 				tree = style(prefix+rest, selectStyle, colour)
+			case position == m.Selected:
+				// The bracketed selection stays bright white while the cursor is
+				// in another pane.
+				tree = style(prefix+rest, selectionStyle, colour)
 			case visible.job && m.Focus == FocusTree:
 				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
 				if m.marks.tree[visible.id] {
@@ -1855,6 +1867,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				switch {
 				case selected && m.Focus == FocusDetails:
 					record = style(record, selectStyle, colour)
+				case selected && strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history":
+					record = style(record, selectionStyle, colour)
 				case m.marks.detail[details[at].label]:
 					record = style(record, boldStyle, colour)
 				}

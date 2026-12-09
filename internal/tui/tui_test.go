@@ -1790,3 +1790,31 @@ func TestSelectedHistoryRowIsBracketed(t *testing.T) {
 		t.Fatalf("an unselected history row was bracketed:\n%s", joined)
 	}
 }
+
+// The stable selection is bright white and the cursor is black on white, so the
+// two read differently: a bracketed line stays marked while the cursor is in
+// another pane, and the focused line is unmistakable.
+func TestSelectionIsBrightWhiteAndTheCursorIsInverse(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{
+		"history   1 instance(s), newest first",
+		"          plan  agent  instance  running",
+	}}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	model.Focus = FocusDetails
+	treePart := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
+	rows := render()
+	if !strings.Contains(treePart(rows[8]), selectionStyle) {
+		t.Fatalf("unfocused selected line = %q, want the selection style", rows[8])
+	}
+	if strings.Contains(treePart(rows[8]), selectStyle) {
+		t.Fatalf("unfocused selected line = %q, the cursor style belongs to the focused pane", rows[8])
+	}
+	model.Focus = FocusTree
+	rows = render()
+	if !strings.Contains(treePart(rows[8]), selectStyle) {
+		t.Fatalf("focused selected line = %q, want the cursor style", rows[8])
+	}
+}
