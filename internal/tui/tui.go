@@ -797,11 +797,11 @@ func (m *Model) logDetailLines(width int) []string {
 	}
 	text := clean(m.Log[index])
 	lines := []string{"SELECTED LINE", ""}
-	lines = append(lines, wrapHard(text, width)...)
+	lines = appendDetailText(lines, text, width)
 	if fields := recordedFields(text); len(fields) > 0 {
 		lines = append(lines, "", "RECORDED FIELDS")
 		for _, field := range fields {
-			lines = append(lines, wrapHard(field, width)...)
+			lines = appendDetailText(lines, field, width)
 		}
 	}
 	if callID := toolCallID(text); callID != "" && m.historyInstance() != "" {
@@ -815,10 +815,20 @@ func (m *Model) logDetailLines(width int) []string {
 				lines = append(lines, "(no entry recorded for this call)")
 			default:
 				for _, entry := range m.Journal {
-					lines = append(lines, wrapHard(entry, width)...)
+					lines = appendDetailText(lines, entry, width)
 				}
 			}
 		}
+	}
+	return lines
+}
+
+// appendDetailText appends one source line to the details, expanding any
+// embedded JSON document before wrapping. The expansion runs before wrapping
+// so a pretty JSON block is not split as if it were one long string.
+func appendDetailText(lines []string, text string, width int) []string {
+	for _, line := range expandEmbeddedJSONText(text) {
+		lines = append(lines, wrapHard(line, width)...)
 	}
 	return lines
 }
