@@ -509,6 +509,11 @@ func (m *Model) key(pressed string) bool {
 		if m.Focus == FocusTree {
 			m.fold(m.SelectedID())
 		}
+	case "analyze":
+		// s analyses the job whose verdict line the records cursor is on, and
+		// does nothing anywhere else: there is no other line that describes a
+		// whole job.
+		m.analyse()
 	case "home":
 		switch m.Focus {
 		case FocusDetails:
@@ -620,6 +625,8 @@ func readKeys(input io.Reader, output chan<- string) {
 			output <- "toggle"
 		case 'f', 'F':
 			output <- "focus"
+		case 's', 'S':
+			output <- "analyze"
 		}
 	}
 }

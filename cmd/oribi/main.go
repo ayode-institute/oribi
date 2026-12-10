@@ -422,6 +422,10 @@ func liveCommand(args []string) error {
 func printOneFrame(root *registry.Root, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
 	state := readLive(root)
+	model.Analyse = func(key string) []string {
+		instance, _ := state.instances[key]
+		return analyseIssue(state.leaves[key], key, instance.Issue)
+	}
 	model.Rows, model.ReadAt = state.rowsOf(), time.Now().UTC()
 	if state.err != nil {
 		model.Err = state.err.Error()
@@ -439,8 +443,12 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 
 // runTUI hands the live view to the terminal, refreshing it on the interval.
 func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
-	model := &tui.Model{Root: root.Path()}
 	current := liveState{}
+	model := &tui.Model{Root: root.Path()}
+	model.Analyse = func(key string) []string {
+		instance, _ := current.instances[key]
+		return analyseIssue(current.leaves[key], key, instance.Issue)
+	}
 	refresh := func() ([]tui.Row, time.Time, string) {
 		current = readLive(root)
 		readAt := time.Now().UTC()

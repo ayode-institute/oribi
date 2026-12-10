@@ -2301,3 +2301,84 @@ func TestHintBarFitsTheMinimumWidth(t *testing.T) {
 		}
 	}
 }
+
+// verdictCursor renders once and returns the details cursor position of the
+// record's verdict line (the cursor's first position is the log strip).
+func verdictCursor(t *testing.T, model *Model) int {
+	t.Helper()
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	for index, line := range model.details {
+		if strings.HasPrefix(strings.TrimSpace(line.text), "verdict") {
+			return index + 1
+		}
+	}
+	t.Fatalf("no verdict line in %q", model.details)
+	return 0
+}
+
+// s analyses the job only from its verdict line, and a second press takes the
+// analysis away again.
+func TestAnalyseRunsFromTheVerdictLineOnly(t *testing.T) {
+	model := testModel()
+	model.Records.Whole = []string{"verdict   working (verdict-working)", "state     tool_input · idle 5s"}
+	model.Records.Blesbok = model.Records.Whole
+	model.Analyse = func(key string) []string { return []string{"blesbok#2", "phases    planned×2"} }
+	model.Focus = FocusDetails
+	at := verdictCursor(t, model)
+
+	model.DetailCursor = at
+	model.key("analyze")
+	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis was not shown on the verdict line")
+	}
+	model.key("analyze")
+	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("a second press did not take the analysis away")
+	}
+
+	model.DetailCursor = at + 1
+	model.key("analyze")
+	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("a line that is not the verdict line generated an analysis")
+	}
+}
+
+// The analysis belongs to one job: moving to another takes it away rather than
+// describing the new job with the old job's facts.
+func TestAnalysisLeavesWithTheJob(t *testing.T) {
+	model := testModel()
+	model.Records.Whole = []string{"verdict   working (verdict-working)"}
+	model.Records.Blesbok = model.Records.Whole
+	model.Analyse = func(key string) []string { return []string{"job " + key} }
+	model.Focus = FocusDetails
+	model.DetailCursor = verdictCursor(t, model)
+	model.key("analyze")
+	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis was not shown")
+	}
+	model.Selected = 1
+	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis outlived the job it describes")
+	}
+}
+
+// The hint names s only where it acts: on the verdict line, in the records pane.
+func TestHintNamesAnalyseOnTheVerdictLine(t *testing.T) {
+	model := testModel()
+	model.Records.Whole = []string{"verdict   working (verdict-working)", "state     tool_input · idle 5s"}
+	model.Records.Blesbok = model.Records.Whole
+	model.Analyse = func(key string) []string { return []string{"x"} }
+	model.Focus = FocusDetails
+	at := verdictCursor(t, model)
+
+	model.DetailCursor = at
+	hint := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(hint[len(hint)-1], "s analyse") {
+		t.Fatalf("hint on the verdict line = %q, want s analyse", hint[len(hint)-1])
+	}
+	model.DetailCursor = at + 1
+	hint = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if strings.Contains(hint[len(hint)-1], "s analyse") {
+		t.Fatalf("hint off the verdict line = %q, want no s analyse", hint[len(hint)-1])
+	}
+}

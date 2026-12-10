@@ -438,6 +438,15 @@ names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tr
 direction names the pane it reaches. The two non-key legends — the no-sample
 mark and the selection brackets — stay wherever the cursor is.
 
+With the records cursor on a job's `verdict` line, `s` replaces the selection
+details with a **progress analysis** of that job, read from its run record:
+elapsed time and step counts, how many revisions the plan took, every blocked
+verdict and its stated reason, the finding ids that came back in more than one
+review (`LOOP`), the router's last decision, the tail of the step list, and the
+leaf's measured usage. It states only what the record holds — nothing is
+inferred — and it disappears when the selection moves to another job. Pressing
+`s` again on the verdict line takes it away.
+
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different
 colour. Like the selection marker it is an SGR attribute, so `--no-color`

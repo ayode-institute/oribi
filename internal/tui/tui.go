@@ -325,6 +325,14 @@ type Model struct {
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
 	Records Record
+	// Analyse produces the deterministic progress analysis for one job. The caller
+	// holds the registry leaf; the board reads only what it is given.
+	Analyse func(key string) []string
+	// analysis is the analysis on screen and analysisKey the job it describes. It
+	// is cleared when the selection moves, so a stale reading is never shown
+	// against another job.
+	analysis    []string
+	analysisKey string
 	// HistoryStat is the selected history instance's metrics, and
 	// HistoryStatInstance is the instance it describes. Pending is set while a
 	// read is in flight. The block is shown only when the selected row matches.
@@ -702,6 +710,9 @@ func scrollbarCell(row, start, size int) string {
 // caller windows it to the body's rows, so the column can scroll without
 // discarding the lines below the fold.
 func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
+	if len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() {
+		return m.analysisColumn(width)
+	}
 	if m.DetailLogs {
 		lines := m.logDetailLines(width)
 		if colour {
@@ -710,6 +721,51 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 		return lines
 	}
 	return m.descriptionLines(m.details, width, now)
+}
+
+// analysisColumn wraps the progress analysis into the details column. The
+// heading names it, because it replaces the selection's description and a reader
+// must not mistake one for the other.
+func (m *Model) analysisColumn(width int) []string {
+	lines := []string{"PROGRESS ANALYSIS", ""}
+	for _, line := range m.analysis {
+		lines = append(lines, wrapHard(line, width)...)
+	}
+	return lines
+}
+
+// analyse replaces the details column with the progress analysis of the selected
+// job, when the cursor is on that job's verdict line: the one line that names
+// the job's state. Pressing it again takes the analysis away.
+func (m *Model) analyse() {
+	if !m.verdictLineSelected() || m.Analyse == nil {
+		return
+	}
+	key := m.selectedKey()
+	if key == "" {
+		return
+	}
+	if m.analysisKey == key {
+		m.analysis, m.analysisKey = nil, ""
+		return
+	}
+	lines := m.Analyse(key)
+	if len(lines) == 0 {
+		return
+	}
+	m.analysis, m.analysisKey = lines, key
+	m.SelectionCursor, m.SelectionOffset = 0, 0
+}
+
+// verdictLineSelected reports whether the records cursor sits on the job's
+// verdict line. The cursor's first position is the log strip, so the record's
+// lines start at one.
+func (m *Model) verdictLineSelected() bool {
+	at := m.DetailCursor - 1
+	if at < 0 || at >= len(m.details) {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(m.details[at].text), "verdict")
 }
 
 // selectedLogIndex is the index in m.Log of the line under the log cursor. The
@@ -2368,6 +2424,9 @@ func (m *Model) hintBar() string {
 	const legends = "·=no sample · [brackets]=selection"
 	switch m.Focus {
 	case FocusDetails:
+		if m.verdictLineSelected() {
+			return legends + " | s analyse · ↑/↓ move · PgUp/PgDn page · ←/→ log at top · Tab→selection · q quit"
+		}
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit"
 	case FocusLogs:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · Tab→details · r refresh · q quit"
@@ -2429,6 +2488,11 @@ func (m *Model) reconcile(rows int) {
 	}
 	if m.TreeOffset < 0 {
 		m.TreeOffset = 0
+	}
+	// An analysis describes one job. When the selection moves it is no longer
+	// that job's record, so it goes rather than describing the wrong one.
+	if m.analysisKey != "" && m.analysisKey != m.selectedKey() {
+		m.analysis, m.analysisKey = nil, ""
 	}
 }
 
