@@ -438,8 +438,10 @@ names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tr
 direction names the pane it reaches. The two non-key legends — the no-sample
 mark and the selection brackets — stay wherever the cursor is.
 
-With the records cursor on a job's `verdict` line, `s` replaces the selection
-details with a **progress analysis** of that job, read from its run record:
+With the tree's cursor on a job — any of its lines, since the tree names the job
+outright — `s` replaces the selection details with a **progress analysis** of
+that job, read from its run record. In the records pane the same key works from
+the job's `verdict` line, the one line that names the job's state:
 
 ```
 PROGRESS ANALYSIS

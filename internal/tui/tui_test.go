@@ -2382,3 +2382,32 @@ func TestHintNamesAnalyseOnTheVerdictLine(t *testing.T) {
 		t.Fatalf("hint off the verdict line = %q, want no s analyse", hint[len(hint)-1])
 	}
 }
+
+// The tree names a job outright, so s analyses it from any line of the tree,
+// with no verdict line to find.
+func TestAnalyseRunsFromTheTree(t *testing.T) {
+	model := testModel()
+	model.Analyse = func(key string) []string { return []string{"job " + key} }
+	model.Focus = FocusTree
+	model.key("analyze")
+	frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(frame, "PROGRESS ANALYSIS") || !strings.Contains(frame, "job blesbok-00000002") {
+		t.Fatalf("the tree did not analyse the selected job:\n%s", frame)
+	}
+	model.key("analyze")
+	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
+		t.Fatal("a second press did not take the analysis away")
+	}
+}
+
+// The tree is always the place the analysis starts, so its legend always names
+// the key.
+func TestTreeHintNamesAnalyse(t *testing.T) {
+	model := testModel()
+	model.Analyse = func(string) []string { return []string{"x"} }
+	model.Focus = FocusTree
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if hint := rows[len(rows)-1]; !strings.Contains(hint, "s analyse") {
+		t.Fatalf("tree hint = %q, want s analyse", hint)
+	}
+}

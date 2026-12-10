@@ -758,10 +758,14 @@ func wrapAnalysis(text string, width int) []string {
 }
 
 // analyse replaces the details column with the progress analysis of the selected
-// job, when the cursor is on that job's verdict line: the one line that names
-// the job's state. Pressing it again takes the analysis away.
+// job. The tree names a job outright, so it works there from any line of the
+// tree; in the records pane it works from the verdict line, the one line that
+// names the job's state. Pressing it again takes the analysis away.
 func (m *Model) analyse() {
-	if !m.verdictLineSelected() || m.Analyse == nil {
+	if m.Analyse == nil {
+		return
+	}
+	if m.Focus != FocusTree && !m.verdictLineSelected() {
 		return
 	}
 	key := m.selectedKey()
@@ -2456,7 +2460,7 @@ func (m *Model) hintBar() string {
 	case FocusSelection:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
 	}
-	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit"
+	return legends + " | s analyse · ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · q quit"
 }
 
 // selectedBlock finds the job line that owns the selected entry and the last
