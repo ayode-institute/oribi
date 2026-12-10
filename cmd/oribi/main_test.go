@@ -238,7 +238,7 @@ func TestHistoryLinesAlignEveryRow(t *testing.T) {
 		{Step: "feature-reviewed-10", Agent: "reviewer", Instance: "inst-10", Stopped: true, StopReason: "shutdown", WallMs: 1200000},
 		{Step: "planned-1", Agent: "planner", Instance: "inst-1", Stopped: true, StopReason: "shutdown", WallMs: 60000},
 	}
-	lines := historyLines(spans, len(spans), render.Instance{})
+	lines := historyLines(spans, len(spans), render.Instance{}, nil)
 	if len(lines) != len(spans)+1 {
 		t.Fatalf("lines = %d, want the header and every span (%d)", len(lines), len(spans)+1)
 	}
@@ -286,7 +286,7 @@ func TestHistoryWallAlignsTheUnitsWithHours(t *testing.T) {
 		{Step: "a", Agent: "x", Instance: "i1", Stopped: true, StopReason: "shutdown", WallMs: 3661000},
 		{Step: "b", Agent: "x", Instance: "i2", Stopped: true, StopReason: "shutdown", WallMs: 61000},
 	}
-	lines := historyLines(spans, 2, render.Instance{})
+	lines := historyLines(spans, 2, render.Instance{}, nil)
 	first, second := lines[1], lines[2]
 	wall := strings.Index(first, "wall=")
 	rest := first[wall:]
@@ -351,11 +351,11 @@ func TestFinishedInstanceCarriesTheLastSupervision(t *testing.T) {
 // instance, not a running one.
 func TestHistoryMarksTheLastInstanceOfAFinishedRoute(t *testing.T) {
 	spans := []registry.SessionSpan{{Step: "abandoned-2", Agent: "archivist", Instance: "inst-2"}}
-	finished := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: render.SuspendedVerdict})
+	finished := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: render.SuspendedVerdict}, nil)
 	if !strings.Contains(finished[1], "last instance") || strings.Contains(finished[1], "running") {
 		t.Fatalf("finished row = %q", finished[1])
 	}
-	live := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: "working"})
+	live := historyLines(spans, 1, render.Instance{Instance: "inst-2", Verdict: "working"}, nil)
 	if !strings.Contains(live[1], "running") {
 		t.Fatalf("live row = %q", live[1])
 	}
@@ -448,5 +448,24 @@ func TestHartebeestRecordShowsTheReviewCycle(t *testing.T) {
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, "cycle     2 review rounds · latest request_changes") {
 		t.Fatalf("record = %q, want the review cycle", joined)
+	}
+}
+
+// A history row names the MCP servers its step was meant to have, so a reader
+// looking for the step that ran a tool reads it from the row itself.
+func TestHistoryLinesNameTheStepServers(t *testing.T) {
+	spans := []registry.SessionSpan{
+		{Step: "pull-request-2", Agent: "deliverer", Instance: "inst-2", Stopped: true, StopReason: "shutdown"},
+		{Step: "implemented-2", Agent: "implementer", Instance: "inst-1", Stopped: true, StopReason: "shutdown"},
+	}
+	lines := historyLines(spans, 2, render.Instance{}, map[string][]string{
+		"inst-2": {"api-check", "infra"},
+	})
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "mcp api-check, infra") {
+		t.Fatalf("the row does not name its servers:\n%s", joined)
+	}
+	if strings.Count(joined, "mcp ") != 1 {
+		t.Fatalf("a step that names none gained a server list:\n%s", joined)
 	}
 }

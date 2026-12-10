@@ -1106,6 +1106,55 @@ func TestDescriptionFollowsTheDetailsCursor(t *testing.T) {
 	}
 }
 
+// A history row names the MCP servers of its step, and the arrows walk from the
+// instance to each server: the log pane follows the choice, so the server's own
+// detail can be read in the pane that shows logs.
+func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Collections: []string{"@state"},
+		HistoryLogs: []string{"history/inst-2.log"},
+		Whole: []string{
+			"history   2 instance(s), newest first",
+			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp api-check, infra",
+			"          implemented-2   implementer  inst-1  stopped shutdown",
+		},
+	}
+	model.Focus = FocusDetails
+	// The details are built when the pane renders; the cursor lands on the row
+	// after that, as a reader's would.
+	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.DetailCursor = 2
+
+	// The row names the servers.
+	if got := model.selectedHistoryServers(); len(got) != 2 || got[0] != "api-check" {
+		t.Fatalf("servers = %v", got)
+	}
+
+	// Right walks to the first server, then the second.
+	if !model.key("right") {
+		t.Fatal("right was not handled")
+	}
+	if model.LogName != "mcp/inst-2/api-check" {
+		t.Fatalf("first node = %q", model.LogName)
+	}
+	model.key("right")
+	if model.LogName != "mcp/inst-2/infra" {
+		t.Fatalf("second node = %q", model.LogName)
+	}
+	// The strip shows the node beside the collections, marked as the choice.
+	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/inst-2/infra]") {
+		t.Fatalf("strip = %q", strip)
+	}
+
+	// Left walks back to the instance, which is the history log.
+	model.key("left")
+	model.key("left")
+	if model.LogName != "history/inst-2.log" {
+		t.Fatalf("back at the instance = %q", model.LogName)
+	}
+}
+
 // TestDescriptionColumnNamesTheStripAndUnknownLines pins the two non-field
 // cases: the strip has its own gloss, and a label the reader does not know is
 // reported as having no description rather than guessed at.

@@ -500,6 +500,11 @@ func (m *Model) key(pressed string) bool {
 			// The records pane's first row is the log strip: there the arrows run
 			// along the collections, because that is the list to choose from.
 			m.moveLogChoice(delta)
+		case m.Focus == FocusDetails:
+			// A history row that names MCP servers exposes them as nodes: the row
+			// itself is the instance, and the arrows walk to each server, whose
+			// detail the log pane then shows.
+			m.moveHistoryMCP(delta)
 		case m.Focus == FocusTree:
 			m.setOpen(m.SelectedID(), delta > 0)
 		}

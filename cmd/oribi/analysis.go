@@ -978,7 +978,13 @@ func serverLine(name string, launched *launchedServer) tui.AnalysisLine {
 // submitted call whose tool never woke up looks exactly like an idle server until
 // the movement is stated.
 func serverLineText(label string, pid int, stats processStats) string {
-	parts := []string{label, fmt.Sprintf("pid %d", pid), stats.State}
+	return "server    " + label + " · " + serverStatsText(pid, stats)
+}
+
+// serverStatsText is the part of the line after the name: the statistics that
+// say whether the process is doing anything.
+func serverStatsText(pid int, stats processStats) string {
+	parts := []string{fmt.Sprintf("pid %d", pid), stats.State}
 	cpu := fmt.Sprintf("cpu %.1f%%", stats.Percent)
 	if stats.CPUNow >= 0 {
 		cpu = fmt.Sprintf("cpu %.1f%% now · %.1f%% avg", stats.CPUNow, stats.Percent)
@@ -990,7 +996,7 @@ func serverLineText(label string, pid int, stats processStats) string {
 	if stats.Calls >= 0 {
 		parts = append(parts, fmt.Sprintf("sys %d/s", int(stats.Calls+0.5)))
 	}
-	return "server    " + strings.Join(parts, " · ")
+	return strings.Join(parts, " · ")
 }
 
 // byteRate states a byte rate in the unit a reader thinks in.

@@ -137,6 +137,15 @@ func (m *Model) adoptLogNames(names []string) bool {
 	if strings.HasPrefix(m.LogName, "history/") && m.hasHistoryLog(m.LogName) {
 		return false
 	}
+	// An MCP node is a name this reader builds from a history row, not a
+	// collection the leaf publishes: it stays chosen while the leaf is the one
+	// that row belongs to, and another leaf's node is not this leaf's log.
+	if strings.HasPrefix(m.LogName, "mcp/") {
+		instance := strings.SplitN(strings.TrimPrefix(m.LogName, "mcp/"), "/", 2)[0]
+		if m.hasHistoryLog("history/"+instance+".log") || m.hasHistoryLog("history/"+instance+".md") {
+			return false
+		}
+	}
 	if m.logNameIndex() >= 0 {
 		return false
 	}
@@ -366,6 +375,12 @@ type Model struct {
 	DetailOffset    int
 	SelectionOffset int
 	SelectionCursor int
+	// HistoryMCP is the node the cursor's history row exposes: 0 is the instance
+	// itself, 1..n the MCP servers the row names. historyMCPFor remembers whose
+	// row the index belongs to, so a move to another row starts at the instance.
+	HistoryMCP    int
+	historyMCPFor string
+
 	// DetailCursor is the line of the details pane the cursor is on. Exactly one
 	// pane shows a cursor, and it is the one with focus.
 	DetailCursor int
@@ -1162,6 +1177,60 @@ func (m *Model) selectedHistoryStep() string {
 	return fields[0]
 }
 
+// selectedHistoryServers lists the MCP servers the selected history row names,
+// or nil when the cursor is not on a row that names any.
+func (m *Model) selectedHistoryServers() []string {
+	at := m.DetailCursor - 1
+	if at < 0 || at >= len(m.details) {
+		return nil
+	}
+	line := m.details[at].source
+	if !strings.HasPrefix(line, " ") || m.detailLabel(m.details) != "history" {
+		return nil
+	}
+	cut := strings.Index(line, "  mcp ")
+	if cut < 0 {
+		return nil
+	}
+	names := strings.Split(strings.TrimSpace(line[cut+len("  mcp "):]), ", ")
+	if len(names) == 1 && names[0] == "" {
+		return nil
+	}
+	return names
+}
+
+// moveHistoryMCP moves the node the selected history row exposes — the instance
+// itself, then each MCP server it names — and points the log pane at the chosen
+// one. The arrows act only on a row that names servers; it reports whether it
+// handled the move.
+func (m *Model) moveHistoryMCP(delta int) bool {
+	instance := m.selectedHistoryInstance()
+	if instance == "" {
+		return false
+	}
+	servers := m.selectedHistoryServers()
+	if len(servers) == 0 {
+		return false
+	}
+	if m.historyMCPFor != instance {
+		m.HistoryMCP, m.historyMCPFor = 0, instance
+	}
+	m.HistoryMCP += delta
+	if m.HistoryMCP < 0 {
+		m.HistoryMCP = 0
+	}
+	if m.HistoryMCP > len(servers) {
+		m.HistoryMCP = len(servers)
+	}
+	if m.HistoryMCP == 0 {
+		m.adoptHistoryLog()
+	} else {
+		m.LogName = "mcp/" + instance + "/" + servers[m.HistoryMCP-1]
+	}
+	m.LogCursor, m.LogOffset = 0, 0
+	return true
+}
+
 // historyInstanceIsRunning reports whether the selected history row is the
 // job's current instance and that instance is still live. Only that row's wall
 // ticks; an older row, even one with no stop row, is history.
@@ -1621,9 +1690,16 @@ func bar(text string, width int, colour bool) string {
 // is chosen here rather than below, and does not follow the tree line.
 func (m *Model) logStrip(width int, colour bool) string {
 	const label = "LOGS "
+	names := m.LogNames
 	chosen := m.logNameIndex()
-	entries := make([]string, len(m.LogNames))
-	for index, name := range m.LogNames {
+	if strings.HasPrefix(m.LogName, "mcp/") {
+		// The node a history row exposes is shown beside the collections, marked
+		// the same way: the strip is where this pane states what it is showing.
+		names = append(append([]string(nil), names...), m.LogName)
+		chosen = len(names) - 1
+	}
+	entries := make([]string, len(names))
+	for index, name := range names {
 		if index == chosen {
 			entries[index] = " [" + name + "] "
 		} else {

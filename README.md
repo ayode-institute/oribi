@@ -713,8 +713,9 @@ pid       251450 alive=true rss=304.4MiB cpu=115.320s openFiles=24
 journal   seq=16902 age=0s
 opencode  ses_dbbb00357ffe…
 history   2 instance(s), newest first
-          implemented-1  reviewer  020500s000000Z-3027500  stopped shutdown wall=10m0s
-          implemented-1  reviewer  000315s703402Z-251317  running
+          pull-request-2  deliverer  020500s000000Z-3027500  stopped shutdown
+            wall=10m0s  mcp api-check
+          implemented-1   reviewer  000315s703402Z-251317  running
 ```
 
 The process line is the supervisor's own sample, in the units a reader can use:
@@ -733,20 +734,30 @@ and nothing more:
 
 The Klipspringer fold is the job's **history**, not only its present. A leaf is
 per issue, so every instance that ever worked it appended its own `ready` row, and
-a `stop` row when it ended; the list is newest first and marks the current instance
-as running. An instance with no stop row that is not the current one ended without
-recording an ending, and is reported that way rather than as stopped — that is what
-a killed process looks like. Every instance is listed, in aligned step, agent,
+a `stop` row when it ended; the list is newest first and marks the current
+instance as running. An instance with no stop row that is not the current one ended without
+recording an ending, and is reported that way rather than as stopped — that is
+what a killed process looks like. Every instance is listed, in aligned step, agent,
 instance and outcome columns; the record pane scrolls the whole list rather than
 truncating it, and a scrollbar appears at its right edge when the list overflows.
 
-Each history row also carries its own **log**. Moving the details cursor onto a
-row switches the log pane to `history/<instance>.log`; its identity banner, tool
-calls, turn summaries and the step's launch log are filtered from the run
-telemetry by that instance id. The log is not a LOGS-strip entry: it belongs to
-the row, not to the leaf's collections, and the pane's title names it. It is the
-agent's log, so the pane keeps its newest-first order. A legacy instance whose
-ready row records no storage has no log to read.
+Each history row names the **MCP servers** its step was meant to have: the route's
+declaration for that step, then any server the step launched that the route does
+not name. The names trail the row, so a reader looking for the step that ran a
+tool reads it there.
+
+Each history row also carries nodes, and the **left and right arrows** walk them:
+the row itself is the instance, and each server named on it is a node. Choosing
+the instance switches the log pane to `history/<instance>.log` — its identity
+banner, tool calls, turn summaries and the step's launch log, filtered from the
+run telemetry by that instance id. Choosing a server points the pane at
+`mcp/<instance>/<server>`, which states what the step declared and launched —
+commit, pid — and the statistics that show whether the process is doing anything
+now: state, current and average CPU share, bytes written and system calls. The
+strip shows the node beside the collections and marks it as the choice, so the
+pane always says which node it is showing. Neither name is a collection of the
+leaf: they belong to the row, and another leaf's node is never carried over. A
+legacy instance whose ready row records no storage has no log to read.
 
 A tool row carries the call's progress while its input streams
 (`chars=… elapsed=…`) and its outcome when it ends (`status=… duration=… in=…B

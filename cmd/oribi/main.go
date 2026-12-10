@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -684,11 +685,81 @@ func (s liveState) logsOf(key, collection string) []string {
 	if leaf == nil {
 		return nil
 	}
+	// An MCP node names a server of one history instance, not a collection: the
+	// pane states what the step launched and what the process is doing now.
+	if strings.HasPrefix(collection, "mcp/") {
+		return s.mcpDetail(leaf, collection)
+	}
 	lines, err := leaf.Log(collection, logLimit)
 	if err != nil {
 		return []string{"log unreadable: " + err.Error()}
 	}
 	return lines
+}
+
+// mcpDetail states one MCP server of a history instance: what the step declared
+// and launched, and the statistics that show whether the process is doing
+// anything now. The node is built by name, so the pane can reach a server of a
+// step that is no longer running without reading its journal.
+func (s liveState) mcpDetail(leaf *registry.Leaf, name string) []string {
+	parts := strings.SplitN(strings.TrimPrefix(name, "mcp/"), "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return []string{"mcp unreadable: " + name + " names no instance and server"}
+	}
+	instance, server := parts[0], parts[1]
+	spans, _, err := leaf.Sessions(0)
+	if err != nil {
+		return []string{"mcp unreadable: " + err.Error()}
+	}
+	var span *registry.SessionSpan
+	for index := range spans {
+		if spans[index].Instance == instance {
+			span = &spans[index]
+			break
+		}
+	}
+	if span == nil {
+		return []string{"mcp unreadable: " + instance + " is not a history instance"}
+	}
+	if span.Storage == nil || span.Storage.RunDir == "" {
+		return []string{"mcp unreadable: the history row records no run directory"}
+	}
+	runDir := span.Storage.RunDir
+	declared, known := declaredServers(runDir, span.Step)
+	launched := launchedServers(runDir, span.Step)[server]
+	lines := []string{
+		"mcp       " + server,
+		"step      " + valueOr(span.Step),
+		"instance  " + instance,
+	}
+	mentioned := false
+	for _, candidate := range declared {
+		if candidate == server {
+			mentioned = true
+		}
+	}
+	switch {
+	case mentioned:
+		lines = append(lines, "declared  yes — the route names it for "+stateOf(span.Step))
+	case known:
+		lines = append(lines, "declared  no — the route names "+valueOr(strings.Join(declared, ", ")))
+	default:
+		lines = append(lines, "declared  unknown — the route was not read")
+	}
+	if launched == nil {
+		lines = append(lines, "launched  no — the step recorded no process")
+		return lines
+	}
+	lines = append(lines, "launched  yes")
+	if launched.Commit != "" {
+		lines = append(lines, "commit    "+launched.Commit)
+	}
+	lines = append(lines, fmt.Sprintf("pid       %d", launched.PID))
+	stats, alive := processUsage(launched.PID)
+	if !alive {
+		return append(lines, "process   gone — the process is no longer running")
+	}
+	return append(lines, "process   "+serverStatsText(launched.PID, stats))
 }
 
 // recordsOf renders the selected job's records: one per producer, plus the whole
@@ -976,7 +1047,7 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		case err != nil:
 			lines = append(lines, "history   unreadable: "+err.Error())
 		case total > 0:
-			lines = append(lines, historyLines(spans, total, instance)...)
+			lines = append(lines, historyLines(spans, total, instance, spanServers(leaf, spans))...)
 		}
 	}
 	return lines
@@ -997,7 +1068,7 @@ type historySpan struct {
 	wallMs int64
 }
 
-func historyLines(spans []registry.SessionSpan, total int, current render.Instance) []string {
+func historyLines(spans []registry.SessionSpan, total int, current render.Instance, servers map[string][]string) []string {
 	rows := make([]historySpan, 0, len(spans))
 	stepWidth, agentWidth, instanceWidth := 0, 0, 0
 	prefixWidth, hourWidth := 0, 0
@@ -1024,13 +1095,56 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 			// up down the history.
 			status += strings.Repeat(" ", prefixWidth-len(row.status)) + " wall=" + formatWall(row.wallMs, hourWidth)
 		}
+		// The servers a step names are part of what the row is: a reader looking
+		// for the step that ran the tool reads them here, and the arrows reach
+		// each one as a node of its own.
+		trail := ""
+		if named := servers[row.instance]; len(named) > 0 {
+			trail = "  mcp " + strings.Join(named, ", ")
+		}
 		lines = append(lines, "          "+
 			padRight(row.step, stepWidth)+"  "+
 			padRight(row.agent, agentWidth)+"  "+
 			padRight(row.instance, instanceWidth)+"  "+
-			status)
+			status+trail)
 	}
 	return lines
+}
+
+// spanServers reads the MCP servers each instance named: the route's declaration
+// for its step, then any server it launched that the route does not name. The
+// question is what the step was meant to have and what it actually started, and a
+// step that names none is absent from the map.
+func spanServers(leaf *registry.Leaf, spans []registry.SessionSpan) map[string][]string {
+	if leaf == nil {
+		return nil
+	}
+	servers := make(map[string][]string, len(spans))
+	for _, span := range spans {
+		if span.Instance == "" || span.Step == "" || span.Storage == nil || span.Storage.RunDir == "" {
+			continue
+		}
+		// The span's Run is Klipspringer's evidence key, not the run directory:
+		// the storage row names the run the step directory sits in.
+		runDir := span.Storage.RunDir
+		declared, _ := declaredServers(runDir, span.Step)
+		names := append([]string(nil), declared...)
+		seen := map[string]bool{}
+		for _, name := range names {
+			seen[name] = true
+		}
+		for name := range launchedServers(runDir, span.Step) {
+			if !seen[name] {
+				names = append(names, name)
+				seen[name] = true
+			}
+		}
+		if len(names) > 0 {
+			sort.Strings(names[1:])
+			servers[span.Instance] = names
+		}
+	}
+	return servers
 }
 
 // spanFields splits one instance span into the columns the history aligns.
