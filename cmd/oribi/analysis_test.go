@@ -515,3 +515,16 @@ func TestServerLinesStateTheDeclaration(t *testing.T) {
 		t.Fatalf("a run with no route = %+v", lines)
 	}
 }
+
+// The process state is stated in words: an operator should not have to know that
+// `S` means sleeping.
+func TestStateWord(t *testing.T) {
+	for letter, want := range map[string]string{"R": "running", "S": "sleeping", "D": "waiting", "I": "idle", "Z": "zombie", "T": "stopped", "X": "dead"} {
+		if got := stateWord(letter); got != want {
+			t.Fatalf("stateWord(%q) = %q, want %q", letter, got, want)
+		}
+	}
+	if got := stateWord("?"); got != "?" {
+		t.Fatalf("an unknown state = %q", got)
+	}
+}

@@ -1013,7 +1013,7 @@ func processUsage(pid int) (state string, percent float64, ok bool) {
 	if len(fields) < 20 {
 		return "", 0, false
 	}
-	state = fields[0]
+	state = stateWord(fields[0])
 	ticks, err := strconv.ParseFloat(fields[11], 64)
 	if err != nil {
 		return "", 0, false
@@ -1058,6 +1058,28 @@ func idleAtLeast(idle string, limit time.Duration) bool {
 		return true
 	}
 	return observed >= limit
+}
+
+// stateWord spells the one-letter process state, so an operator does not have to
+// know that `S` means sleeping and `R` means running.
+func stateWord(letter string) string {
+	switch letter {
+	case "R":
+		return "running"
+	case "S":
+		return "sleeping"
+	case "D":
+		return "waiting"
+	case "I":
+		return "idle"
+	case "Z":
+		return "zombie"
+	case "T", "t":
+		return "stopped"
+	case "X", "x":
+		return "dead"
+	}
+	return letter
 }
 
 // firstNonEmpty returns the first value that is not blank.
