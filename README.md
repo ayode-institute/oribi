@@ -259,12 +259,12 @@ oribi show --root ~/eland/registry --storage-root ~/eland --issue ayode-institut
 
 Resolves the address, follows at most one `@pointer`, and prints the leaf's
 verdict, route history, session, interventions, local state and the
-classification of its last turn. The route section is the `@state` history newest first; each row carries its
-`run`, and the first row is the current route state and result. A leaf may hold
-several runs, so `from`/`to` continuity is read within each run and `seq` is the
-issue's global counter. When a leaf
-has no `@state` the section is absent rather than empty, and the legacy
-collections fill the rest of the record.
+classification of its last turn. The route section is the `@state` history
+newest first; each row carries its `run`, and the first row is the current route
+state and result. A leaf may hold several runs, so `from`/`to` continuity is read
+within each run and `seq` is the issue's global counter. When a leaf has no
+`@state` the section is absent rather than empty, and the legacy collections fill
+the rest of the record.
 
 The tool, turn and summary detail is read from the run's local telemetry first —
 `logs/<run-id>/telemetry/tools.jsonl`, `provider.jsonl` and `summary.jsonl`,
