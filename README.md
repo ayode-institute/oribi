@@ -457,7 +457,7 @@ run       20261209T225700Z-f134b4c2964e9efa
 live      tool_input · idle 12s
 call      shell · input · 1,766 chars · open 7s
 server    api-check@c45acfd4 · pid 517002 · cpu 0.4% · sleeping
-          infra · declared, no process recorded
+server    infra · declared, no process recorded
 now       implemented-3 · working
           routed by findings.disposed.outcome equals "accepted"
 tools     api-check_check_fallback_classification×8
