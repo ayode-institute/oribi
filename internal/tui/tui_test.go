@@ -2411,3 +2411,89 @@ func TestTreeHintNamesAnalyse(t *testing.T) {
 		t.Fatalf("tree hint = %q, want s analyse", hint)
 	}
 }
+
+// The cursor is on the logical line: a history row that wraps is bracketed from
+// the first row's indent to the last row's end, and every row is marked. A
+// bracket on the first physical row alone would select a fragment.
+func TestWrappedHistoryLineIsSelectedWhole(t *testing.T) {
+	model := testModel()
+	long := "           feature-reviewed-5          reviewer  010806s690328Z-191268-reviewer   running"
+	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
+	model.Records.Blesbok = model.Records.Whole
+	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	at := -1
+	for index, line := range model.details {
+		if strings.Contains(line.text, "feature-reviewed-5") {
+			at = index
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatal("the fixture line is not in the details")
+	}
+	firstRow, lastRow := detailSpan(model.details, at)
+	if lastRow == firstRow {
+		t.Fatalf("the fixture line did not wrap: %q", model.details[firstRow].text)
+	}
+	model.DetailCursor = at + 1
+
+	// The cells of the selected logical line, by position rather than by text:
+	// a wrapped row carries only part of it. Two offsets, because the selected
+	// tree row spends its divider's space on the closing bracket.
+	left, center, _ := columnWidths(160)
+	matches := func(row string) bool {
+		runes := []rune(row)
+		for _, offset := range []int{left + 3, left + 2} {
+			if len(runes) < offset+center {
+				continue
+			}
+			cell := strings.TrimSpace(string(runes[offset : offset+center]))
+			// The selection's brackets replace one cell each, so a bracketed
+			// row is compared without them.
+			cell = strings.TrimSuffix(strings.TrimPrefix(cell, "["), "]")
+			for _, line := range model.details[firstRow : lastRow+1] {
+				if cell == strings.TrimSpace(line.text) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var rows []string
+	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)) {
+		if matches(row) {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) != lastRow-firstRow+1 {
+		t.Fatalf("found %d rows of a %d-row line:\n%q", len(rows), lastRow-firstRow+1, rows)
+	}
+	if !strings.Contains(rows[0], "[") {
+		t.Fatalf("the first row does not open the selection: %q", rows[0])
+	}
+	if !strings.Contains(rows[len(rows)-1], "]") {
+		t.Fatalf("the last row does not close the selection: %q", rows[len(rows)-1])
+	}
+	for _, row := range rows[1 : len(rows)-1] {
+		if strings.Contains(row, "[") || strings.Contains(row, "]") {
+			t.Fatalf("an inner row carries a bracket: %q", row)
+		}
+	}
+
+	// Every row of the line is marked, not just the one under the cursor.
+	marked := 0
+	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true)) {
+		runes := []rune(row)
+		for _, offset := range []int{left + 3, left + 2} {
+			if len(runes) >= offset+center && strings.HasPrefix(string(runes[offset:offset+center]), selectStyle) {
+				marked++
+				break
+			}
+		}
+	}
+	if marked != lastRow-firstRow+1 {
+		t.Fatalf("%d of %d rows of the selected line are marked", marked, lastRow-firstRow+1)
+	}
+}

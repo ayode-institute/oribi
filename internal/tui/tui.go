@@ -1270,35 +1270,59 @@ const (
 	jqNull   = "\x1b[0;90m"
 )
 
-// bracketIndented marks a row as selected without moving its text: the opening
-// bracket takes the last indent cell and the closing one the first pad after
-// the content. The row keeps its width, so the history columns still line up.
-func bracketIndented(text string, width int) string {
-	fitted := line(text, width)
+// bracketRow marks one physical row of a selected logical line without moving
+// its text: the opening bracket takes the last indent cell, the closing one the
+// first pad after the content. A wrapped line opens on its first row and closes
+// on its last, so the brackets span the whole line and the columns still line
+// up. A row with no indent is left alone: there is no cell to spend on a
+// bracket without shifting the text under it.
+func bracketRow(fitted string, open, close bool) string {
 	runes := []rune(fitted)
 	if len(runes) < 2 {
 		return fitted
 	}
-	open := 0
-	for open < len(runes) && runes[open] == ' ' {
-		open++
+	first := 0
+	for first < len(runes) && runes[first] == ' ' {
+		first++
 	}
-	if open == 0 || open >= len(runes) {
-		return fitted
+	// The opening bracket spends an indent cell, so a row with no indent cannot
+	// carry one. The closing bracket spends a pad after the content, which every
+	// row has: a continuation row closes the selection its first row opened.
+	if open && first > 0 && first < len(runes) {
+		runes[first-1] = '['
 	}
-	runes[open-1] = '['
-	close := len(runes) - 1
-	for close > open && runes[close] == ' ' {
-		close--
+	if close {
+		last := len(runes) - 1
+		for last > first && runes[last] == ' ' {
+			last--
+		}
+		if last+1 < len(runes) {
+			last++
+		}
+		if last <= first-1 {
+			last = len(runes) - 1
+		}
+		runes[last] = ']'
 	}
-	if close+1 < len(runes) {
-		close++
-	}
-	if close <= open-1 {
-		close = len(runes) - 1
-	}
-	runes[close] = ']'
 	return string(runes)
+}
+
+// detailSpan is the first and last physical row of the logical line that owns
+// row at. A wrapped record line is several rows; the cursor belongs to the
+// line, so the selection must cover all of them.
+func detailSpan(details []wrappedLine, at int) (int, int) {
+	if at < 0 || at >= len(details) {
+		return at, at
+	}
+	start := at
+	for start > 0 && details[start-1].source == details[at].source {
+		start--
+	}
+	end := at
+	for end+1 < len(details) && details[end+1].source == details[at].source {
+		end++
+	}
+	return start, end
 }
 
 // logLine renders one log row in the log pane.
@@ -2390,19 +2414,23 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			at := m.DetailOffset + index - 1
 			if at < len(details) {
 				record = line(details[at].text, recordWidth)
-				selected := at == m.DetailCursor-1
-				// The history rows are indented continuations of the history
-				// field. Bracket the selected one in its indent and its first
-				// pad, so the instance/agent/status columns do not shift. The
-				// bracket stays when the cursor moves to another pane; inverse
-				// is only the cursor.
-				if selected && strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history" {
-					record = bracketIndented(details[at].text, recordWidth)
+				historyMark := strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history"
+				// The cursor belongs to the logical line, not to one of its
+				// rows: a wrapped line is selected in full, bracketed from its
+				// first row's indent to its last row's end. The bracket stays
+				// when the cursor moves to another pane; inverse is only the
+				// cursor.
+				start, end := detailSpan(details, at)
+				selected := m.DetailCursor-1 >= start && m.DetailCursor-1 <= end
+				// A line with no indent has no cell to spend on an opening
+				// bracket, so the pair is skipped rather than half-drawn.
+				if selected && historyMark && strings.HasPrefix(details[start].text, " ") {
+					record = bracketRow(record, at == start, at == end)
 				}
 				switch {
 				case selected && m.Focus == FocusDetails:
 					record = style(record, selectStyle, colour)
-				case selected && strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history":
+				case selected && historyMark:
 					record = style(record, selectionStyle, colour)
 				case m.marks.detail[details[at].label]:
 					record = style(record, boldStyle, colour)

@@ -722,7 +722,11 @@ Selection is marked with **brackets in bright white**: the selected tree line
 keeps its brackets when the cursor moves to another pane, the chosen log in the
 `LOGS` strip is bracketed while it is shown, and a selected agent-history row is
 bracketed in its indent and its pad so its step/agent/status columns do not
-shift. The cursor is **black on a white background**; it is not the selection.
+shift. A row that wraps is selected as the **logical line** it came from: the
+opening bracket is on the first row's indent, the closing bracket on the last
+row's pad, and every row of the line carries the cursor, so no part of the
+selected line is left unmarked. The cursor is **black on a white background**;
+it is not the selection.
 Tabbing into the records pane lands on a real collection — the first one when
 the selected history row had chosen a `history/<instance>` log, which is not a
 strip entry.
