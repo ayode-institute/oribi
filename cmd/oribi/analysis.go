@@ -27,6 +27,9 @@ const (
 	// pane. The full verdict is always on disk; this is a summary, not the
 	// record.
 	blockedReasonLimit = 240
+	// stopReasonLimit keeps an exhausted state's explanation, which names the
+	// budget it spent, on one line of the analysis.
+	stopReasonLimit = 200
 )
 
 // journalRow is one line of a run's journal: the step that started, finished or
@@ -45,7 +48,8 @@ type reviewRecord struct {
 	Verdict  string `json:"verdict"`
 	Summary  string `json:"summary"`
 	Findings []struct {
-		ID string `json:"id"`
+		ID      string `json:"id"`
+		Failure string `json:"failure"`
 	} `json:"findings"`
 	// Blockers is where a blocked verdict states why. Summary is the review's
 	// narrative and can read like an approval, so it is only a fallback.
@@ -100,20 +104,28 @@ func analyseRun(issueDir, issue string) []string {
 
 	lines := []string{valueOr(issue), "run       " + filepath.Base(runDir)}
 
-	// NOW, first: the step the run is in and the decision that chose it. A job
-	// can read "working" while its last review blocked, because the block is why
-	// the route moved here.
-	now := "now       " + valueOr(currentStep(rows))
-	if routed != "" {
-		now += " · routed by " + routed
+	// NOW, first: the step the run is in, how it ended, and the decision that
+	// chose it. A job can read "working" while its last review blocked, and a
+	// stopped step is the fact that explains a run going nowhere.
+	step, outcome, stopReason := lastStep(rows)
+	now := "now       " + valueOr(step)
+	if outcome != "" {
+		now += " · " + outcome
 	}
 	lines = append(lines, now)
+	if stopReason != "" {
+		lines = append(lines, "          "+trim(stopReason, stopReasonLimit))
+	}
+	if routed != "" {
+		lines = append(lines, "          routed by "+routed)
+	}
 
 	// A blocker is reported only while it is the open question: it is the reason
 	// the route is in the disposition that is deciding it now.
 	if blocked, reachable := openBlock(reviews, routed); reachable {
-		if blocker := firstBlocker(blocked); blocker != "" {
-			lines = append(lines, "blocked   "+trim(blocker, blockedReasonLimit)+" ("+blocked.Step+")")
+		lines = append(lines, "blocked   "+blocked.Step+" · "+blockedHeadline(blocked))
+		for _, reason := range blockedReasons(blocked, blockedReasonLimit) {
+			lines = append(lines, "          "+reason)
 		}
 	}
 
@@ -241,21 +253,52 @@ func openBlock(reviews []reviewRecord, routed string) (reviewRecord, bool) {
 	return reviewRecord{}, false
 }
 
-// firstBlocker states the open blocker: its id and failure, or the summary when
-// an older verdict records no blockers.
-func firstBlocker(review reviewRecord) string {
-	if len(review.Blockers) > 0 {
-		blocker := review.Blockers[0]
-		switch {
-		case blocker.ID != "" && blocker.Failure != "":
-			return blocker.ID + ": " + blocker.Failure
-		case blocker.ID != "":
-			return blocker.ID
-		default:
-			return blocker.Failure
-		}
+// blockedHeadline says how much the blocked verdict recorded: its blockers, or
+// its findings when it recorded none.
+func blockedHeadline(review reviewRecord) string {
+	switch {
+	case len(review.Blockers) > 0:
+		return "blocked · " + plural(len(review.Blockers), "blocker")
+	case len(review.Findings) > 0:
+		return "blocked · " + plural(len(review.Findings), "finding")
 	}
-	return review.Summary
+	return "blocked"
+}
+
+// blockedReasons states why the verdict blocked. A verdict may record explicit
+// blockers, findings, or only a narrative; the narrative is the last resort
+// because it can read like an approval.
+func blockedReasons(review reviewRecord, limit int) []string {
+	var reasons []string
+	for _, blocker := range review.Blockers {
+		reasons = append(reasons, trim(namedReason(blocker.ID, blocker.Failure), limit))
+	}
+	for _, finding := range review.Findings {
+		if finding.Failure == "" {
+			continue
+		}
+		reasons = append(reasons, trim(namedReason(finding.ID, finding.Failure), limit))
+	}
+	if len(reasons) == 0 && review.Summary != "" {
+		reasons = append(reasons, trim(review.Summary, limit))
+	}
+	if len(reasons) > 2 {
+		reasons = append(reasons[:2], fmt.Sprintf("(+%d more)", len(reasons)-2))
+	}
+	return reasons
+}
+
+// namedReason joins an id to its failure: an id alone says something objected,
+// not to what.
+func namedReason(id, failure string) string {
+	failure = strings.TrimSpace(failure)
+	switch {
+	case id != "" && failure != "":
+		return id + ": " + failure
+	case id != "":
+		return id
+	}
+	return failure
 }
 
 func journalSpan(rows []journalRow) (time.Time, time.Time, bool) {
@@ -289,7 +332,9 @@ func cycleCounts(rows []journalRow) string {
 	order := []string{}
 	counts := map[string]int{}
 	for _, row := range rows {
-		if row.Outcome != "completed" || row.StepID == "" {
+		// Every attempt counts: a disposition that stopped still spent a visit,
+		// and an exhausted state is exactly what the cycle line must show.
+		if row.StepID == "" || (row.Outcome != "completed" && row.Outcome != "stopped") {
 			continue
 		}
 		phase := row.StepID
@@ -358,15 +403,25 @@ func currentLoop(reviews []reviewRecord) string {
 	return ""
 }
 
-// currentStep is the step the record names last, which is the one the run is in
-// or has just finished.
-func currentStep(rows []journalRow) string {
+// lastStep is the step the record names last, with how it ended and why when it
+// stopped. A step that stopped is the explanation a stalled run needs.
+func lastStep(rows []journalRow) (string, string, string) {
 	for index := len(rows) - 1; index >= 0; index-- {
-		if rows[index].StepID != "" {
-			return rows[index].StepID
+		row := rows[index]
+		if row.StepID == "" {
+			continue
 		}
+		outcome := row.Outcome
+		if outcome == "progress" || outcome == "steer" {
+			outcome = "running"
+		}
+		reason := ""
+		if outcome == "stopped" {
+			reason = row.Reason
+		}
+		return row.StepID, outcome, reason
 	}
-	return ""
+	return "", "", ""
 }
 
 // lastRouted states the last decision the router recorded. "unconditional" is

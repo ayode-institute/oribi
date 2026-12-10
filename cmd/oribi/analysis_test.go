@@ -102,7 +102,8 @@ func TestAnalyseRunReportsAnOpenBlock(t *testing.T) {
 	for _, want := range []string{
 		`now       feature-reviewed-2`,
 		`routed by feature-review.verdict.verdict equals "blocked"`,
-		"blocked   REVIEW-CONTINUITY-1: still not present (feature-reviewed-2)",
+		"blocked   feature-reviewed-2 · blocked · 1 blocker",
+		"REVIEW-CONTINUITY-1: still not present",
 		"loop      REVIEW-CONTINUITY-1 · 2 reviews",
 	} {
 		if !strings.Contains(joined, want) {
@@ -131,5 +132,46 @@ func TestAnalyseRunWithoutARecordSaysSo(t *testing.T) {
 	lines := analyseRun(t.TempDir(), "owner/project#1")
 	if len(lines) < 2 || !strings.Contains(strings.Join(lines, "\n"), "no run record") {
 		t.Fatalf("analysis = %q, want a stated absence", lines)
+	}
+}
+
+// A run that stopped says so, with the reason the record gives, and a blocked
+// verdict that records findings states them: the summary can read like an
+// approval, so it is only a last resort.
+func TestAnalyseRunStatesWhyItStopped(t *testing.T) {
+	issueDir := t.TempDir()
+	runDir := filepath.Join(issueDir, "logs", "20261210T010000Z-stopped")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(runDir, "journal.jsonl"), strings.Join([]string{
+		`{"at":"2026-12-10T01:00:00Z","stepId":"implemented-1","outcome":"completed"}`,
+		`{"at":"2026-12-10T01:10:00Z","stepId":"feature-reviewed-1","outcome":"completed"}`,
+		`{"at":"2026-12-10T01:10:01Z","outcome":"routed","reason":"feature-review.verdict.verdict equals \"blocked\""}`,
+		`{"at":"2026-12-10T01:10:02Z","stepId":"disposition-1","outcome":"stopped","reason":"state \"disposition\" has used 6 of its 6 visits (4 completed, 2 stopped)"}`,
+	}, "\n"))
+	write(filepath.Join(runDir, "steps", "feature-reviewed-1", "feature-review.verdict"),
+		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval",`+
+			`"findings":[{"id":"BVT-1","failure":"no authorized free partition was established"}]}`)
+
+	joined := strings.Join(analyseRun(issueDir, "owner/project#1"), "\n")
+	for _, want := range []string{
+		"now       disposition-1 · stopped",
+		`has used 6 of its 6 visits`,
+		"blocked   feature-reviewed-1 · blocked · 1 finding",
+		"BVT-1: no authorized free partition was established",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("analysis lacks %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "reads like an approval") {
+		t.Fatalf("the analysis quoted a blocked verdict's summary as its reason:\n%s", joined)
 	}
 }

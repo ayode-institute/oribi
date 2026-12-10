@@ -448,7 +448,8 @@ PROGRESS ANALYSIS
 
 example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
-now       implemented-3 · routed by findings.disposed.outcome equals "accepted"
+now       implemented-3 · running
+          routed by findings.disposed.outcome equals "accepted"
 plan      approved at plan-reviewed-3 after 2 revisions
 cycle     planned×3 · plan-reviewed×3 · implemented×2 ·
           feature-reviewed×2 · disposition×2
@@ -460,11 +461,15 @@ usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
 ```
 
 It reports where the run is, not what it has been through: `now` is the current
-step and the routing decision that chose it. A `blocked` line appears only while
+step, how it ended, and — when it stopped — the reason the record gives, which is
+what explains a run that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
-verdict — and a `loop` only while the same finding id is in the last two reviews.
-A block that has been decided, and a finding that stopped appearing, are spent
-and are not shown.
+verdict — and states the verdict's blockers, or its findings when it recorded
+none; the summary is the last resort, because it can read like an approval. A
+`loop` appears only while the same finding id is in the last two reviews. A block
+that has been decided, and a finding that stopped appearing, are spent and are
+not shown. `cycle` counts every attempt, stopped ones included: a disposition
+that was refused still spent a visit.
 
 It states only what the record holds — nothing is inferred — and it disappears
 when the selection moves to another job. Pressing `s` again on the verdict line
