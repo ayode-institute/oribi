@@ -543,3 +543,56 @@ func TestCallLinesSpareASubmittedCall(t *testing.T) {
 		t.Fatalf("the input size is not stated: %q", lines[0].Text)
 	}
 }
+
+// The server line states the statistics that show whether the process is doing
+// anything: state, the share it averaged, the share it is using now, the bytes it
+// is writing and the system calls it is making. Without a previous reading the
+// rates are omitted rather than invented.
+func TestServerLineTextStatesMovement(t *testing.T) {
+	line := serverLineText("api-check@c45acfd4", 771268, processStats{
+		State: "sleeping", Percent: 0.4, CPUNow: 12.4, Written: 49152, Calls: 120,
+	})
+	for _, want := range []string{
+		"server    api-check@c45acfd4 · pid 771268 · sleeping",
+		"cpu 12.4% now · 0.4% avg",
+		"io 48 KiB/s",
+		"sys 120/s",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("server line lacks %q:\n%s", want, line)
+		}
+	}
+
+	first := serverLineText("api-check", 42, processStats{State: "sleeping", Percent: 0.4, CPUNow: -1, Written: -1, Calls: -1})
+	if strings.Contains(first, "now") || strings.Contains(first, "io ") || strings.Contains(first, "sys ") {
+		t.Fatalf("a first reading invented movement: %s", first)
+	}
+	if !strings.Contains(first, "cpu 0.4%") {
+		t.Fatalf("the lifetime share is missing: %s", first)
+	}
+}
+
+// A second reading of a live process produces movement rather than a negative
+// rate: the counters are read from /proc and compared with the previous reading.
+func TestProcessUsageMeasuresMovement(t *testing.T) {
+	pid := os.Getpid()
+	if _, ok := processUsage(pid); !ok {
+		t.Fatal("the test process has no usage")
+	}
+	// Burn a little CPU so the second reading has something to see.
+	// The sample window is a fifth of a second; burn CPU across it so the second
+	// reading has a share to report.
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+	}
+	stats, ok := processUsage(pid)
+	if !ok {
+		t.Fatal("the test process lost its usage")
+	}
+	if stats.CPUNow < 0 || stats.Calls < 0 || stats.Written < 0 {
+		t.Fatalf("the second reading has no rates: %+v", stats)
+	}
+	if stats.CPUNow == 0 && stats.Calls == 0 {
+		t.Fatalf("a busy process was reported motionless: %+v", stats)
+	}
+}

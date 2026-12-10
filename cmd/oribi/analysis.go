@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/records"
@@ -963,11 +964,44 @@ func serverLine(name string, launched *launchedServer) tui.AnalysisLine {
 	if launched.Commit != "" {
 		label += "@" + launched.Commit[:min(8, len(launched.Commit))]
 	}
-	state, percent, ok := processUsage(launched.PID)
+	stats, ok := processUsage(launched.PID)
 	if !ok {
 		return adverse(fmt.Sprintf("server    %s · pid %d · gone", label, launched.PID))
 	}
-	return plain(fmt.Sprintf("server    %s · pid %d · cpu %.1f%% · %s", label, launched.PID, percent, state))
+	return lineFor(serverLineText(label, launched.PID, stats), false)
+}
+
+// serverLineText states one server and the statistics that show whether it is
+// doing anything: its process state, the CPU share it has averaged, the share it
+// is using now, the bytes it is writing and the system calls it is making. A
+// process that is alive but motionless is the case these numbers exist for — a
+// submitted call whose tool never woke up looks exactly like an idle server until
+// the movement is stated.
+func serverLineText(label string, pid int, stats processStats) string {
+	parts := []string{label, fmt.Sprintf("pid %d", pid), stats.State}
+	cpu := fmt.Sprintf("cpu %.1f%%", stats.Percent)
+	if stats.CPUNow >= 0 {
+		cpu = fmt.Sprintf("cpu %.1f%% now · %.1f%% avg", stats.CPUNow, stats.Percent)
+	}
+	parts = append(parts, cpu)
+	if stats.Written >= 0 {
+		parts = append(parts, "io "+byteRate(stats.Written))
+	}
+	if stats.Calls >= 0 {
+		parts = append(parts, fmt.Sprintf("sys %d/s", int(stats.Calls+0.5)))
+	}
+	return "server    " + strings.Join(parts, " · ")
+}
+
+// byteRate states a byte rate in the unit a reader thinks in.
+func byteRate(bytes float64) string {
+	switch {
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MiB/s", bytes/(1<<20))
+	case bytes >= 1<<10:
+		return fmt.Sprintf("%.0f KiB/s", bytes/(1<<10))
+	}
+	return fmt.Sprintf("%.0f B/s", bytes)
 }
 
 // launchedServer is one server the launcher recorded for a step: the commit it
@@ -1002,42 +1036,75 @@ func launchedServers(runDir, step string) map[string]*launchedServer {
 // its lifetime average, which is enough to separate a working suite from a
 // listener: a tool that is running scenarios averages over one percent, a
 // listener under it.
-func processUsage(pid int) (state string, percent float64, ok bool) {
+// processStats is what a server is doing now: its state, the CPU share it has
+// averaged, and the movement since the previous reading. The movement is what
+// tells a process that is working from one that is merely alive, which is the
+// question a submitted tool call raises.
+type processStats struct {
+	State   string
+	Percent float64 // CPU share since the process started
+	// CPUNow, Written and Calls are rates since the previous reading, and are
+	// negative when there is no previous reading to compare with.
+	CPUNow  float64
+	Written float64
+	Calls   float64
+}
+
+// usageSample is the raw counter set one reading keeps for the next.
+type usageSample struct {
+	at       time.Time
+	ticks    float64
+	written  float64
+	switches float64
+}
+
+// usageSamples holds the previous reading of each process, so the analysis can
+// state movement without sleeping inside the keystroke path.
+var usageSamples = struct {
+	sync.Mutex
+	seen map[int]usageSample
+}{seen: map[int]usageSample{}}
+
+// processUsage reads one process. The lifetime share comes from the CPU time and
+// the process age; the rates come from the counters of the previous reading,
+// which the periodic re-read makes fresh on its own.
+func processUsage(pid int) (processStats, bool) {
+	stats := processStats{CPUNow: -1, Written: -1, Calls: -1}
 	if pid <= 0 {
-		return "", 0, false
+		return stats, false
 	}
 	body, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return "", 0, false
+		return stats, false
 	}
 	end := strings.LastIndexByte(string(body), ')')
 	if end < 0 {
-		return "", 0, false
+		return stats, false
 	}
 	fields := strings.Fields(string(body[end+1:]))
 	if len(fields) < 20 {
-		return "", 0, false
+		return stats, false
 	}
-	state = stateWord(fields[0])
+	stats.State = stateWord(fields[0])
 	ticks, err := strconv.ParseFloat(fields[11], 64)
 	if err != nil {
-		return "", 0, false
+		return stats, false
 	}
 	startTicks, err := strconv.ParseFloat(fields[19], 64)
 	if err != nil {
-		return "", 0, false
+		return stats, false
 	}
 	uptimeBody, err := os.ReadFile("/proc/uptime")
 	if err != nil {
-		return "", 0, false
+		return stats, false
 	}
 	uptimeFields := strings.Fields(string(uptimeBody))
 	if len(uptimeFields) == 0 {
-		return "", 0, false
+		return stats, false
 	}
 	uptime, err := strconv.ParseFloat(uptimeFields[0], 64)
 	if err != nil {
-		return "", 0, false
+		return stats, false
 	}
 	// Linux reports both values in USER_HZ, which is 100 on every architecture
 	// this runs on.
@@ -1048,7 +1115,73 @@ func processUsage(pid int) (state string, percent float64, ok bool) {
 		// yet; one second keeps the figure finite without inventing work.
 		elapsed = 1
 	}
-	return state, ticks / hz / elapsed * 100, true
+	stats.Percent = ticks / hz / elapsed * 100
+
+	written := readCounter("/proc/"+strconv.Itoa(pid)+"/io", "wchar")
+	switches := readStatusCounter("/proc/"+strconv.Itoa(pid)+"/status", "voluntary_ctxt_switches")
+	now := time.Now()
+	usageSamples.Lock()
+	previous, seen := usageSamples.seen[pid]
+	usageSamples.seen[pid] = usageSample{at: now, ticks: ticks, written: written, switches: switches}
+	usageSamples.Unlock()
+	if seen {
+		if window := now.Sub(previous.at).Seconds(); window >= 0.2 && window <= 120 {
+			stats.CPUNow = (ticks - previous.ticks) / hz / window * 100
+			if written >= 0 && previous.written >= 0 {
+				stats.Written = (written - previous.written) / window
+			}
+			if switches >= 0 && previous.switches >= 0 {
+				stats.Calls = (switches - previous.switches) / window
+			}
+		}
+	}
+	return stats, true
+}
+
+// readCounter reads one integer field from a /proc file of `key value` lines.
+func readCounter(path, key string) float64 {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return -1
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		// The file writes `key: value`, as the status file does.
+		if !strings.HasPrefix(line, key+":") {
+			continue
+		}
+		value, err := strconv.ParseFloat(strings.TrimSpace(line[len(key)+1:]), 64)
+		if err != nil {
+			return -1
+		}
+		return value
+	}
+	return -1
+}
+
+// readStatusCounter reads a number that may be followed by a unit, as the
+// /proc status file writes it.
+func readStatusCounter(path, key string) float64 {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return -1
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		space := strings.IndexByte(line, ':')
+		if space < 0 || strings.TrimSpace(line[:space]) != key {
+			continue
+		}
+		fields := strings.Fields(line[space+1:])
+		if len(fields) == 0 {
+			return -1
+		}
+		value, err := strconv.ParseFloat(fields[0], 64)
+		if err != nil {
+			return -1
+		}
+		return value
+	}
+	return -1
 }
 
 // idleAtLeast reports that the stated idle time reaches the limit. An idle time

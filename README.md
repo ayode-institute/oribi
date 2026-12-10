@@ -456,7 +456,8 @@ example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
 live      tool_input · idle 12s
 call      shell · input · 1,766 chars · open 7s
-server    api-check@c45acfd4 · pid 517002 · cpu 0.4% · sleeping
+server    api-check@c45acfd4 · pid 517002 · sleeping · cpu 12.4% now ·
+          0.4% avg · io 48 KiB/s · sys 120/s
 server    infra · declared, no process recorded
 now       implemented-3 · working
           routed by findings.disposed.outcome equals "accepted"
@@ -486,8 +487,15 @@ message end as `done` even when the message asked for a tool.
 `server` states **every** MCP server the current step declared, read from the
 route, so the list is known from the moment the step starts and never depends on
 a record the launcher may not have written yet: a server with a launch record
-carries its commit, pid, CPU share and process state; one without says
+carries its commit, pid and the statistics that show whether it is doing
+anything — process state, the CPU share it has averaged, the share it is using
+now, the bytes it is writing and the system calls it is making; one without says
 `declared, no process recorded`; a step that declares none says `none declared`.
+The rates are measured against the previous reading, so the first analysis of a
+step states the average and omits them rather than inventing movement. A process
+that is alive and motionless is the case they exist for: a submitted tool call
+whose tool never woke looks exactly like an idle server until the movement is
+stated.
 `now` is the current step with the live verdict, or the journal's outcome when
 nothing is running. When a step stopped, its reason follows, which
 is what explains a run that has gone nowhere. A `blocked` line appears only while
