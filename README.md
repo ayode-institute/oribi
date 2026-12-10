@@ -285,8 +285,9 @@ pointer to a pointer is a defect and is refused — one hop only.
 oribi check --root /srv/registry --issue ayode-institute/blesbok#1
 ```
 
-`0` working, `3` stalled, `4` dead, `5` unmeasured, `2` usage error. This is the shape a
-launcher needs: the refusal text it prints is the text the contract requires.
+`0` working, `3` stalled, `4` dead, `5` unmeasured, `2` usage error. This is the
+shape a launcher needs: the refusal text it prints is the text the contract
+requires.
 The current state comes from the local snapshots through `--storage-root` (or
 `@session.storage`), with the legacy collections as the fallback for a leaf that
 has not moved yet.
