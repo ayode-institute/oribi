@@ -422,7 +422,7 @@ func liveCommand(args []string) error {
 func printOneFrame(root *registry.Root, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
 	state := readLive(root)
-	model.Analyse = func(key string) []string {
+	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := state.instances[key]
 		return analyseIssue(state.leaves[key], key, instance.Issue)
 	}
@@ -445,7 +445,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	current := liveState{}
 	model := &tui.Model{Root: root.Path()}
-	model.Analyse = func(key string) []string {
+	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := current.instances[key]
 		return analyseIssue(current.leaves[key], key, instance.Issue)
 	}

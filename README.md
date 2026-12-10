@@ -438,10 +438,11 @@ names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tr
 direction names the pane it reaches. The two non-key legends — the no-sample
 mark and the selection brackets — stay wherever the cursor is.
 
-With the tree's cursor on a job — any of its lines, since the tree names the job
-outright — `s` replaces the selection details with a **progress analysis** of
-that job, read from its run record. In the records pane the same key works from
-the job's `verdict` line, the one line that names the job's state:
+With the tree's cursor on a job's **top-level line**, the selection details show
+a **progress analysis** of that job, read from its run record. No key is needed:
+the analysis is recomputed whenever the cursor lands on a top-level node and the
+records have been read again. A producer line under the same job keeps the
+analysis it already has; another job's line replaces it:
 
 ```
 PROGRESS ANALYSIS
@@ -471,10 +472,11 @@ that has been decided, and a finding that stopped appearing, are spent and are
 not shown. `cycle` counts every attempt, stopped ones included: a disposition
 that was refused still spent a visit.
 
-It states only what the record holds — nothing is inferred — and it disappears
-when the selection moves to another job. Pressing `s` again on the verdict line
-takes it away. Values wrap at word boundaries under their own heading, so a
-narrow pane never splits a word.
+It states only what the record holds — nothing is inferred. **Adverse lines are
+red**: a step that stopped and the reason it gives, a block and its findings, and
+a finding that keeps coming back. `--no-color` drops the colour and the words
+carry the meaning alone. Values wrap at word boundaries under their own heading,
+so a narrow pane never splits a word.
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different

@@ -2302,116 +2302,6 @@ func TestHintBarFitsTheMinimumWidth(t *testing.T) {
 	}
 }
 
-// verdictCursor renders once and returns the details cursor position of the
-// record's verdict line (the cursor's first position is the log strip).
-func verdictCursor(t *testing.T, model *Model) int {
-	t.Helper()
-	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	for index, line := range model.details {
-		if strings.HasPrefix(strings.TrimSpace(line.text), "verdict") {
-			return index + 1
-		}
-	}
-	t.Fatalf("no verdict line among %d detail rows", len(model.details))
-	return 0
-}
-
-// s analyses the job only from its verdict line, and a second press takes the
-// analysis away again.
-func TestAnalyseRunsFromTheVerdictLineOnly(t *testing.T) {
-	model := testModel()
-	model.Records.Whole = []string{"verdict   working (verdict-working)", "state     tool_input · idle 5s"}
-	model.Records.Blesbok = model.Records.Whole
-	model.Analyse = func(key string) []string { return []string{"blesbok#2", "phases    planned×2"} }
-	model.Focus = FocusDetails
-	at := verdictCursor(t, model)
-
-	model.DetailCursor = at
-	model.key("analyze")
-	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("the analysis was not shown on the verdict line")
-	}
-	model.key("analyze")
-	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("a second press did not take the analysis away")
-	}
-
-	model.DetailCursor = at + 1
-	model.key("analyze")
-	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("a line that is not the verdict line generated an analysis")
-	}
-}
-
-// The analysis belongs to one job: moving to another takes it away rather than
-// describing the new job with the old job's facts.
-func TestAnalysisLeavesWithTheJob(t *testing.T) {
-	model := testModel()
-	model.Records.Whole = []string{"verdict   working (verdict-working)"}
-	model.Records.Blesbok = model.Records.Whole
-	model.Analyse = func(key string) []string { return []string{"job " + key} }
-	model.Focus = FocusDetails
-	model.DetailCursor = verdictCursor(t, model)
-	model.key("analyze")
-	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("the analysis was not shown")
-	}
-	model.Selected = 1
-	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("the analysis outlived the job it describes")
-	}
-}
-
-// The hint names s only where it acts: on the verdict line, in the records pane.
-func TestHintNamesAnalyseOnTheVerdictLine(t *testing.T) {
-	model := testModel()
-	model.Records.Whole = []string{"verdict   working (verdict-working)", "state     tool_input · idle 5s"}
-	model.Records.Blesbok = model.Records.Whole
-	model.Analyse = func(key string) []string { return []string{"x"} }
-	model.Focus = FocusDetails
-	at := verdictCursor(t, model)
-
-	model.DetailCursor = at
-	hint := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(hint[len(hint)-1], "s analyse") {
-		t.Fatalf("hint on the verdict line = %q, want s analyse", hint[len(hint)-1])
-	}
-	model.DetailCursor = at + 1
-	hint = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if strings.Contains(hint[len(hint)-1], "s analyse") {
-		t.Fatalf("hint off the verdict line = %q, want no s analyse", hint[len(hint)-1])
-	}
-}
-
-// The tree names a job outright, so s analyses it from any line of the tree,
-// with no verdict line to find.
-func TestAnalyseRunsFromTheTree(t *testing.T) {
-	model := testModel()
-	model.Analyse = func(key string) []string { return []string{"job " + key} }
-	model.Focus = FocusTree
-	model.key("analyze")
-	frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	if !strings.Contains(frame, "PROGRESS ANALYSIS") || !strings.Contains(frame, "job blesbok-00000002") {
-		t.Fatalf("the tree did not analyse the selected job:\n%s", frame)
-	}
-	model.key("analyze")
-	if strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "PROGRESS ANALYSIS") {
-		t.Fatal("a second press did not take the analysis away")
-	}
-}
-
-// The tree is always the place the analysis starts, so its legend always names
-// the key.
-func TestTreeHintNamesAnalyse(t *testing.T) {
-	model := testModel()
-	model.Analyse = func(string) []string { return []string{"x"} }
-	model.Focus = FocusTree
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if hint := rows[len(rows)-1]; !strings.Contains(hint, "s analyse") {
-		t.Fatalf("tree hint = %q, want s analyse", hint)
-	}
-}
-
 // The cursor is on the logical line: a history row that wraps is bracketed from
 // the first row's indent to the last row's end, and every row is marked. A
 // bracket on the first physical row alone would select a fragment.
@@ -2636,5 +2526,99 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 	if start < model.DetailOffset || end >= model.DetailOffset+model.paneRows {
 		t.Fatalf("the selected line (%d..%d) is not wholly in the window (offset %d, rows %d)",
 			start, end, model.DetailOffset, model.paneRows)
+	}
+}
+
+// The analysis is not asked for: it follows the tree. Landing on a top-level
+// node computes it for that job, and a record line under the same job keeps it.
+func TestAnalysisFollowsTheTopLevelSelection(t *testing.T) {
+	model := testModel()
+	model.Rows[0].Children = []Node{{ID: "hartebeest:blesbok-00000002", Producer: ProducerHartebeest, Label: "Hartebeest  blesbok#2"}}
+	calls := 0
+	model.Analyse = func(key string) []AnalysisLine {
+		calls++
+		return []AnalysisLine{{Text: "job " + key}}
+	}
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if calls != 1 {
+		t.Fatalf("the first frame computed the analysis %d times, want 1", calls)
+	}
+	frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(frame, "job blesbok-00000002") {
+		t.Fatalf("the analysis is not shown:\n%s", frame)
+	}
+	// A second frame at the same read is not a cursor move, so it is not
+	// recomputed.
+	if calls != 1 {
+		t.Fatalf("an unchanged frame recomputed the analysis (%d calls)", calls)
+	}
+	// Move to the producer line under the same job: the analysis stays.
+	model.key("down")
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "job blesbok-00000002") {
+		t.Fatal("the analysis left while the cursor was still under its job")
+	}
+	// Move to the next top-level node: recomputed for that job.
+	model.key("down")
+	frame = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(frame, "job blesbok-00000014") {
+		t.Fatalf("the analysis did not follow the selection:\n%s", frame)
+	}
+	if calls != 2 {
+		t.Fatalf("the analysis was computed %d times, want 2", calls)
+	}
+}
+
+// An adverse line is red, and only when colour is on. The right column is
+// examined on its own: the usage gauges use red for a full filesystem.
+func TestAdverseAnalysisLinesAreRed(t *testing.T) {
+	model := testModel()
+	model.Analyse = func(string) []AnalysisLine {
+		return []AnalysisLine{
+			{Text: "now       implemented-1 · running"},
+			{Text: "blocked   feature-reviewed-1", Adverse: true},
+			{Text: "          no authorized partition", Adverse: true},
+		}
+	}
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	left, center, _ := columnWidths(160)
+	cells := func(colour bool) []string {
+		var out []string
+		for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour)) {
+			runes := []rune(row)
+			start := left + 3 + center + 3
+			if len(runes) <= start {
+				continue
+			}
+			out = append(out, string(runes[start:]))
+		}
+		return out
+	}
+	red := 0
+	for _, cell := range cells(true) {
+		if strings.Contains(cell, adverseStyle) {
+			red++
+		}
+	}
+	if red != 2 {
+		t.Fatalf("%d details rows are red, want the two adverse lines", red)
+	}
+	for _, cell := range cells(false) {
+		if strings.Contains(cell, "\x1b[") {
+			t.Fatalf("a plain frame carries an escape: %q", cell)
+		}
+	}
+}
+
+// The legend no longer names a key for the analysis: it is always current.
+func TestHintNamesNoAnalysisKey(t *testing.T) {
+	model := testModel()
+	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "x"}} }
+	for _, focus := range []int{FocusTree, FocusDetails, FocusLogs, FocusSelection} {
+		model.Focus = focus
+		rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		if hint := rows[len(rows)-1]; strings.Contains(hint, "s analyse") {
+			t.Fatalf("%s legend still names the analysis key: %q", model.focusName(), hint)
+		}
 	}
 }

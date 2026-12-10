@@ -84,6 +84,10 @@ const (
 	// selectionStyle is the stable selection mark (the brackets): bright white
 	// text, readable while the cursor is in another pane.
 	selectionStyle = "\x1b[97m"
+	// adverseStyle marks a circumstance that needs the reader: a stop, a block,
+	// a finding that keeps coming back. It is a colour, so --no-color drops it
+	// and the words carry the meaning alone.
+	adverseStyle = "\x1b[31m"
 	// titleBarStyle is black on cyan: the pane title bar is one bar with one
 	// colour, not two cells that happen to be inverted.
 	titleBarStyle = "\x1b[30;46m"
@@ -299,6 +303,14 @@ type Node struct {
 	Children []Node
 }
 
+// AnalysisLine is one line of the progress analysis. Adverse marks a
+// circumstance that needs the reader — a stop, a block, a repeated finding — so
+// the pane can say so in colour as well as in words.
+type AnalysisLine struct {
+	Text    string
+	Adverse bool
+}
+
 // Model is the whole view state. It is a value the caller owns and the renderer
 // reads; it holds no terminal handle and no clock.
 type Model struct {
@@ -327,12 +339,14 @@ type Model struct {
 	Records Record
 	// Analyse produces the deterministic progress analysis for one job. The caller
 	// holds the registry leaf; the board reads only what it is given.
-	Analyse func(key string) []string
-	// analysis is the analysis on screen and analysisKey the job it describes. It
-	// is cleared when the selection moves, so a stale reading is never shown
-	// against another job.
-	analysis    []string
+	Analyse func(key string) []AnalysisLine
+	// analysis is the analysis on screen, analysisKey the job it describes and
+	// analysisAt the read it was computed from. It is recomputed when the cursor
+	// lands on a top-level node and the records have been read again, so it is
+	// never a stale reading shown against another job.
+	analysis    []AnalysisLine
 	analysisKey string
+	analysisAt  time.Time
 	// HistoryStat is the selected history instance's metrics, and
 	// HistoryStatInstance is the instance it describes. Pending is set while a
 	// read is in flight. The block is shown only when the selected row matches.
@@ -710,8 +724,8 @@ func scrollbarCell(row, start, size int) string {
 // caller windows it to the body's rows, so the column can scroll without
 // discarding the lines below the fold.
 func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
-	if len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() {
-		return m.analysisColumn(width)
+	if m.analysisShown() {
+		return m.analysisColumn(width, colour)
 	}
 	if m.DetailLogs {
 		lines := m.logDetailLines(width)
@@ -723,13 +737,24 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 	return m.descriptionLines(m.details, width, now)
 }
 
+// analysisShown reports whether the details column is showing the analysis for
+// the selected job.
+func (m *Model) analysisShown() bool {
+	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey()
+}
+
 // analysisColumn wraps the progress analysis into the details column. The
 // heading names it, because it replaces the selection's description and a reader
 // must not mistake one for the other.
-func (m *Model) analysisColumn(width int) []string {
+func (m *Model) analysisColumn(width int, colour bool) []string {
 	lines := []string{"PROGRESS ANALYSIS", ""}
 	for _, line := range m.analysis {
-		lines = append(lines, wrapAnalysis(line, width)...)
+		for _, row := range wrapAnalysis(line.Text, width) {
+			if line.Adverse {
+				row = style(row, adverseStyle, colour)
+			}
+			lines = append(lines, row)
+		}
 	}
 	return lines
 }
@@ -757,42 +782,32 @@ func wrapAnalysis(text string, width int) []string {
 	return rows
 }
 
-// analyse replaces the details column with the progress analysis of the selected
-// job. The tree names a job outright, so it works there from any line of the
-// tree; in the records pane it works from the verdict line, the one line that
-// names the job's state. Pressing it again takes the analysis away.
-func (m *Model) analyse() {
-	if m.Analyse == nil {
+// syncAnalysis keeps the details column showing the selected job's progress. It
+// recomputes when the cursor is on a top-level node — the tree line that names a
+// job — and the records have been read again since. A record line under a job
+// keeps the analysis that job already has; another job's record line clears it,
+// because an analysis must never describe a job it was not computed for.
+func (m *Model) syncAnalysis() {
+	if len(m.entries) == 0 || m.Analyse == nil {
+		m.analysis, m.analysisKey, m.analysisAt = nil, "", time.Time{}
 		return
 	}
-	if m.Focus != FocusTree && !m.verdictLineSelected() {
+	entry := m.entries[m.Selected]
+	if !entry.job {
+		if entry.key != m.analysisKey {
+			m.analysis, m.analysisKey, m.analysisAt = nil, "", time.Time{}
+		}
 		return
 	}
-	key := m.selectedKey()
-	if key == "" {
+	if entry.key == m.analysisKey && m.ReadAt.Equal(m.analysisAt) {
 		return
 	}
-	if m.analysisKey == key {
-		m.analysis, m.analysisKey = nil, ""
-		return
+	moved := entry.key != m.analysisKey
+	m.analysis = m.Analyse(entry.key)
+	m.analysisKey, m.analysisAt = entry.key, m.ReadAt
+	if moved {
+		m.SelectionCursor, m.SelectionOffset = 0, 0
 	}
-	lines := m.Analyse(key)
-	if len(lines) == 0 {
-		return
-	}
-	m.analysis, m.analysisKey = lines, key
-	m.SelectionCursor, m.SelectionOffset = 0, 0
-}
-
-// verdictLineSelected reports whether the records cursor sits on the job's
-// verdict line. The cursor's first position is the log strip, so the record's
-// lines start at one.
-func (m *Model) verdictLineSelected() bool {
-	at := m.DetailCursor - 1
-	if at < 0 || at >= len(m.details) {
-		return false
-	}
-	return strings.HasPrefix(strings.TrimSpace(m.details[at].text), "verdict")
 }
 
 // selectedLogIndex is the index in m.Log of the line under the log cursor. The
@@ -2499,9 +2514,10 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			divider = "| "
 		}
 		rightCell := line(rightText, selectionWidth)
-		if m.DetailLogs && colour {
-			// The details are already styled JSON; line() would strip the
-			// escapes. fit them first, then pad the visible cells.
+		if (m.DetailLogs || m.analysisShown()) && colour {
+			// The details and the analysis are already styled; line() sanitises
+			// control characters and would strip the escapes, leaving their text
+			// behind. fit them first, then pad the visible cells.
 			rightCell = padVisible(rightText, selectionWidth)
 		}
 		if m.Focus == FocusSelection && at == m.SelectionCursor && at < len(selection) {
@@ -2527,16 +2543,13 @@ func (m *Model) hintBar() string {
 	const legends = "·=no sample · [brackets]=selection"
 	switch m.Focus {
 	case FocusDetails:
-		if m.verdictLineSelected() {
-			return legends + " | s analyse · ↑/↓ move · PgUp/PgDn page · ←/→ log at top · Tab→selection · q quit"
-		}
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit"
 	case FocusLogs:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · Tab→details · r refresh · q quit"
 	case FocusSelection:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
 	}
-	return legends + " | s analyse · ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · q quit"
+	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit"
 }
 
 // selectedBlock finds the job line that owns the selected entry and the last
@@ -2592,11 +2605,7 @@ func (m *Model) reconcile(rows int) {
 	if m.TreeOffset < 0 {
 		m.TreeOffset = 0
 	}
-	// An analysis describes one job. When the selection moves it is no longer
-	// that job's record, so it goes rather than describing the wrong one.
-	if m.analysisKey != "" && m.analysisKey != m.selectedKey() {
-		m.analysis, m.analysisKey = nil, ""
-	}
+	m.syncAnalysis()
 }
 
 // SelectedKey returns the live instance the selected line belongs to, or "".

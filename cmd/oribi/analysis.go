@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/registry"
+	"github.com/ayode-institute/oribi/internal/tui"
 )
 
 // recentStepsLimit is how much of the path the analysis shows. It is a trail,
@@ -67,7 +68,7 @@ type reviewRecord struct {
 // the step it is in, the decision that put it there, the plan's standing, how
 // many rounds it has taken, and — only while it is still open — the blocker.
 // Nothing here is inferred, and nothing that is over is reported.
-func analyseIssue(leaf *registry.Leaf, key, issue string) []string {
+func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 	if leaf == nil {
 		return nil
 	}
@@ -84,8 +85,8 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []string {
 				cost += "*"
 			}
 		}
-		lines = append(lines, fmt.Sprintf("usage     %s tokens · %s calls · %d agents · %s",
-			compactTokens(measured.InputTokens+measured.OutputTokens), thousands(measured.ToolCalls), measured.Agents, cost))
+		lines = append(lines, plain(""), plain(fmt.Sprintf("usage     %s tokens · %s calls · %d agents · %s",
+			compactTokens(measured.InputTokens+measured.OutputTokens), thousands(measured.ToolCalls), measured.Agents, cost)))
 	}
 	return lines
 }
@@ -93,65 +94,79 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []string {
 // analyseRun reads one issue's run record and states what is true of it now. It
 // takes the issue directory rather than a leaf so the reading can be exercised
 // against a fixture.
-func analyseRun(issueDir, issue string) []string {
+func analyseRun(issueDir, issue string) []tui.AnalysisLine {
 	runDir := newestRunDir(issueDir)
 	if runDir == "" {
-		return []string{valueOr(issue), "", "no run record", "  " + issueDir}
+		return []tui.AnalysisLine{plain(valueOr(issue)), plain(""), plain("no run record"), plain("  " + issueDir)}
 	}
 	rows := readJournal(filepath.Join(runDir, "journal.jsonl"))
 	reviews := readReviews(runDir)
 	routed := lastRouted(rows)
 
-	lines := []string{valueOr(issue), "run       " + filepath.Base(runDir)}
+	lines := []tui.AnalysisLine{plain(valueOr(issue)), plain("run       " + filepath.Base(runDir))}
 
 	// NOW, first: the step the run is in, how it ended, and the decision that
-	// chose it. A job can read "working" while its last review blocked, and a
-	// stopped step is the fact that explains a run going nowhere.
+	// chose it. A step that stopped is the fact that explains a run going
+	// nowhere, so it and its reason are said in the adverse colour.
 	step, outcome, stopReason := lastStep(rows)
 	now := "now       " + valueOr(step)
 	if outcome != "" {
 		now += " · " + outcome
 	}
-	lines = append(lines, now)
+	lines = append(lines, lineFor(now, outcome == "stopped"))
 	if stopReason != "" {
-		lines = append(lines, "          "+trim(stopReason, stopReasonLimit))
+		lines = append(lines, adverse("          "+trim(stopReason, stopReasonLimit)))
 	}
 	if routed != "" {
-		lines = append(lines, "          routed by "+routed)
+		lines = append(lines, plain("          routed by "+routed))
 	}
 
 	// A blocker is reported only while it is the open question: it is the reason
 	// the route is in the disposition that is deciding it now.
 	if blocked, reachable := openBlock(reviews, routed); reachable {
-		lines = append(lines, "blocked   "+blocked.Step+" · "+blockedHeadline(blocked))
+		lines = append(lines, adverse("blocked   "+blocked.Step+" · "+blockedHeadline(blocked)))
 		for _, reason := range blockedReasons(blocked, blockedReasonLimit) {
-			lines = append(lines, "          "+reason)
+			lines = append(lines, adverse("          "+reason))
 		}
 	}
 
 	if plan := planOutcome(reviews); plan != "" {
-		lines = append(lines, "plan      "+plan)
+		lines = append(lines, plain("plan      "+plan))
 	}
 	if cycle := cycleCounts(rows); cycle != "" {
-		lines = append(lines, "cycle     "+cycle)
+		lines = append(lines, plain("cycle     "+cycle))
 	}
 	// A loop is current only if the same finding is still in the last two
 	// reviews; one that stopped appearing has been answered, not repeated.
 	if loop := currentLoop(reviews); loop != "" {
-		lines = append(lines, "loop      "+loop)
+		lines = append(lines, adverse("loop      "+loop))
 	}
 	if start, end, ok := journalSpan(rows); ok {
-		lines = append(lines, fmt.Sprintf("elapsed   %s · %d completed · %d stopped",
-			shortDuration(end.Sub(start)), countOutcome(rows, "completed"), countOutcome(rows, "stopped")))
+		lines = append(lines, plain(fmt.Sprintf("elapsed   %s · %d completed · %d stopped",
+			shortDuration(end.Sub(start)), countOutcome(rows, "completed"), countOutcome(rows, "stopped"))))
 	}
 	for index, row := range recentSteps(rows, recentStepsLimit) {
 		prefix := "recent    "
 		if index > 0 {
 			prefix = "          "
 		}
-		lines = append(lines, fmt.Sprintf("%s%s  %-22s %s", prefix, clockOf(row.At), row.StepID, row.Outcome))
+		lines = append(lines, lineFor(fmt.Sprintf("%s%s  %-22s %s", prefix, clockOf(row.At), row.StepID, row.Outcome), row.Outcome == "stopped"))
 	}
 	return lines
+}
+
+// plain is an ordinary analysis line.
+func plain(text string) tui.AnalysisLine { return tui.AnalysisLine{Text: text} }
+
+// adverse marks a line that reports a circumstance needing the reader.
+func adverse(text string) tui.AnalysisLine { return tui.AnalysisLine{Text: text, Adverse: true} }
+
+// lineFor marks a line adverse only when the circumstance it reports is adverse.
+func lineFor(text string, bad bool) tui.AnalysisLine {
+	if bad {
+		return adverse(text)
+	}
+	return plain(text)
 }
 
 // newestRunDir picks the run the leaf is currently working in: the most

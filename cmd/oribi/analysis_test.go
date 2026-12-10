@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ayode-institute/oribi/internal/tui"
 )
 
 // fixtureRun writes one run record: a journal, two plan reviews, and a feature
@@ -69,7 +71,7 @@ func fixtureRun(t *testing.T, lastRoute string, blockedIDs ...string) string {
 // blocked reviews are spent, so they are absent.
 func TestAnalyseRunReportsThePresent(t *testing.T) {
 	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1")
-	joined := strings.Join(lines, "\n")
+	joined := textsOf(lines)
 	for _, want := range []string{
 		"owner/project#1",
 		"now       feature-reviewed-2",
@@ -81,6 +83,15 @@ func TestAnalyseRunReportsThePresent(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("analysis lacks %q:\n%s", want, joined)
+		}
+	}
+	// A run that is moving is not adverse: only a stop, a block or a loop is.
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line.Text), "now") && line.Adverse {
+			t.Fatalf("a running step is marked adverse: %q", line.Text)
+		}
+		if strings.HasPrefix(strings.TrimSpace(line.Text), "plan") && line.Adverse {
+			t.Fatalf("the plan's standing is marked adverse: %q", line.Text)
 		}
 	}
 	for _, unwanted := range []string{
@@ -98,7 +109,7 @@ func TestAnalyseRunReportsThePresent(t *testing.T) {
 // blocked verdict — the analysis states it, with its id, failure and source.
 func TestAnalyseRunReportsAnOpenBlock(t *testing.T) {
 	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1")
-	joined := strings.Join(lines, "\n")
+	joined := textsOf(lines)
 	for _, want := range []string{
 		`now       feature-reviewed-2`,
 		`routed by feature-review.verdict.verdict equals "blocked"`,
@@ -121,7 +132,7 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 		[]byte(`{"step":"feature-reviewed-2","verdict":"request_changes","findings":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(analyseRun(issueDir, "owner/project#1"), "\n")
+	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
 	if strings.Contains(joined, "loop") {
 		t.Fatalf("a finding absent from the newest review was reported as a loop:\n%s", joined)
 	}
@@ -130,8 +141,8 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 // An issue with no run record says so rather than rendering an empty pane.
 func TestAnalyseRunWithoutARecordSaysSo(t *testing.T) {
 	lines := analyseRun(t.TempDir(), "owner/project#1")
-	if len(lines) < 2 || !strings.Contains(strings.Join(lines, "\n"), "no run record") {
-		t.Fatalf("analysis = %q, want a stated absence", lines)
+	if len(lines) < 2 || !strings.Contains(textsOf(lines), "no run record") {
+		t.Fatalf("analysis = %q, want a stated absence", textsOf(lines))
 	}
 }
 
@@ -160,18 +171,51 @@ func TestAnalyseRunStatesWhyItStopped(t *testing.T) {
 		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval",`+
 			`"findings":[{"id":"BVT-1","failure":"no authorized free partition was established"}]}`)
 
-	joined := strings.Join(analyseRun(issueDir, "owner/project#1"), "\n")
+	lines := analyseRun(issueDir, "owner/project#1")
+	joined := textsOf(lines)
 	for _, want := range []string{
 		"now       disposition-1 · stopped",
 		`has used 6 of its 6 visits`,
 		"blocked   feature-reviewed-1 · blocked · 1 finding",
 		"BVT-1: no authorized free partition was established",
 	} {
-		if !strings.Contains(joined, want) {
+		var matched []bool
+		for _, line := range lines {
+			if strings.Contains(line.Text, want) {
+				matched = append(matched, line.Adverse)
+			}
+		}
+		if len(matched) == 0 {
 			t.Fatalf("analysis lacks %q:\n%s", want, joined)
+		}
+		for _, adverse := range matched {
+			if !adverse {
+				t.Fatalf("%q is not marked adverse:\n%s", want, joined)
+			}
 		}
 	}
 	if strings.Contains(joined, "reads like an approval") {
 		t.Fatalf("the analysis quoted a blocked verdict's summary as its reason:\n%s", joined)
 	}
+}
+
+// textsOf joins an analysis for assertion. Every line is present, adverse or
+// not: the colour is a presentation of the same text.
+func textsOf(lines []tui.AnalysisLine) string {
+	texts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		texts = append(texts, line.Text)
+	}
+	return strings.Join(texts, "\n")
+}
+
+// adverseOf reports which lines are marked adverse, by index.
+func adverseOf(lines []tui.AnalysisLine) []int {
+	var out []int
+	for index, line := range lines {
+		if line.Adverse {
+			out = append(out, index)
+		}
+	}
+	return out
 }
