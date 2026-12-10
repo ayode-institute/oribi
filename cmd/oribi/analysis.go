@@ -48,6 +48,14 @@ type reviewRecord struct {
 	Findings []struct {
 		ID string `json:"id"`
 	} `json:"findings"`
+	// Blockers is where a blocked verdict states why. Summary is the review's
+	// narrative and can read like an approval, so it is only a fallback.
+	Blockers []struct {
+		ID       string `json:"id"`
+		Class    string `json:"class"`
+		Failure  string `json:"failure"`
+		Evidence string `json:"evidence"`
+	} `json:"blockers"`
 }
 
 // analyseIssue states an issue's progress as facts read from its run record:
@@ -95,6 +103,18 @@ func analyseRun(issueDir, issue string) []string {
 			shortDuration(end.Sub(start)), countOutcome(rows, "completed"), countOutcome(rows, "stopped")))
 	}
 
+	// NOW ties the record to the live state: a job can read "working" while its
+	// latest review blocked, because the block is why the route went where it is.
+	lines = append(lines, "", "NOW")
+	if step := currentStep(rows); step != "" {
+		lines = append(lines, "  "+step)
+	}
+	if last := lastRouted(rows); last != "" {
+		lines = append(lines, "  routed by "+last)
+	} else {
+		lines = append(lines, "  no conditional routing recorded")
+	}
+
 	// Sections rather than one column of key-value pairs: the pane is narrow, and
 	// a heading lets a long value wrap under itself instead of under its label.
 	lines = append(lines, "", "PLAN")
@@ -112,20 +132,13 @@ func analyseRun(issueDir, issue string) []string {
 	}
 
 	if blocked := blockedSections(reviews); len(blocked) > 0 {
-		lines = append(lines, "", "BLOCKED")
+		lines = append(lines, "", "BLOCKED REVIEWS")
 		lines = append(lines, blocked...)
 	}
 
 	if loops := loopSections(reviews); len(loops) > 0 {
 		lines = append(lines, "", "LOOP")
 		lines = append(lines, loops...)
-	}
-
-	lines = append(lines, "", "ROUTE")
-	if last := lastRouted(rows); last != "" {
-		lines = append(lines, "  "+last)
-	} else {
-		lines = append(lines, "  no conditional routing recorded")
 	}
 
 	lines = append(lines, "", "STEPS", "  time      step                     outcome")
@@ -297,28 +310,51 @@ func planOutcome(reviews []reviewRecord) string {
 	return last
 }
 
-// blockedSections name each blocked verdict and its stated reason: the step on
-// its own line, the reason indented under it. A block is the one verdict that
-// says the route cannot continue on its own.
+// blockedSections name each blocked verdict and why it blocked. A verdict's
+// summary is its narrative and can read like an approval, so the reason comes
+// from its blockers; the summary is only a fallback for an older verdict.
 func blockedSections(reviews []reviewRecord) []string {
 	var lines []string
+	blocked := 0
 	shown := 0
 	for _, review := range reviews {
 		if review.Verdict != "blocked" {
 			continue
 		}
+		blocked++
+		if blocked > 2 {
+			continue
+		}
 		shown++
-		if shown > 2 {
-			lines = append(lines, fmt.Sprintf("  (+%d more blocked verdicts)", countBlocked(reviews)-2))
-			break
+		heading := "  " + review.Step
+		if len(review.Blockers) > 0 {
+			heading += " · " + plural(len(review.Blockers), "blocker")
 		}
-		reason := review.Summary
-		if reason == "" {
-			reason = "no reason recorded"
+		lines = append(lines, heading)
+		for _, blocker := range review.Blockers {
+			lines = append(lines, "    "+trim(blockerLine(blocker.ID, blocker.Failure), blockedReasonLimit))
 		}
-		lines = append(lines, "  "+review.Step, "    "+trim(reason, blockedReasonLimit))
+		if len(review.Blockers) == 0 {
+			lines = append(lines, "    "+trim(review.Summary, blockedReasonLimit))
+		}
+	}
+	if blocked > shown {
+		lines = append(lines, fmt.Sprintf("  (+%d more blocked verdicts)", blocked-shown))
 	}
 	return lines
+}
+
+// blockerLine names the blocker and states its failure: an id alone says a
+// review objected, not to what.
+func blockerLine(id, failure string) string {
+	failure = strings.TrimSpace(failure)
+	switch {
+	case id != "" && failure != "":
+		return id + ": " + failure
+	case id != "":
+		return id
+	}
+	return failure
 }
 
 func countBlocked(reviews []reviewRecord) int {
@@ -357,6 +393,17 @@ func loopSections(reviews []reviewRecord) []string {
 			"    "+strings.Join(steps[id], ", "))
 	}
 	return lines
+}
+
+// currentStep is the step the record names last, which is the one the run is in
+// or has just finished.
+func currentStep(rows []journalRow) string {
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].StepID != "" {
+			return rows[index].StepID
+		}
+	}
+	return ""
 }
 
 // lastRouted states the last decision the router recorded. "unconditional" is

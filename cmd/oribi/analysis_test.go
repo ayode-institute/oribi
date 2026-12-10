@@ -41,7 +41,7 @@ func fixtureRun(t *testing.T) string {
 	write(filepath.Join(runDir, "steps", "plan-reviewed-2", "plan-review.verdict.json"),
 		`{"step":"plan-reviewed-2","verdict":"approve","findings":[]}`)
 	write(filepath.Join(runDir, "steps", "feature-reviewed-1", "feature-review.verdict"),
-		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"BVT unavailable","findings":[{"id":"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"}]}`)
+		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval","blockers":[{"id":"REVIEW-CONTINUITY-1","failure":"the prior review record is not present"}],"findings":[{"id":"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"}]}`)
 	write(filepath.Join(runDir, "steps", "feature-reviewed-2", "feature-review.verdict"),
 		`{"step":"feature-reviewed-2","verdict":"blocked","summary":"BVT still unavailable","findings":[{"id":"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"}]}`)
 	return issueDir
@@ -60,13 +60,18 @@ func TestAnalyseRunStatesTheRecord(t *testing.T) {
 		"implemented×1",
 		"approved at plan-reviewed-2 after 1 revision",
 		"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE · 2 reviews",
-		"BVT unavailable",
+		"REVIEW-CONTINUITY-1: the prior review record is not present",
+		"routed by",
 		"handoff refused",
 		`plan-review.verdict.routing equals "approve"`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("analysis lacks %q:\n%s", want, joined)
 		}
+	}
+	// A blocked verdict's summary is its narrative, not its reason.
+	if strings.Contains(joined, "reads like an approval") {
+		t.Fatalf("the analysis quoted a blocked verdict's summary as its reason:\n%s", joined)
 	}
 	// A single finding is not a loop.
 	if strings.Contains(joined, "LOOP      G1") {

@@ -446,7 +446,11 @@ PROGRESS ANALYSIS
 
 example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
-elapsed   2h00m · 14 completed · 1 stopped
+elapsed   2h03m · 15 completed · 1 stopped
+
+NOW
+  disposition-2
+  routed by findings.disposed.outcome equals "accepted"
 
 PLAN
   approved at plan-reviewed-3 after 2 revisions
@@ -457,12 +461,12 @@ PHASES
   pull-request×1 · pull-request-reviewed×1 ·
   disposition×1
 
-BLOCKED
+BLOCKED REVIEWS
+  feature-reviewed-2 · 1 blocker
+    REVIEW-CONTINUITY-1: The supplied packet requires
+    resuming the previous draft…
   pull-request-reviewed-1
     Blocked at precondition P1 on HEAD 254d5a5ac4…
-
-ROUTE
-  feature-review.verdict.verdict equals "blocked"
 
 STEPS
   time      step                     outcome
