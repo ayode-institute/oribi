@@ -76,7 +76,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 	if !ok {
 		return nil
 	}
-	lines := analyseRun(issueDir, issue)
+	lines := analyseRun(issueDir, issue, mcpServers(leaf))
 	if measured, err := leaf.UsageStat(); err == nil {
 		cost := "-"
 		if measured.CostUSD != nil {
@@ -94,7 +94,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 // analyseRun reads one issue's run record and states what is true of it now. It
 // takes the issue directory rather than a leaf so the reading can be exercised
 // against a fixture.
-func analyseRun(issueDir, issue string) []tui.AnalysisLine {
+func analyseRun(issueDir, issue string, servers []string) []tui.AnalysisLine {
 	runDir := newestRunDir(issueDir)
 	if runDir == "" {
 		return []tui.AnalysisLine{plain(valueOr(issue)), plain(""), plain("no run record"), plain("  " + issueDir)}
@@ -119,6 +119,12 @@ func analyseRun(issueDir, issue string) []tui.AnalysisLine {
 	}
 	if routed != "" {
 		lines = append(lines, plain("          routed by "+routed))
+	}
+
+	// What the run could reach and what it used: the difference between "the tool
+	// was missing" and "the tool was there and the work was blocked elsewhere".
+	if tools, ok := toolsLine(runDir, servers); ok {
+		lines = append(lines, plain("tools     "+tools))
 	}
 
 	// A blocker is reported only while it is the open question: it is the reason
@@ -150,9 +156,82 @@ func analyseRun(issueDir, issue string) []tui.AnalysisLine {
 		if index > 0 {
 			prefix = "          "
 		}
-		lines = append(lines, lineFor(fmt.Sprintf("%s%s  %-22s %s", prefix, clockOf(row.At), row.StepID, row.Outcome), row.Outcome == "stopped"))
+		lines = append(lines, plain(fmt.Sprintf("%s%s  %-22s %s", prefix, clockOf(row.At), row.StepID, row.Outcome)))
 	}
 	return lines
+}
+
+// mcpServers names the MCP servers the leaf offers this run. Eland publishes
+// them as `@mcp`; the board reads the same row Klipspringer does.
+func mcpServers(leaf *registry.Leaf) []string {
+	if leaf == nil {
+		return nil
+	}
+	body, err := os.ReadFile(filepath.Join(leaf.Path, "@mcp"))
+	if err != nil {
+		return nil
+	}
+	for _, raw := range strings.Split(string(body), "\n") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var registry struct {
+			Servers []struct {
+				Name   string `json:"name"`
+				Health string `json:"health"`
+			} `json:"servers"`
+		}
+		if json.Unmarshal([]byte(raw), &registry) != nil || len(registry.Servers) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(registry.Servers))
+		for _, server := range registry.Servers {
+			if server.Name == "" || (server.Health != "" && server.Health != "ready") {
+				continue
+			}
+			names = append(names, server.Name)
+		}
+		sort.Strings(names)
+		return names
+	}
+	return nil
+}
+
+// toolsLine states which MCP tools the run actually called, and what it was
+// offered when it called none. A missing tool and an unused one look the same in
+// a blocker's text; they are not the same problem.
+func toolsLine(runDir string, servers []string) (string, bool) {
+	counts := map[string]int{}
+	if body, err := os.ReadFile(filepath.Join(runDir, "telemetry", "tools.jsonl")); err == nil {
+		for _, raw := range strings.Split(string(body), "\n") {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			var row struct {
+				Tool string `json:"tool"`
+			}
+			if json.Unmarshal([]byte(raw), &row) == nil && row.Tool != "" {
+				counts[row.Tool]++
+			}
+		}
+	}
+	var used []string
+	for _, server := range servers {
+		for name, count := range counts {
+			if strings.HasPrefix(name, server+"_") {
+				used = append(used, fmt.Sprintf("%s×%d", name, count))
+			}
+		}
+	}
+	sort.Strings(used)
+	switch {
+	case len(used) > 0:
+		return strings.Join(used, " · "), true
+	case len(servers) > 0:
+		return "offered [" + strings.Join(servers, ", ") + "] · none used", true
+	}
+	return "none offered", true
 }
 
 // plain is an ordinary analysis line.
@@ -403,20 +482,33 @@ func currentLoop(reviews []reviewRecord) string {
 		return ""
 	}
 	last, prior := reviews[len(reviews)-1], reviews[len(reviews)-2]
-	priorIDs := map[string]bool{}
+	before := map[string]string{}
 	for _, finding := range prior.Findings {
 		if finding.ID != "" {
-			priorIDs[finding.ID] = true
+			before[finding.ID] = normalise(finding.Failure)
 		}
 	}
 	for _, finding := range last.Findings {
-		if finding.ID == "" || !priorIDs[finding.ID] {
+		if finding.ID == "" {
+			continue
+		}
+		was, seen := before[finding.ID]
+		if !seen {
+			continue
+		}
+		// The same id with different substance is a reused label, not a loop: a
+		// reviewer that narrows a blocker keeps its id, and calling that a repeat
+		// would deny the work that narrowed it.
+		if was != normalise(finding.Failure) {
 			continue
 		}
 		return fmt.Sprintf("%s · %s (%s, %s)", finding.ID, plural(2, "review"), prior.Step, last.Step)
 	}
 	return ""
 }
+
+// normalise compares finding substance, not its formatting.
+func normalise(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // lastStep is the step the record names last, with how it ended and why when it
 // stopped. A step that stopped is the explanation a stalled run needs.

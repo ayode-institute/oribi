@@ -451,6 +451,7 @@ example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
 now       implemented-3 · running
           routed by findings.disposed.outcome equals "accepted"
+tools     api-check_check_fallback_classification×8
 plan      approved at plan-reviewed-3 after 2 revisions
 cycle     planned×3 · plan-reviewed×3 · implemented×2 ·
           feature-reviewed×2 · disposition×2
@@ -467,9 +468,13 @@ what explains a run that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded
 none; the summary is the last resort, because it can read like an approval. A
-`loop` appears only while the same finding id is in the last two reviews. A block
-that has been decided, and a finding that stopped appearing, are spent and are
-not shown. `cycle` counts every attempt, stopped ones included: a disposition
+`loop` appears only while the same finding id **and the same failure** are in the
+last two reviews: a reviewer that narrows a blocker keeps its id, and calling
+that a repeat would deny the work that narrowed it. `tools` names the MCP tools
+the run actually called — `none used` beside the offered servers when it called
+none — so "the tool was missing" can be told apart from "the tool was there and
+the work was blocked elsewhere". A block that has been decided, and a finding
+that stopped appearing, are spent and are not shown. `cycle` counts every attempt, stopped ones included: a disposition
 that was refused still spent a visit.
 
 It states only what the record holds — nothing is inferred. **Adverse lines are

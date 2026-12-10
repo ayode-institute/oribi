@@ -70,7 +70,7 @@ func fixtureRun(t *testing.T, lastRoute string, blockedIDs ...string) string {
 // A run whose route has moved on reports where it is, not what it once hit: the
 // blocked reviews are spent, so they are absent.
 func TestAnalyseRunReportsThePresent(t *testing.T) {
-	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1")
+	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1", nil)
 	joined := textsOf(lines)
 	for _, want := range []string{
 		"owner/project#1",
@@ -108,7 +108,7 @@ func TestAnalyseRunReportsThePresent(t *testing.T) {
 // While the block is the open question — the current step was chosen by a
 // blocked verdict — the analysis states it, with its id, failure and source.
 func TestAnalyseRunReportsAnOpenBlock(t *testing.T) {
-	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1")
+	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1", nil)
 	joined := textsOf(lines)
 	for _, want := range []string{
 		`now       feature-reviewed-2`,
@@ -132,7 +132,7 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 		[]byte(`{"step":"feature-reviewed-2","verdict":"request_changes","findings":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
+	joined := textsOf(analyseRun(issueDir, "owner/project#1", nil))
 	if strings.Contains(joined, "loop") {
 		t.Fatalf("a finding absent from the newest review was reported as a loop:\n%s", joined)
 	}
@@ -140,7 +140,7 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 
 // An issue with no run record says so rather than rendering an empty pane.
 func TestAnalyseRunWithoutARecordSaysSo(t *testing.T) {
-	lines := analyseRun(t.TempDir(), "owner/project#1")
+	lines := analyseRun(t.TempDir(), "owner/project#1", nil)
 	if len(lines) < 2 || !strings.Contains(textsOf(lines), "no run record") {
 		t.Fatalf("analysis = %q, want a stated absence", textsOf(lines))
 	}
@@ -171,7 +171,7 @@ func TestAnalyseRunStatesWhyItStopped(t *testing.T) {
 		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval",`+
 			`"findings":[{"id":"BVT-1","failure":"no authorized free partition was established"}]}`)
 
-	lines := analyseRun(issueDir, "owner/project#1")
+	lines := analyseRun(issueDir, "owner/project#1", nil)
 	joined := textsOf(lines)
 	for _, want := range []string{
 		"now       disposition-1 · stopped",
@@ -218,4 +218,75 @@ func adverseOf(lines []tui.AnalysisLine) []int {
 		}
 	}
 	return out
+}
+
+// writeToolCalls puts the run's telemetry in place: one row per tool call.
+func writeToolCalls(t *testing.T, runDir string, tools ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(runDir, "telemetry"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, tool := range tools {
+		rows = append(rows, `{"v":1,"tool":"`+tool+`"}`)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "telemetry", "tools.jsonl"), []byte(strings.Join(rows, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The analysis names the MCP tools the run actually called, so a blocker that
+// says "unavailable" can be told apart from one that says "blocked".
+func TestAnalyseRunNamesTheToolsItUsed(t *testing.T) {
+	issueDir := fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`)
+	runDir := filepath.Join(issueDir, "logs", "20261210T000000Z-test")
+	writeToolCalls(t, runDir, "api-check_list_suites", "api-check_list_suites", "api-check_list_suites",
+		"api-check_list_suites", "shell", "read")
+
+	joined := textsOf(analyseRun(issueDir, "owner/project#1", []string{"api-check", "ops-console"}))
+	if !strings.Contains(joined, "tools     api-check_list_suites×4") {
+		t.Fatalf("analysis does not name the MCP tool it used:\n%s", joined)
+	}
+	if strings.Contains(joined, "tools     shell") {
+		t.Fatalf("a built-in tool was reported as an MCP tool:\n%s", joined)
+	}
+}
+
+// When the run called none, the analysis says what it was offered: an unused
+// tool is not a missing one.
+func TestAnalyseRunStatesTheServersItWasOffered(t *testing.T) {
+	issueDir := fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`)
+	joined := textsOf(analyseRun(issueDir, "owner/project#1", []string{"api-check", "ops-console"}))
+	if !strings.Contains(joined, "tools     offered [api-check, ops-console] · none used") {
+		t.Fatalf("analysis does not state the offered servers:\n%s", joined)
+	}
+}
+
+// A finding id that persists with different substance is a reused label, not a
+// loop: the reviewer narrowed the blocker, and calling it a repeat would deny
+// that.
+func TestAnalyseRunDoesNotCallAChangedFindingALoop(t *testing.T) {
+	issueDir := fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "BVT-1")
+	runDir := filepath.Join(issueDir, "logs", "20261210T000000Z-test")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(runDir, "steps", "feature-reviewed-1", "feature-review.verdict"),
+		`{"step":"feature-reviewed-1","verdict":"blocked","findings":[{"id":"BVT-1","failure":"no tools"}]}`)
+	write(filepath.Join(runDir, "steps", "feature-reviewed-2", "feature-review.verdict"),
+		`{"step":"feature-reviewed-2","verdict":"blocked","findings":[{"id":"BVT-1","failure":"no free partition"}]}`)
+
+	joined := textsOf(analyseRun(issueDir, "owner/project#1", nil))
+	if strings.Contains(joined, "loop") {
+		t.Fatalf("a narrowed finding was reported as a loop:\n%s", joined)
+	}
+	if !strings.Contains(joined, "no free partition") {
+		t.Fatalf("the current blocker is missing:\n%s", joined)
+	}
 }
