@@ -338,6 +338,14 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			stats = sampler.sample()
 			sampler.recordHistory(stats, time.Now())
 		case <-wallTicker.C:
+			// A running visit's wall is in its history row, so the record is read
+			// again while the selected job is live: one leaf a second, not the
+			// fleet, and only the row the reader is looking at.
+			if model.Selected >= 0 && model.Selected < len(model.Rows) {
+				if verdict := model.Rows[model.Selected].Verdict; verdict == "working" || verdict == "stalled" {
+					wantRecord()
+				}
+			}
 		case key, ok := <-keys:
 			if !ok {
 				return fmt.Errorf("terminal input closed")

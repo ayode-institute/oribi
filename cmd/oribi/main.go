@@ -1082,8 +1082,9 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 	rows := make([]historySpan, 0, len(spans))
 	stepWidth, agentWidth, instanceWidth := 0, 0, 0
 	prefixWidth, hourWidth := 0, 0
+	now := time.Now()
 	for _, span := range spans {
-		row := spanFields(span, current)
+		row := spanFields(span, current, now)
 		rows = append(rows, row)
 		stepWidth = max(stepWidth, len(row.step))
 		agentWidth = max(agentWidth, len(row.agent))
@@ -1247,7 +1248,7 @@ func spanServers(leaf *registry.Leaf, spans []registry.SessionSpan) map[string][
 }
 
 // spanFields splits one instance span into the columns the history aligns.
-func spanFields(span registry.SessionSpan, current render.Instance) historySpan {
+func spanFields(span registry.SessionSpan, current render.Instance, now time.Time) historySpan {
 	row := historySpan{step: span.Step, agent: valueOr(span.Agent), instance: span.Instance}
 	if row.step == "" {
 		row.step = "-"
@@ -1259,6 +1260,12 @@ func spanFields(span registry.SessionSpan, current render.Instance) historySpan 
 	switch {
 	case span.Instance != "" && span.Instance == current.Instance && !finished && !span.Stopped:
 		row.status = "running"
+		// A running visit has a wall too: it starts when the instance did and
+		// ticks while the row is on screen, in the same column as a stopped
+		// visit's. The reader compares a live visit with the ones before it.
+		if started, err := time.Parse(time.RFC3339Nano, span.StartedAt); err == nil {
+			row.wallMs = now.Sub(started).Milliseconds()
+		}
 	case span.Instance != "" && span.Instance == current.Instance && finished && !span.Stopped:
 		row.status = "last instance"
 	case !span.Stopped:

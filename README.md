@@ -735,7 +735,9 @@ and nothing more:
 The Klipspringer fold is the job's **history**, not only its present. A leaf is
 per issue, so every instance that ever worked it appended its own `ready` row, and
 a `stop` row when it ended; the list is newest first and marks the current
-instance as running. An instance with no stop row that is not the current one
+instance as running, with the wall it has accumulated so far in the same column
+as the stopped visits' wall — the record is read again every second while the
+selected job is live, so the figure advances on screen. An instance with no stop row that is not the current one
 ended without recording an ending, and is reported that way rather than as
 stopped — that is what a killed process looks like. Every instance is listed, in
 aligned step, agent, instance and outcome columns; the record pane scrolls the
