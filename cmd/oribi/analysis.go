@@ -856,15 +856,20 @@ func callLinesFor(call *records.Tools, now time.Time, idle string) []tui.Analysi
 		age = now.Sub(at)
 	}
 	head := "call      " + valueOr(call.Tool) + " · " + valueOr(string(call.Phase))
-	if call.InputCharsSoFar > 0 {
+	switch {
+	case call.InputCharsSoFar > 0:
 		head += " · " + thousands(int(call.InputCharsSoFar)) + " chars"
+	case call.InputBytes > 0:
+		head += " · " + thousands(int(call.InputBytes)) + " bytes"
 	}
 	if open && age > 0 {
 		head += " · open " + shortDuration(age)
 	}
-	bad := open && call.InputCharsSoFar == 0 && age >= toolCallStallLimit && idleAtLeast(idle, toolCallStallLimit)
+	// A call whose arguments completed was handed to the tool: the row carries the
+	// size and digest of the input. That call is executing, however long it runs.
+	bad := open && call.InputCharsSoFar == 0 && call.InputBytes == 0 && age >= toolCallStallLimit && idleAtLeast(idle, toolCallStallLimit)
 	lines := []tui.AnalysisLine{marked(head, bad)}
-	if open && call.InputCharsSoFar == 0 {
+	if open && call.InputCharsSoFar == 0 && call.InputBytes == 0 {
 		note := "no arguments have reached the tool"
 		if bad {
 			note = "no arguments in " + shortDuration(age) + ": the call never reached the tool"

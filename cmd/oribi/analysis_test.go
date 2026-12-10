@@ -528,3 +528,18 @@ func TestStateWord(t *testing.T) {
 		t.Fatalf("an unknown state = %q", got)
 	}
 }
+
+// A call whose input was submitted is the tool's work, not a broken stream: the
+// row carries the size and digest of the arguments, and a suite may run for
+// many minutes.
+func TestCallLinesSpareASubmittedCall(t *testing.T) {
+	call := &records.Tools{Tool: "api-check_run_specs", Phase: records.ToolStart, InputBytes: 1076,
+		TS: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)}
+	lines := callLinesFor(call, time.Now(), "20m")
+	if len(lines) != 1 || lines[0].Adverse {
+		t.Fatalf("a submitted call = %+v", lines)
+	}
+	if !strings.Contains(lines[0].Text, "1,076 bytes") {
+		t.Fatalf("the input size is not stated: %q", lines[0].Text)
+	}
+}
