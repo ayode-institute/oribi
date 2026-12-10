@@ -340,7 +340,7 @@ func TestCallLinesSeparateABrokenStreamFromWork(t *testing.T) {
 	stalled := callLinesFor(&records.Tools{
 		Tool: "api-check_run_specs", Phase: records.ToolStart,
 		TS: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano),
-	}, time.Now())
+	}, time.Now(), "5m")
 	joined := textsOf(stalled)
 	for _, want := range []string{"call      api-check_run_specs · start", "open 5m", "the call never reached the tool"} {
 		if !strings.Contains(joined, want) {
@@ -356,7 +356,7 @@ func TestCallLinesSeparateABrokenStreamFromWork(t *testing.T) {
 	streaming := callLinesFor(&records.Tools{
 		Tool: "run_specs", Phase: records.ToolInput, InputCharsSoFar: 4200,
 		TS: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano),
-	}, time.Now())
+	}, time.Now(), "5m")
 	if len(streaming) != 1 || streaming[0].Adverse {
 		t.Fatalf("a streaming call = %+v", streaming)
 	}
@@ -365,7 +365,7 @@ func TestCallLinesSeparateABrokenStreamFromWork(t *testing.T) {
 	}
 
 	ended := callLinesFor(&records.Tools{Tool: "edit", Phase: records.ToolEnd,
-		TS: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}, time.Now())
+		TS: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}, time.Now(), "1m")
 	if len(ended) != 1 || ended[0].Adverse || strings.Contains(ended[0].Text, "open ") {
 		t.Fatalf("an ended call = %+v", ended)
 	}
@@ -447,5 +447,19 @@ func TestRecentStepsLeadWithTheNewest(t *testing.T) {
 		if step.StepID != want[index] {
 			t.Fatalf("recent[%d] = %q, want %q", index, step.StepID, want[index])
 		}
+	}
+}
+
+// A quiet call under a live instance is not lost: the model may still be
+// thinking, and the stream that will feed the call is open. Only silence in
+// both the call and the instance is a broken stream.
+func TestCallLinesNeedInstanceSilence(t *testing.T) {
+	call := &records.Tools{Tool: "api-check_run_specs", Phase: records.ToolStart,
+		TS: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)}
+	if lines := callLinesFor(call, time.Now(), "20s"); lines[0].Adverse {
+		t.Fatalf("a call under a working instance = %+v", lines)
+	}
+	if lines := callLinesFor(call, time.Now(), "5m"); !lines[0].Adverse {
+		t.Fatalf("a call under a silent instance = %+v", lines)
 	}
 }

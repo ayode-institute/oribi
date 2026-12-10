@@ -109,7 +109,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		at += len(live)
 		if runDir != "" {
 			if step, _, _ := lastStep(readJournal(filepath.Join(runDir, "journal.jsonl"))); step != "" {
-				extra := append(callLines(leaf), turnLines(leaf)...)
+				extra := append(callLines(leaf, instance), turnLines(leaf)...)
 				extra = append(extra, serverLines(runDir, step)...)
 				lines = append(lines[:at], append(extra, lines[at:]...)...)
 			}
@@ -801,7 +801,7 @@ const toolCallStallLimit = 3 * time.Minute
 // phase, how long it has been open, and how many argument characters streamed.
 // A call open for minutes with no arguments is the signature of a stream that
 // broke: the tool never received it, and the agent cannot continue past it.
-func callLines(leaf *registry.Leaf) []tui.AnalysisLine {
+func callLines(leaf *registry.Leaf, instance render.Instance) []tui.AnalysisLine {
 	if leaf == nil {
 		return nil
 	}
@@ -809,12 +809,14 @@ func callLines(leaf *registry.Leaf) []tui.AnalysisLine {
 	if err != nil || telemetry.Tools == nil {
 		return nil
 	}
-	return callLinesFor(telemetry.Tools, time.Now())
+	return callLinesFor(telemetry.Tools, time.Now(), instance.Idle)
 }
 
 // callLinesFor states one tool call as of now: the pure half, so the judgement
-// can be exercised without a leaf.
-func callLinesFor(call *records.Tools, now time.Time) []tui.AnalysisLine {
+// can be exercised without a leaf. The idle time is the instance's own record,
+// and it decides whether a quiet call is a broken stream or a command the model
+// has not finished asking for: a call cannot be lost while anything streams.
+func callLinesFor(call *records.Tools, now time.Time, idle string) []tui.AnalysisLine {
 	if call == nil {
 		return nil
 	}
@@ -834,7 +836,7 @@ func callLinesFor(call *records.Tools, now time.Time) []tui.AnalysisLine {
 	if open && age > 0 {
 		head += " · open " + shortDuration(age)
 	}
-	bad := open && call.InputCharsSoFar == 0 && age >= toolCallStallLimit
+	bad := open && call.InputCharsSoFar == 0 && age >= toolCallStallLimit && idleAtLeast(idle, toolCallStallLimit)
 	lines := []tui.AnalysisLine{marked(head, bad)}
 	if open && call.InputCharsSoFar == 0 {
 		note := "no arguments have reached the tool"
@@ -974,6 +976,20 @@ func processUsage(pid int) (state string, percent float64, ok bool) {
 		elapsed = 1
 	}
 	return state, ticks / hz / elapsed * 100, true
+}
+
+// idleAtLeast reports that the stated idle time reaches the limit. An idle time
+// that cannot be read is not evidence either way, and the record's own age
+// already has to pass the limit on its own.
+func idleAtLeast(idle string, limit time.Duration) bool {
+	if strings.TrimSpace(idle) == "" {
+		return true
+	}
+	observed, err := time.ParseDuration(idle)
+	if err != nil {
+		return true
+	}
+	return observed >= limit
 }
 
 // firstNonEmpty returns the first value that is not blank.

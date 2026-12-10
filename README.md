@@ -474,8 +474,9 @@ It reports where the run is, not what it has been through. `live` states the
 running instance's verdict, idle time, refusal and whether a wake reached it —
 the journal can name a step the agent has already stopped inside. `call` states
 the newest tool call: its phase, how many argument characters streamed, and how
-long it has been open; a call open for minutes with no arguments is a broken
-stream, not slow work, and is marked adverse. A `turn` line appears only when the
+long it has been open. A call is a broken stream only when it has no arguments
+**and** the instance has been idle as long: while anything streams — reasoning,
+content, another call's arguments — the stream that will feed it is still open. A `turn` line appears only when the
 newest finished turn explains trouble — it was truncated, it failed upstream, it
 was cancelled, or it is unrecognized — and stays quiet otherwise: the newest
 finished turn lags the one in flight, and this gateway records an ordinary
