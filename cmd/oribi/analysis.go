@@ -79,7 +79,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 	if !ok {
 		return nil
 	}
-	lines := analyseRun(issueDir, issue)
+	lines, runDir := analyseRunIn(issueDir, issue)
 	// The run record says which step it is in; only the liveness rows say whether
 	// the instance is working, stalled or dead. A step can be "running" in the
 	// journal while the agent behind it has stopped, and that is the difference a
@@ -107,10 +107,11 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		// broken": the call states what the model asked for, the server states
 		// whether anything is doing it.
 		at += len(live)
-		runDir := newestRunDir(issueDir)
-		if step, _, _ := lastStep(readJournal(filepath.Join(runDir, "journal.jsonl"))); step != "" {
-			extra := append(callLines(leaf), serverLines(runDir, step)...)
-			lines = append(lines[:at], append(extra, lines[at:]...)...)
+		if runDir != "" {
+			if step, _, _ := lastStep(readJournal(filepath.Join(runDir, "journal.jsonl"))); step != "" {
+				extra := append(callLines(leaf), serverLines(runDir, step)...)
+				lines = append(lines[:at], append(extra, lines[at:]...)...)
+			}
 		}
 	}
 	if measured, err := leaf.UsageStat(); err == nil {
@@ -131,9 +132,17 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 // takes the issue directory rather than a leaf so the reading can be exercised
 // against a fixture.
 func analyseRun(issueDir, issue string) []tui.AnalysisLine {
+	lines, _ := analyseRunIn(issueDir, issue)
+	return lines
+}
+
+// analyseRunIn is analyseRun and the run directory it read, so a caller that
+// states more about the same run — the live call and its server — reads the
+// same run rather than whichever is newest a moment later.
+func analyseRunIn(issueDir, issue string) ([]tui.AnalysisLine, string) {
 	runDir := newestRunDir(issueDir)
 	if runDir == "" {
-		return []tui.AnalysisLine{plain(valueOr(issue)), plain(""), plain("no run record"), plain("  " + issueDir)}
+		return []tui.AnalysisLine{plain(valueOr(issue)), plain(""), plain("no run record"), plain("  " + issueDir)}, ""
 	}
 	rows := readJournal(filepath.Join(runDir, "journal.jsonl"))
 	reviews := readReviews(runDir)
@@ -194,7 +203,7 @@ func analyseRun(issueDir, issue string) []tui.AnalysisLine {
 		}
 		lines = append(lines, plain(fmt.Sprintf("%s%s  %-22s %s", prefix, clockOf(row.At), row.StepID, row.Outcome)))
 	}
-	return lines
+	return lines, runDir
 }
 
 // routeSteps reads the MCP servers each state declared, from the run's accepted
