@@ -2312,7 +2312,7 @@ func verdictCursor(t *testing.T, model *Model) int {
 			return index + 1
 		}
 	}
-	t.Fatalf("no verdict line in %q", model.details)
+	t.Fatalf("no verdict line among %d detail rows", len(model.details))
 	return 0
 }
 
@@ -2495,5 +2495,146 @@ func TestWrappedHistoryLineIsSelectedWhole(t *testing.T) {
 	}
 	if marked != lastRow-firstRow+1 {
 		t.Fatalf("%d of %d rows of the selected line are marked", marked, lastRow-firstRow+1)
+	}
+}
+
+// A wrapped line is one step: Down from the line above lands on the next
+// logical line's first row, not on the second row of the line it is already on.
+func TestCursorStepsByLogicalLine(t *testing.T) {
+	model := testModel()
+	long := "           beta " + strings.Repeat("x", 100)
+	model.Records.Whole = []string{"alpha", long, "gamma"}
+	model.Records.Blesbok = model.Records.Whole
+	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	first := func(source int) int {
+		for index, line := range model.details {
+			if line.line == source {
+				return index
+			}
+		}
+		t.Fatalf("source line %d is not in the details", source)
+		return -1
+	}
+	last := func(source int) int {
+		end := -1
+		for index, line := range model.details {
+			if line.line == source {
+				end = index
+			}
+		}
+		return end
+	}
+	if last(1) == first(1) {
+		t.Fatalf("the fixture line did not wrap: %q", model.details[first(1)].text)
+	}
+
+	model.DetailCursor = first(0) + 1
+	model.key("down")
+	if want := first(1) + 1; model.DetailCursor != want {
+		t.Fatalf("down from alpha: cursor = %d, want %d (beta's first row)", model.DetailCursor, want)
+	}
+	model.key("down")
+	if want := first(2) + 1; model.DetailCursor != want {
+		t.Fatalf("down from beta: cursor = %d, want %d (gamma's first row, past beta's %d rows)",
+			model.DetailCursor, want, last(1)-first(1)+1)
+	}
+	model.key("up")
+	if want := first(1) + 1; model.DetailCursor != want {
+		t.Fatalf("up from gamma: cursor = %d, want %d (beta's first row)", model.DetailCursor, want)
+	}
+}
+
+// Scrolling keeps the whole logical line in the window, not just its first row.
+func TestScrollShowsTheWholeSelectedLine(t *testing.T) {
+	model := testModel()
+	lines := make([]string, 0, 16)
+	for index := 0; index < 10; index++ {
+		lines = append(lines, "filler")
+	}
+	long := "           beta " + strings.Repeat("x", 100)
+	lines = append(lines, long, "gamma", "delta")
+	model.Records.Whole = lines
+	model.Records.Blesbok = lines
+	model.Focus = FocusDetails
+	model.Render(160, 14, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	start, end := -1, -1
+	for index, line := range model.details {
+		if line.line == 10 {
+			if start < 0 {
+				start = index
+			}
+			end = index
+		}
+	}
+	if end == start {
+		t.Fatalf("the fixture line did not wrap: %q", model.details[start].text)
+	}
+	for model.DetailCursor-1 != start {
+		before := model.DetailCursor
+		model.key("down")
+		if model.DetailCursor == before {
+			t.Fatalf("the cursor stopped at %d before the wrapped line", before)
+		}
+	}
+	if end-start+1 >= model.paneRows {
+		// Taller than the window: show where the line begins, never only its
+		// tail.
+		if model.DetailOffset != start {
+			t.Fatalf("a line taller than the window (offset %d, rows %d) should start at its first row %d",
+				model.DetailOffset, model.paneRows, start)
+		}
+		return
+	}
+	if end >= model.DetailOffset+model.paneRows {
+		t.Fatalf("the wrapped line's last row (%d) is below the window (offset %d, rows %d)",
+			end, model.DetailOffset, model.paneRows)
+	}
+	if start < model.DetailOffset {
+		t.Fatalf("the wrapped line's first row (%d) is above the window (offset %d)",
+			start, model.DetailOffset)
+	}
+}
+
+// When the selected line fits, scrolling brings all of it into the window.
+func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
+	model := testModel()
+	lines := make([]string, 0, 20)
+	for index := 0; index < 12; index++ {
+		lines = append(lines, "filler")
+	}
+	lines = append(lines, "           beta "+strings.Repeat("x", 80), "gamma", "delta")
+	model.Records.Whole = lines
+	model.Records.Blesbok = lines
+	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	start, end := -1, -1
+	for index, line := range model.details {
+		if line.line == 12 {
+			if start < 0 {
+				start = index
+			}
+			end = index
+		}
+	}
+	if end == start {
+		t.Fatalf("the fixture line did not wrap: %q", model.details[start].text)
+	}
+	if end-start+1 >= model.paneRows {
+		t.Fatalf("the fixture does not fit the window: %d rows of %d", end-start+1, model.paneRows)
+	}
+	for model.DetailCursor-1 != start {
+		before := model.DetailCursor
+		model.key("down")
+		if model.DetailCursor == before {
+			t.Fatalf("the cursor stopped at %d before the wrapped line", before)
+		}
+	}
+	if start < model.DetailOffset || end >= model.DetailOffset+model.paneRows {
+		t.Fatalf("the selected line (%d..%d) is not wholly in the window (offset %d, rows %d)",
+			start, end, model.DetailOffset, model.paneRows)
 	}
 }

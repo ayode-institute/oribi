@@ -1315,11 +1315,11 @@ func detailSpan(details []wrappedLine, at int) (int, int) {
 		return at, at
 	}
 	start := at
-	for start > 0 && details[start-1].source == details[at].source {
+	for start > 0 && details[start-1].line == details[at].line {
 		start--
 	}
 	end := at
-	for end+1 < len(details) && details[end+1].source == details[at].source {
+	for end+1 < len(details) && details[end+1].line == details[at].line {
 		end++
 	}
 	return start, end
@@ -1667,32 +1667,82 @@ func (m *Model) SelectedProducer() string { return m.selectedProducer() }
 // record's lines: the strip is a list to be chosen from, so it takes the cursor
 // like any other row. DetailOffset is the first record line under the strip.
 func (m *Model) moveDetailCursor(delta int) {
-	total := m.detailLines
-	if total < 0 {
-		total = 0
+	total := len(m.details)
+	// The cursor's coordinate is the strip (0) followed by the record rows, so a
+	// page moves a page whether it starts on the strip or in the record.
+	position := m.DetailCursor
+	if position < 0 {
+		position = 0
 	}
-	if m.DetailCursor += delta; m.DetailCursor < 0 {
+	target := position + delta
+	if target < 0 {
+		target = 0
+	}
+	if target > total {
+		target = total
+	}
+	if target == 0 {
 		m.DetailCursor = 0
+		m.DetailOffset = 0
+		return
 	}
-	if m.DetailCursor > total {
-		m.DetailCursor = total
+	row := target - 1
+	if current := position - 1; current >= 0 && current < total {
+		// The cursor moves by logical line: landing inside the line it is already
+		// on means "past this line", and landing inside another line means "the
+		// start of that line". A wrapped line is one step however many rows it
+		// occupies.
+		start, end := detailSpan(m.details, current)
+		if row >= start && row <= end {
+			if delta > 0 {
+				row = end + 1
+			} else {
+				row = start - 1
+			}
+			if row < 0 {
+				m.DetailCursor = 0
+				m.DetailOffset = 0
+				return
+			}
+			if row >= total {
+				row = start
+			}
+		}
 	}
-	line := m.DetailCursor - 1 // the record line the cursor is on; -1 is the strip
+	if row >= total {
+		row = total - 1
+	}
+	if row < 0 {
+		row = 0
+	}
+	row, _ = detailSpan(m.details, row)
+	m.DetailCursor = row + 1
+	m.scrollDetailLineIntoView(row)
+}
+
+// scrollDetailLineIntoView scrolls the records pane so the whole logical line
+// that starts at row is visible. A line taller than the pane shows from its
+// first row: the alternative is a window that hides where the line begins.
+func (m *Model) scrollDetailLineIntoView(row int) {
 	rows := m.paneRows
 	if rows <= 0 {
 		rows = 1
 	}
+	start, end := detailSpan(m.details, row)
 	switch {
-	case line < 0:
-		// The strip is the top of the pane: reaching it shows the top of the
-		// record below, so Home and a move up to the strip scroll there.
-		m.DetailOffset = 0
-	case line < m.DetailOffset:
-		m.DetailOffset = line
-	case line >= m.DetailOffset+rows:
-		m.DetailOffset = line - rows + 1
+	case end-start+1 >= rows:
+		// The line is taller than the window. Showing its end would hide where
+		// it begins, so the window starts at the line's first row.
+		m.DetailOffset = start
+	default:
+		if start < m.DetailOffset {
+			m.DetailOffset = start
+		}
+		if end >= m.DetailOffset+rows {
+			m.DetailOffset = end - rows + 1
+		}
 	}
-	maxOffset := total - rows
+	maxOffset := len(m.details) - rows
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
@@ -1704,8 +1754,6 @@ func (m *Model) moveDetailCursor(delta int) {
 	}
 }
 
-// moveDetailPage moves the records cursor by one visible page, so Page Up and
-// Page Down traverse the record at the height the pane is showing.
 func (m *Model) moveDetailPage(delta int) {
 	rows := m.paneRows
 	if rows <= 0 {

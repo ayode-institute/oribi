@@ -126,6 +126,10 @@ type wrappedLine struct {
 	text   string
 	label  string
 	source string
+	// line is the index of the source line this row came from. Rows of one
+	// logical line share it; the text cannot be compared instead, because two
+	// adjacent lines may be identical (two blank lines, two equal records).
+	line int
 }
 
 // labelOf is the section a detail line belongs to: its first word. An indented
@@ -148,7 +152,7 @@ func wrapLabelled(details []string, width int) []wrappedLine {
 		return nil
 	}
 	var lines []wrappedLine
-	for _, text := range details {
+	for index, text := range details {
 		label := labelOf(text)
 		var current strings.Builder
 		columns := 0
@@ -157,18 +161,18 @@ func wrapLabelled(details []string, width int) []wrappedLine {
 			cluster := clusters.Value()
 			clusterWidth := displayWidth(cluster)
 			if columns+clusterWidth > width && columns > 0 {
-				lines = append(lines, wrappedLine{text: current.String(), label: label, source: text})
+				lines = append(lines, wrappedLine{text: current.String(), label: label, source: text, line: index})
 				current.Reset()
 				columns = 0
 			}
 			if clusterWidth > width {
-				lines = append(lines, wrappedLine{text: "…", label: label, source: text})
+				lines = append(lines, wrappedLine{text: "…", label: label, source: text, line: index})
 				continue
 			}
 			current.WriteString(cluster)
 			columns += clusterWidth
 		}
-		lines = append(lines, wrappedLine{text: current.String(), label: label, source: text})
+		lines = append(lines, wrappedLine{text: current.String(), label: label, source: text, line: index})
 	}
 	return lines
 }

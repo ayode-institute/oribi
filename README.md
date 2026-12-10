@@ -725,8 +725,11 @@ bracketed in its indent and its pad so its step/agent/status columns do not
 shift. A row that wraps is selected as the **logical line** it came from: the
 opening bracket is on the first row's indent, the closing bracket on the last
 row's pad, and every row of the line carries the cursor, so no part of the
-selected line is left unmarked. The cursor is **black on a white background**;
-it is not the selection.
+selected line is left unmarked. The cursor **steps by line, not by row**: a
+single Down leaves a three-row line for the next line's first row, and scrolling
+brings the whole line into the window (or its first row, when the line is taller
+than the pane). The cursor is **black on a white background**; it is not the
+selection.
 Tabbing into the records pane lands on a real collection — the first one when
 the selected history row had chosen a `history/<instance>` log, which is not a
 strip entry.
