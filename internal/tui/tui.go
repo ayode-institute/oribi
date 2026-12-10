@@ -729,9 +729,32 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 func (m *Model) analysisColumn(width int) []string {
 	lines := []string{"PROGRESS ANALYSIS", ""}
 	for _, line := range m.analysis {
-		lines = append(lines, wrapHard(line, width)...)
+		lines = append(lines, wrapAnalysis(line, width)...)
 	}
 	return lines
+}
+
+// wrapAnalysis wraps one analysis line at word boundaries and keeps its
+// indentation, so a long value stays under its heading instead of under the
+// pane's edge. A line that already fits is returned untouched: the step table
+// aligns with spaces, and collapsing runs of them would break the columns.
+func wrapAnalysis(text string, width int) []string {
+	if width <= 0 {
+		return nil
+	}
+	if displayWidth(text) <= width {
+		return []string{text}
+	}
+	trimmed := strings.TrimLeft(text, " ")
+	indent := text[:len(text)-len(trimmed)]
+	rows := wrapWords(trimmed, width-displayWidth(indent))
+	if len(rows) == 0 {
+		return []string{text}
+	}
+	for index := range rows {
+		rows[index] = indent + rows[index]
+	}
+	return rows
 }
 
 // analyse replaces the details column with the progress analysis of the selected

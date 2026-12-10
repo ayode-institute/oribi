@@ -54,12 +54,12 @@ func TestAnalyseRunStatesTheRecord(t *testing.T) {
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{
 		"owner/project#1",
-		"phases",
+		"PHASES",
 		"planned×1",
 		"plan-reviewed×2",
 		"implemented×1",
-		"approve at plan-reviewed-2 after 1 revision",
-		"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE in 2 reviews",
+		"approved at plan-reviewed-2 after 1 revision",
+		"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE · 2 reviews",
 		"BVT unavailable",
 		"handoff refused",
 		`plan-review.verdict.routing equals "approve"`,

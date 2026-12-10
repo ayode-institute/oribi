@@ -23,6 +23,13 @@ import (
 // tells the reader where it currently is.
 const analysisLimit = 5
 
+const (
+	// blockedReasonLimit keeps a block's prose readable in a narrow pane. The
+	// full verdict is always on disk; this is a summary, not the record.
+	blockedReasonLimit = 240
+	stepReasonLimit    = 160
+)
+
 // journalRow is one line of a run's journal: the step that started, finished or
 // stopped, and the router's decision.
 type journalRow struct {
@@ -64,8 +71,9 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []string {
 				cost += "*"
 			}
 		}
-		lines = append(lines, "", fmt.Sprintf("usage     %s tokens · %d calls · %d agents · %s",
-			compactTokens(measured.InputTokens+measured.OutputTokens), measured.ToolCalls, measured.Agents, cost))
+		lines = append(lines, "", "USAGE",
+			fmt.Sprintf("  %s tokens · %s calls", compactTokens(measured.InputTokens+measured.OutputTokens), thousands(measured.ToolCalls)),
+			fmt.Sprintf("  %d agents · %s", measured.Agents, cost))
 	}
 	return lines
 }
@@ -76,7 +84,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []string {
 func analyseRun(issueDir, issue string) []string {
 	runDir := newestRunDir(issueDir)
 	if runDir == "" {
-		return []string{valueOr(issue), "", "no run record under " + issueDir}
+		return []string{valueOr(issue), "", "no run record", "  " + issueDir}
 	}
 	rows := readJournal(filepath.Join(runDir, "journal.jsonl"))
 	reviews := readReviews(runDir)
@@ -86,32 +94,50 @@ func analyseRun(issueDir, issue string) []string {
 		lines = append(lines, fmt.Sprintf("elapsed   %s · %d completed · %d stopped",
 			shortDuration(end.Sub(start)), countOutcome(rows, "completed"), countOutcome(rows, "stopped")))
 	}
-	if phases := phaseCounts(rows); phases != "" {
-		lines = append(lines, "phases    "+phases)
-	}
+
+	// Sections rather than one column of key-value pairs: the pane is narrow, and
+	// a heading lets a long value wrap under itself instead of under its label.
+	lines = append(lines, "", "PLAN")
 	if plan := planOutcome(reviews); plan != "" {
-		lines = append(lines, "plan      "+plan)
+		lines = append(lines, "  "+plan)
+	} else {
+		lines = append(lines, "  no plan review recorded")
 	}
-	for _, line := range blockedLines(reviews) {
-		lines = append(lines, line)
+
+	lines = append(lines, "", "PHASES")
+	if phases := phaseCounts(rows); phases != "" {
+		lines = append(lines, "  "+phases)
+	} else {
+		lines = append(lines, "  no step completed")
 	}
-	for _, line := range loopLines(reviews) {
-		lines = append(lines, line)
+
+	if blocked := blockedSections(reviews); len(blocked) > 0 {
+		lines = append(lines, "", "BLOCKED")
+		lines = append(lines, blocked...)
 	}
+
+	if loops := loopSections(reviews); len(loops) > 0 {
+		lines = append(lines, "", "LOOP")
+		lines = append(lines, loops...)
+	}
+
+	lines = append(lines, "", "ROUTE")
 	if last := lastRouted(rows); last != "" {
-		lines = append(lines, "last      "+last)
+		lines = append(lines, "  "+last)
+	} else {
+		lines = append(lines, "  no conditional routing recorded")
 	}
-	lines = append(lines, "", "steps")
+
+	lines = append(lines, "", "STEPS", "  time      step                     outcome")
 	for _, row := range tailSteps(rows, analysisLimit) {
 		clock := row.At
 		if len(clock) >= 19 {
 			clock = clock[11:19]
 		}
-		line := fmt.Sprintf("  %s %-22s %s", clock, row.StepID, row.Outcome)
+		lines = append(lines, fmt.Sprintf("  %s  %-24s %s", clock, row.StepID, row.Outcome))
 		if row.Reason != "" {
-			line += ": " + row.Reason
+			lines = append(lines, "    "+trim(row.Reason, stepReasonLimit))
 		}
-		lines = append(lines, trim(line, 160))
 	}
 	return lines
 }
@@ -262,7 +288,7 @@ func planOutcome(reviews []reviewRecord) string {
 			revisions++
 			last = "rejected after " + plural(revisions, "review")
 		default:
-			last = fmt.Sprintf("%s at %s", review.Verdict, review.Step)
+			last = fmt.Sprintf("%s at %s", verdictWord(review.Verdict), review.Step)
 			if revisions > 0 {
 				last += fmt.Sprintf(" after %s", plural(revisions, "revision"))
 			}
@@ -271,29 +297,44 @@ func planOutcome(reviews []reviewRecord) string {
 	return last
 }
 
-// blockedLines names each blocked verdict and its stated reason. A block is the
-// one verdict that says the route cannot continue on its own.
-func blockedLines(reviews []reviewRecord) []string {
+// blockedSections name each blocked verdict and its stated reason: the step on
+// its own line, the reason indented under it. A block is the one verdict that
+// says the route cannot continue on its own.
+func blockedSections(reviews []reviewRecord) []string {
 	var lines []string
+	shown := 0
 	for _, review := range reviews {
 		if review.Verdict != "blocked" {
 			continue
+		}
+		shown++
+		if shown > 2 {
+			lines = append(lines, fmt.Sprintf("  (+%d more blocked verdicts)", countBlocked(reviews)-2))
+			break
 		}
 		reason := review.Summary
 		if reason == "" {
 			reason = "no reason recorded"
 		}
-		lines = append(lines, trim("blocked   "+review.Step+": "+reason, 200))
-	}
-	if len(lines) > 2 {
-		lines = append(lines[:2], fmt.Sprintf("blocked   (+%d more blocked verdicts)", len(lines)-2))
+		lines = append(lines, "  "+review.Step, "    "+trim(reason, blockedReasonLimit))
 	}
 	return lines
 }
 
-// loopLines names a finding id recorded by more than one review. That is the
-// deterministic signature of a cycle: the same defect coming back.
-func loopLines(reviews []reviewRecord) []string {
+func countBlocked(reviews []reviewRecord) int {
+	count := 0
+	for _, review := range reviews {
+		if review.Verdict == "blocked" {
+			count++
+		}
+	}
+	return count
+}
+
+// loopSections name a finding id recorded by more than one review. That is the
+// deterministic signature of a cycle: the same defect coming back. The reviews
+// that recorded it are listed under the id.
+func loopSections(reviews []reviewRecord) []string {
 	order := []string{}
 	steps := map[string][]string{}
 	for _, review := range reviews {
@@ -312,8 +353,8 @@ func loopLines(reviews []reviewRecord) []string {
 		if len(steps[id]) < 2 {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("LOOP      %s in %d reviews (%s)", id, len(steps[id]),
-			strings.Join(steps[id], ", ")))
+		lines = append(lines, fmt.Sprintf("  %s · %s", id, plural(len(steps[id]), "review")),
+			"    "+strings.Join(steps[id], ", "))
 	}
 	return lines
 }
@@ -373,10 +414,39 @@ func plural(count int, word string) string {
 	return fmt.Sprintf("%d %ss", count, word)
 }
 
+// trim cuts text at a word boundary, so a summary never ends mid-word.
 func trim(text string, limit int) string {
 	runes := []rune(text)
 	if len(runes) <= limit {
 		return text
 	}
-	return string(runes[:limit-1]) + "…"
+	cut := string(runes[:limit])
+	if at := strings.LastIndexByte(cut, ' '); at > limit/2 {
+		cut = cut[:at]
+	}
+	return strings.TrimRight(cut, " ,.;:—-") + "…"
+}
+
+// verdictWord states a schema verdict as prose.
+func verdictWord(verdict string) string {
+	switch verdict {
+	case "approve":
+		return "approved"
+	case "request_changes":
+		return "rejected"
+	}
+	return verdict
+}
+
+// thousands groups a count for reading: 4577 is a number, 4,577 is a quantity.
+func thousands(value int) string {
+	digits := fmt.Sprintf("%d", value)
+	var out strings.Builder
+	for index, digit := range digits {
+		if index > 0 && (len(digits)-index)%3 == 0 {
+			out.WriteByte(',')
+		}
+		out.WriteRune(digit)
+	}
+	return out.String()
 }

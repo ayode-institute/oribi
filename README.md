@@ -440,12 +440,43 @@ mark and the selection brackets — stay wherever the cursor is.
 
 With the records cursor on a job's `verdict` line, `s` replaces the selection
 details with a **progress analysis** of that job, read from its run record:
-elapsed time and step counts, how many revisions the plan took, every blocked
-verdict and its stated reason, the finding ids that came back in more than one
-review (`LOOP`), the router's last decision, the tail of the step list, and the
-leaf's measured usage. It states only what the record holds — nothing is
-inferred — and it disappears when the selection moves to another job. Pressing
-`s` again on the verdict line takes it away.
+
+```
+PROGRESS ANALYSIS
+
+example-org/example-project#4117
+run       20261209T225700Z-f134b4c2964e9efa
+elapsed   2h00m · 14 completed · 1 stopped
+
+PLAN
+  approved at plan-reviewed-3 after 2 revisions
+
+PHASES
+  triaged×1 · planned×3 · plan-reviewed×3 ·
+  implemented×2 · feature-reviewed×2 ·
+  pull-request×1 · pull-request-reviewed×1 ·
+  disposition×1
+
+BLOCKED
+  pull-request-reviewed-1
+    Blocked at precondition P1 on HEAD 254d5a5ac4…
+
+ROUTE
+  feature-review.verdict.verdict equals "blocked"
+
+STEPS
+  time      step                     outcome
+  00:24:52  pull-request-reviewed-1  completed
+
+USAGE
+  201.5M tokens · 4,592 calls
+  153 agents · $30.15*
+```
+
+It states only what the record holds — nothing is inferred — and it disappears
+when the selection moves to another job. Pressing `s` again on the verdict line
+takes it away. Values wrap at word boundaries under their own heading, so a
+narrow pane never splits a word.
 
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different
