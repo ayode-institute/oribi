@@ -475,8 +475,9 @@ long it has been open; a call open for minutes with no arguments is a broken
 stream, not slow work, and is marked adverse. `server` names each MCP server the
 step launched — commit, pid, CPU share and process state — so a tool that is
 listening can be told from one that is executing. `now` is the current step with
-the live verdict, or the journal's outcome when nothing is running. When a step stopped, its reason follows, which is what explains a run
-that has gone nowhere. A `blocked` line appears only while
+the live verdict, or the journal's outcome when nothing is running. When a step
+stopped, its reason follows, which is what explains a run that has gone nowhere.
+A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded
 none; the summary is the last resort, because it can read like an approval. A
@@ -486,8 +487,9 @@ that a repeat would deny the work that narrowed it. `tools` names the MCP tools
 the run actually called — `none used` beside the offered servers when it called
 none — so "the tool was missing" can be told apart from "the tool was there and
 the work was blocked elsewhere". A block that has been decided, and a finding
-that stopped appearing, are spent and are not shown. `cycle` counts every attempt, stopped ones included: a disposition
-that was refused still spent a visit.
+that stopped appearing, are spent and are not shown. `cycle` counts every
+attempt, stopped ones included: a disposition that was refused still spent a
+visit.
 
 A selected **history row** names the step it records, and the details column adds
 the MCP servers that step declared (`MCP SERVERS`, or `none declared`), read from
