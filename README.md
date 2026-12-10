@@ -446,36 +446,23 @@ PROGRESS ANALYSIS
 
 example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
-elapsed   2h03m · 15 completed · 1 stopped
-
-NOW
-  disposition-2
-  routed by findings.disposed.outcome equals "accepted"
-
-PLAN
-  approved at plan-reviewed-3 after 2 revisions
-
-PHASES
-  triaged×1 · planned×3 · plan-reviewed×3 ·
-  implemented×2 · feature-reviewed×2 ·
-  pull-request×1 · pull-request-reviewed×1 ·
-  disposition×1
-
-BLOCKED REVIEWS
-  feature-reviewed-2 · 1 blocker
-    REVIEW-CONTINUITY-1: The supplied packet requires
-    resuming the previous draft…
-  pull-request-reviewed-1
-    Blocked at precondition P1 on HEAD 254d5a5ac4…
-
-STEPS
-  time      step                     outcome
-  00:24:52  pull-request-reviewed-1  completed
-
-USAGE
-  201.5M tokens · 4,592 calls
-  153 agents · $30.15*
+now       implemented-3 · routed by findings.disposed.outcome equals "accepted"
+plan      approved at plan-reviewed-3 after 2 revisions
+cycle     planned×3 · plan-reviewed×3 · implemented×2 ·
+          feature-reviewed×2 · disposition×2
+elapsed   2h04m · 15 completed · 1 stopped
+recent    00:41:27  implemented-2          completed
+          01:00:40  feature-reviewed-2     completed
+          01:05:06  disposition-2          completed
+usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
 ```
+
+It reports where the run is, not what it has been through: `now` is the current
+step and the routing decision that chose it. A `blocked` line appears only while
+the block is the open question — the current step was chosen by a blocked
+verdict — and a `loop` only while the same finding id is in the last two reviews.
+A block that has been decided, and a finding that stopped appearing, are spent
+and are not shown.
 
 It states only what the record holds — nothing is inferred — and it disappears
 when the selection moves to another job. Pressing `s` again on the verdict line

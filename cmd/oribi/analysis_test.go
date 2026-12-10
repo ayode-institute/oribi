@@ -13,9 +13,10 @@ import (
 	"testing"
 )
 
-// fixtureRun writes one run record: a journal, two plan reviews, and the same
-// blocked finding recorded by two feature reviews.
-func fixtureRun(t *testing.T) string {
+// fixtureRun writes one run record: a journal, two plan reviews, and a feature
+// review that blocked. The last routing decision decides whether the block is
+// still open, so the caller supplies it.
+func fixtureRun(t *testing.T, lastRoute string, blockedIDs ...string) string {
 	t.Helper()
 	issueDir := filepath.Join(t.TempDir(), "project", "1")
 	runDir := filepath.Join(issueDir, "logs", "20261210T000000Z-test")
@@ -28,54 +29,100 @@ func fixtureRun(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(runDir, "journal.jsonl"), strings.Join([]string{
+	journal := []string{
 		`{"at":"2026-12-10T00:00:00Z","stepId":"planned-1","outcome":"completed"}`,
 		`{"at":"2026-12-10T00:05:00Z","stepId":"plan-reviewed-1","outcome":"completed"}`,
 		`{"at":"2026-12-10T00:10:00Z","stepId":"plan-reviewed-2","outcome":"completed"}`,
 		`{"at":"2026-12-10T00:15:00Z","stepId":"implemented-1","outcome":"completed"}`,
-		`{"at":"2026-12-10T00:20:00Z","stepId":"feature-reviewed-1","outcome":"stopped","reason":"handoff refused"}`,
-		`{"at":"2026-12-10T00:25:00Z","outcome":"routed","reason":"plan-review.verdict.routing equals \"approve\""}`,
-	}, "\n"))
+		`{"at":"2026-12-10T00:18:00Z","stepId":"feature-reviewed-1","outcome":"stopped","reason":"handoff refused"}`,
+		`{"at":"2026-12-10T00:20:00Z","stepId":"feature-reviewed-2","outcome":"completed"}`,
+	}
+	if lastRoute != "" {
+		journal = append(journal, `{"at":"2026-12-10T00:25:00Z","outcome":"routed","reason":`+lastRoute+`}`)
+	}
+	write(filepath.Join(runDir, "journal.jsonl"), strings.Join(journal, "\n"))
 	write(filepath.Join(runDir, "steps", "plan-reviewed-1", "plan-review.verdict.json"),
 		`{"step":"plan-reviewed-1","verdict":"request_changes","findings":[{"id":"G1"}]}`)
 	write(filepath.Join(runDir, "steps", "plan-reviewed-2", "plan-review.verdict.json"),
 		`{"step":"plan-reviewed-2","verdict":"approve","findings":[]}`)
+
+	// Two feature reviews recording the same id: a loop still running.
+	ids := ""
+	for _, id := range blockedIDs {
+		if ids != "" {
+			ids += ","
+		}
+		ids += `{"id":"` + id + `"}`
+	}
 	write(filepath.Join(runDir, "steps", "feature-reviewed-1", "feature-review.verdict"),
-		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval","blockers":[{"id":"REVIEW-CONTINUITY-1","failure":"the prior review record is not present"}],"findings":[{"id":"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"}]}`)
+		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval",`+
+			`"blockers":[{"id":"REVIEW-CONTINUITY-1","failure":"the prior review record is not present"}],`+
+			`"findings":[`+ids+`]}`)
 	write(filepath.Join(runDir, "steps", "feature-reviewed-2", "feature-review.verdict"),
-		`{"step":"feature-reviewed-2","verdict":"blocked","summary":"BVT still unavailable","findings":[{"id":"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"}]}`)
+		`{"step":"feature-reviewed-2","verdict":"blocked","summary":"also reads like an approval",`+
+			`"blockers":[{"id":"REVIEW-CONTINUITY-1","failure":"still not present"}],`+
+			`"findings":[`+ids+`]}`)
 	return issueDir
 }
 
-// The analysis is read from the record: the phases, how many revisions the plan
-// took, the blocked verdicts, and the finding that came back.
-func TestAnalyseRunStatesTheRecord(t *testing.T) {
-	lines := analyseRun(fixtureRun(t), "owner/project#1")
+// A run whose route has moved on reports where it is, not what it once hit: the
+// blocked reviews are spent, so they are absent.
+func TestAnalyseRunReportsThePresent(t *testing.T) {
+	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1")
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{
 		"owner/project#1",
-		"PHASES",
-		"planned×1",
-		"plan-reviewed×2",
-		"implemented×1",
-		"approved at plan-reviewed-2 after 1 revision",
-		"IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE · 2 reviews",
-		"REVIEW-CONTINUITY-1: the prior review record is not present",
-		"routed by",
-		"handoff refused",
-		`plan-review.verdict.routing equals "approve"`,
+		"now       feature-reviewed-2",
+		`routed by plan-review.verdict.routing equals "approve"`,
+		"plan      approved at plan-reviewed-2 after 1 revision",
+		"cycle     plan-reviewed×2",
+		"5 completed · 1 stopped",
+		"implemented-1",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("analysis lacks %q:\n%s", want, joined)
 		}
 	}
-	// A blocked verdict's summary is its narrative, not its reason.
-	if strings.Contains(joined, "reads like an approval") {
-		t.Fatalf("the analysis quoted a blocked verdict's summary as its reason:\n%s", joined)
+	for _, unwanted := range []string{
+		"blocked",                // the block is spent
+		"BLOCKED",                // no section of history
+		"reads like an approval", // the summary is not the reason
+	} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("analysis reports %q, which is not the present:\n%s", unwanted, joined)
+		}
 	}
-	// A single finding is not a loop.
-	if strings.Contains(joined, "LOOP      G1") {
-		t.Fatalf("a single finding was reported as a loop:\n%s", joined)
+}
+
+// While the block is the open question — the current step was chosen by a
+// blocked verdict — the analysis states it, with its id, failure and source.
+func TestAnalyseRunReportsAnOpenBlock(t *testing.T) {
+	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1")
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{
+		`now       feature-reviewed-2`,
+		`routed by feature-review.verdict.verdict equals "blocked"`,
+		"blocked   REVIEW-CONTINUITY-1: still not present (feature-reviewed-2)",
+		"loop      REVIEW-CONTINUITY-1 · 2 reviews",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("analysis lacks %q:\n%s", want, joined)
+		}
+	}
+}
+
+// A loop that stopped appearing is answered, not repeated.
+func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
+	issueDir := fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`)
+	runDir := filepath.Join(issueDir, "logs", "20261210T000000Z-test")
+	// The newest review no longer records the finding the first one did.
+	if err := os.WriteFile(filepath.Join(runDir, "steps", "feature-reviewed-2", "feature-review.verdict"),
+		[]byte(`{"step":"feature-reviewed-2","verdict":"request_changes","findings":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(analyseRun(issueDir, "owner/project#1"), "\n")
+	if strings.Contains(joined, "loop") {
+		t.Fatalf("a finding absent from the newest review was reported as a loop:\n%s", joined)
 	}
 }
 
