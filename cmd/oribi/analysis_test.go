@@ -400,3 +400,58 @@ func TestServerLinesNameTheProcessAndItsWork(t *testing.T) {
 		t.Fatalf("a gone server = %+v", lines)
 	}
 }
+
+// A final answer with a call still open is a contradiction the record itself
+// states: the turn is done, so the call cannot be running.
+func TestTurnLinesNameAnOrphanedCall(t *testing.T) {
+	now := time.Now()
+	provider := &records.Provider{Kind: records.ProviderFinish, Common: records.Common{
+		TS: now.UTC().Format(time.RFC3339Nano)},
+		Terminal: &records.Terminal{Kind: "done", Source: "gateway"}}
+	open := &records.Tools{Tool: "api-check_run_specs", Phase: records.ToolStart, Common: records.Common{
+		TS: now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)}}
+
+	lines := turnLinesFor(provider, open)
+	if len(lines) != 2 || !lines[0].Adverse || !lines[1].Adverse {
+		t.Fatalf("a final turn with an open call = %+v", lines)
+	}
+	joined := textsOf(lines)
+	if !strings.Contains(joined, "turn      final-answer — terminal{kind:done, source:gateway}") ||
+		!strings.Contains(joined, "orphaned, not running") {
+		t.Fatalf("turn lines = %s", joined)
+	}
+
+	// A turn boundary under a call is the normal shape: the call is the work the
+	// boundary hands to the tools, and a healthy turn is not stated at all.
+	boundary := &records.Provider{Kind: records.ProviderFinish, Common: records.Common{
+		TS: now.Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)},
+		Terminal: &records.Terminal{Kind: "tool_calls", Source: "gateway"}}
+	lines = turnLinesFor(boundary, open)
+	if len(lines) != 0 {
+		t.Fatalf("a boundary turn = %+v", lines)
+	}
+
+	// A final answer older than the open call is the shape of a step still
+	// working: the call belongs to a turn that has not finished yet.
+	finalOld := &records.Provider{Kind: records.ProviderFinish, Common: records.Common{
+		TS: now.Add(-3 * time.Minute).UTC().Format(time.RFC3339Nano)},
+		Terminal: &records.Terminal{Kind: "done", Source: "gateway"}}
+	if lines = turnLinesFor(finalOld, &records.Tools{Tool: "patch", Phase: records.ToolInput, Common: records.Common{
+		TS: now.UTC().Format(time.RFC3339Nano)}}); len(lines) != 0 {
+		t.Fatalf("a call newer than the finished turn = %+v", lines)
+	}
+
+	// A turn that was cut short explains the step without any call to blame.
+	lines = turnLinesFor(&records.Provider{Kind: records.ProviderFinish,
+		Terminal: &records.Terminal{Kind: "length", Source: "provider"}}, nil)
+	if len(lines) != 1 || !lines[0].Adverse || !strings.Contains(lines[0].Text, "truncated") {
+		t.Fatalf("a truncated turn = %+v", lines)
+	}
+
+	// Ended work under a final answer is the ordinary end of a step, and says
+	// nothing.
+	lines = turnLinesFor(provider, &records.Tools{Tool: "edit", Phase: records.ToolEnd})
+	if len(lines) != 0 {
+		t.Fatalf("an ended call = %+v", lines)
+	}
+}

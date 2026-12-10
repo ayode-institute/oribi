@@ -472,12 +472,15 @@ running instance's verdict, idle time, refusal and whether a wake reached it —
 the journal can name a step the agent has already stopped inside. `call` states
 the newest tool call: its phase, how many argument characters streamed, and how
 long it has been open; a call open for minutes with no arguments is a broken
-stream, not slow work, and is marked adverse. `server` names each MCP server the
-step launched — commit, pid, CPU share and process state — so a tool that is
-listening can be told from one that is executing. `now` is the current step with
-the live verdict, or the journal's outcome when nothing is running. When a step
-stopped, its reason follows, which is what explains a run that has gone nowhere.
-A `blocked` line appears only while
+stream, not slow work, and is marked adverse. A `turn` line appears only when the
+newest finished turn explains trouble — it was truncated, it failed upstream, it
+was cancelled, or it ended with a call still open, which orphans that call — and
+stays quiet otherwise, because the newest finished turn lags the one in flight.
+`server` names each MCP server the step launched — commit, pid, CPU share and
+process state — so a tool that is listening can be told from one that is
+executing. `now` is the current step with the live verdict, or the journal's
+outcome when nothing is running. When a step stopped, its reason follows, which
+is what explains a run that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded
 none; the summary is the last resort, because it can read like an approval. A

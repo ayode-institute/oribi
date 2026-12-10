@@ -109,7 +109,8 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		at += len(live)
 		if runDir != "" {
 			if step, _, _ := lastStep(readJournal(filepath.Join(runDir, "journal.jsonl"))); step != "" {
-				extra := append(callLines(leaf), serverLines(runDir, step)...)
+				extra := append(callLines(leaf), turnLines(leaf)...)
+				extra = append(extra, serverLines(runDir, step)...)
 				lines = append(lines[:at], append(extra, lines[at:]...)...)
 			}
 		}
@@ -837,6 +838,84 @@ func callLinesFor(call *records.Tools, now time.Time) []tui.AnalysisLine {
 		lines = append(lines, marked("          "+note, bad))
 	}
 	return lines
+}
+
+// turnLines states what the newest turn ended as, and says when it ended with a
+// tool call still open: a turn that is done cannot be waiting on a tool, so the
+// open call is orphaned, not running. This is the contradiction that named the
+// wedged call for what it was before the call's age said anything.
+func turnLines(leaf *registry.Leaf) []tui.AnalysisLine {
+	if leaf == nil {
+		return nil
+	}
+	telemetry, err := leaf.CurrentTelemetry()
+	if err != nil {
+		return nil
+	}
+	return turnLinesFor(telemetry.Provider, telemetry.Tools)
+}
+
+// turnLinesFor is the pure half: the judgement of a turn and a call, so it can
+// be exercised without a leaf.
+func turnLinesFor(provider *records.Provider, call *records.Tools) []tui.AnalysisLine {
+	if provider == nil {
+		return nil
+	}
+	outcome, basis, err := records.ClassifyTurn(*provider)
+	if err != nil {
+		return nil
+	}
+	// The provider row is the newest turn that has finished, and a turn only
+	// records its finish when it ends. An open call touched after that row began a
+	// turn that has not finished, which is ordinary work in flight; an open call
+	// the finished turn passed over is the orphan.
+	orphaned := outcome == records.OutcomeFinalAnswer && callOpen(call) && endedAfter(provider, call)
+	if orphaned {
+		return []tui.AnalysisLine{
+			adverse("turn      " + string(outcome) + " — " + basis),
+			adverse("          the turn ended after this call opened, so the call is orphaned, not running"),
+		}
+	}
+	// Otherwise the turn is named only when its outcome explains trouble. The
+	// newest finished turn lags the turn in flight, so stating a healthy one
+	// would say "final answer" beside a running step and read as a contradiction
+	// the reader would have to dismiss.
+	if !turnExplainsTrouble(outcome) {
+		return nil
+	}
+	return []tui.AnalysisLine{adverse("turn      " + string(outcome) + " — " + basis)}
+}
+
+// turnExplainsTrouble reports the turn outcomes that do not continue the work.
+func turnExplainsTrouble(outcome records.Outcome) bool {
+	switch outcome {
+	case records.OutcomeTruncated, records.OutcomeProviderFailure,
+		records.OutcomeCallerCancellation, records.OutcomeUnrecognized:
+		return true
+	}
+	return false
+}
+
+// endedAfter reports that the turn's finish row is newer than the call's newest
+// row. Without both times there is nothing to compare, so it says no.
+func endedAfter(provider *records.Provider, call *records.Tools) bool {
+	if provider == nil || call == nil {
+		return false
+	}
+	turn, err := time.Parse(time.RFC3339Nano, firstNonEmpty(provider.At, provider.TS))
+	if err != nil {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, firstNonEmpty(call.At, call.TS))
+	if err != nil {
+		return false
+	}
+	return turn.After(started)
+}
+
+// callOpen reports a recorded tool call that has not ended.
+func callOpen(call *records.Tools) bool {
+	return call != nil && call.Phase != records.ToolEnd
 }
 
 // serverLines states each MCP server the step launched: the commit it was built
