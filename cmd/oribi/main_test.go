@@ -462,7 +462,7 @@ func TestHistoryLinesNameTheStepServers(t *testing.T) {
 		"inst-2": {"api-check", "infra"},
 	})
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "mcp api-check infra") {
+	if !strings.Contains(joined, "mcp  api-check  infra") {
 		t.Fatalf("the row does not name its servers:\n%s", joined)
 	}
 	if strings.Count(joined, "mcp ") != 1 {

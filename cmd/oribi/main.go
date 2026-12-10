@@ -1100,7 +1100,9 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 		// each one as a node of its own.
 		trail := ""
 		if named := servers[row.instance]; len(named) > 0 {
-			trail = "  mcp " + strings.Join(named, " ")
+			// Two cells around every name: the node mark spends one on each side
+			// of the chosen name, and the row keeps its width and its gaps.
+			trail = "  mcp  " + strings.Join(named, "  ")
 		}
 		lines = append(lines, "          "+
 			padRight(row.step, stepWidth)+"  "+

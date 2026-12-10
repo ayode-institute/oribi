@@ -1116,7 +1116,7 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 		HistoryLogs: []string{"history/inst-2.log"},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp api-check infra",
+			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp  api-check  infra",
 			"          implemented-2   implementer  inst-1  stopped shutdown",
 		},
 	}
@@ -1161,7 +1161,7 @@ func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
 		HistoryLogs: []string{"history/inst-2.log"},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check infra",
+			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp  api-check  infra",
 		},
 	}
 	model.LogNames = model.Records.Collections
