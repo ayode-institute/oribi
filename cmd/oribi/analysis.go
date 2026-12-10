@@ -12,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/tui"
@@ -100,6 +102,16 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 			at = len(lines)
 		}
 		lines = append(lines[:at], append(live, lines[at:]...)...)
+
+		// The call and the server are the two halves of "is it working or is it
+		// broken": the call states what the model asked for, the server states
+		// whether anything is doing it.
+		at += len(live)
+		runDir := newestRunDir(issueDir)
+		if step, _, _ := lastStep(readJournal(filepath.Join(runDir, "journal.jsonl"))); step != "" {
+			extra := append(callLines(leaf), serverLines(runDir, step)...)
+			lines = append(lines[:at], append(extra, lines[at:]...)...)
+		}
 	}
 	if measured, err := leaf.UsageStat(); err == nil {
 		cost := "-"
@@ -762,4 +774,157 @@ func declaredForLeaf(leaf *registry.Leaf, step string) []string {
 	servers := declaredForStep(issueDir, step)
 	mcpCache[key] = servers
 	return servers
+}
+
+// toolCallStallLimit is the point at which a call that has received no
+// arguments stops being "slow" and starts being a broken stream. It matches the
+// launcher's own watchdog.
+const toolCallStallLimit = 3 * time.Minute
+
+// callLines states the newest tool call the instance recorded: the tool, its
+// phase, how long it has been open, and how many argument characters streamed.
+// A call open for minutes with no arguments is the signature of a stream that
+// broke: the tool never received it, and the agent cannot continue past it.
+func callLines(leaf *registry.Leaf) []tui.AnalysisLine {
+	if leaf == nil {
+		return nil
+	}
+	telemetry, err := leaf.CurrentTelemetry()
+	if err != nil || telemetry.Tools == nil {
+		return nil
+	}
+	return callLinesFor(telemetry.Tools, time.Now())
+}
+
+// callLinesFor states one tool call as of now: the pure half, so the judgement
+// can be exercised without a leaf.
+func callLinesFor(call *records.Tools, now time.Time) []tui.AnalysisLine {
+	if call == nil {
+		return nil
+	}
+	at, parseErr := time.Parse(time.RFC3339Nano, firstNonEmpty(call.At, call.TS))
+	if parseErr != nil {
+		at = time.Time{}
+	}
+	open := call.Phase != records.ToolEnd
+	age := time.Duration(0)
+	if open && !at.IsZero() {
+		age = now.Sub(at)
+	}
+	head := "call      " + valueOr(call.Tool) + " · " + valueOr(string(call.Phase))
+	if call.InputCharsSoFar > 0 {
+		head += " · " + thousands(int(call.InputCharsSoFar)) + " chars"
+	}
+	if open && age > 0 {
+		head += " · open " + shortDuration(age)
+	}
+	bad := open && call.InputCharsSoFar == 0 && age >= toolCallStallLimit
+	lines := []tui.AnalysisLine{marked(head, bad)}
+	if open && call.InputCharsSoFar == 0 {
+		note := "no arguments have reached the tool"
+		if bad {
+			note = "no arguments in " + shortDuration(age) + ": the call never reached the tool"
+		}
+		lines = append(lines, marked("          "+note, bad))
+	}
+	return lines
+}
+
+// serverLines states each MCP server the step launched: the commit it was built
+// from, its process, and how much CPU it has used. A tool that is executing a
+// suite burns CPU; one that is listening does not, and the difference is what
+// tells a slow call from a lost one.
+func serverLines(runDir, step string) []tui.AnalysisLine {
+	body, err := os.ReadFile(filepath.Join(runDir, "steps", step, "mcp.json"))
+	if err != nil {
+		return nil
+	}
+	var document struct {
+		Servers []struct {
+			Name   string `json:"name"`
+			Commit string `json:"commit"`
+			PID    int    `json:"pid"`
+		} `json:"servers"`
+	}
+	if json.Unmarshal(body, &document) != nil {
+		return nil
+	}
+	var lines []tui.AnalysisLine
+	for _, server := range document.Servers {
+		label := server.Name
+		if server.Commit != "" {
+			label += "@" + server.Commit[:min(8, len(server.Commit))]
+		}
+		state, percent, ok := processUsage(server.PID)
+		switch {
+		case !ok:
+			lines = append(lines, adverse(fmt.Sprintf("server    %s · pid %d · gone", label, server.PID)))
+		default:
+			lines = append(lines, plain(fmt.Sprintf("server    %s · pid %d · cpu %.1f%% · %s", label, server.PID, percent, state)))
+		}
+	}
+	return lines
+}
+
+// processUsage reads one process's CPU share and state from /proc. The share is
+// its lifetime average, which is enough to separate a working suite from a
+// listener: a tool that is running scenarios averages over one percent, a
+// listener under it.
+func processUsage(pid int) (state string, percent float64, ok bool) {
+	if pid <= 0 {
+		return "", 0, false
+	}
+	body, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", 0, false
+	}
+	end := strings.LastIndexByte(string(body), ')')
+	if end < 0 {
+		return "", 0, false
+	}
+	fields := strings.Fields(string(body[end+1:]))
+	if len(fields) < 20 {
+		return "", 0, false
+	}
+	state = fields[0]
+	ticks, err := strconv.ParseFloat(fields[11], 64)
+	if err != nil {
+		return "", 0, false
+	}
+	startTicks, err := strconv.ParseFloat(fields[19], 64)
+	if err != nil {
+		return "", 0, false
+	}
+	uptimeBody, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return "", 0, false
+	}
+	uptimeFields := strings.Fields(string(uptimeBody))
+	if len(uptimeFields) == 0 {
+		return "", 0, false
+	}
+	uptime, err := strconv.ParseFloat(uptimeFields[0], 64)
+	if err != nil {
+		return "", 0, false
+	}
+	// Linux reports both values in USER_HZ, which is 100 on every architecture
+	// this runs on.
+	const hz = 100.0
+	elapsed := uptime - startTicks/hz
+	if elapsed < 1 {
+		// A process younger than the uptime resolution has no measurable share
+		// yet; one second keeps the figure finite without inventing work.
+		elapsed = 1
+	}
+	return state, ticks / hz / elapsed * 100, true
+}
+
+// firstNonEmpty returns the first value that is not blank.
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }

@@ -451,10 +451,10 @@ PROGRESS ANALYSIS
 
 example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
-live      idle 24m59s
-          agent declared stalled — the agent was helped and did not respond
-          wake delivered · the refusal is about the agent
-now       implemented-3 · stalled
+live      tool_input · idle 12s
+call      shell · input · 1,766 chars · open 7s
+server    api-check@c45acfd4 · pid 517002 · cpu 0.4% · sleeping
+now       implemented-3 · working
           routed by findings.disposed.outcome equals "accepted"
 tools     api-check_check_fallback_classification×8
 plan      approved at plan-reviewed-3 after 2 revisions
@@ -467,11 +467,15 @@ recent    00:41:27  implemented-2          completed
 usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
 ```
 
-It reports where the run is, not what it has been through: `live` states the
+It reports where the run is, not what it has been through. `live` states the
 running instance's verdict, idle time, refusal and whether a wake reached it —
-the journal can name a step the agent has already stopped inside — and `now` is
-the current step with that verdict, or the journal's outcome when nothing is
-running. When a step stopped, its reason follows, which is what explains a run
+the journal can name a step the agent has already stopped inside. `call` states
+the newest tool call: its phase, how many argument characters streamed, and how
+long it has been open; a call open for minutes with no arguments is a broken
+stream, not slow work, and is marked adverse. `server` names each MCP server the
+step launched — commit, pid, CPU share and process state — so a tool that is
+listening can be told from one that is executing. `now` is the current step with
+the live verdict, or the journal's outcome when nothing is running. When a step stopped, its reason follows, which is what explains a run
 that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded

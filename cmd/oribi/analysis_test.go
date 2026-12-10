@@ -9,9 +9,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/tui"
 )
@@ -328,5 +331,72 @@ func TestLiveLinesStateAStall(t *testing.T) {
 	working := liveLines(render.Instance{Verdict: "working", State: "tool_input", Idle: "0s"})
 	if len(working) != 1 || working[0].Adverse {
 		t.Fatalf("a working instance = %+v", working)
+	}
+}
+
+// A call open with no arguments is a broken stream, and the analysis says so;
+// a call that is streaming arguments or has ended is not adverse.
+func TestCallLinesSeparateABrokenStreamFromWork(t *testing.T) {
+	stalled := callLinesFor(&records.Tools{
+		Tool: "api-check_run_specs", Phase: records.ToolStart,
+		TS: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano),
+	}, time.Now())
+	joined := textsOf(stalled)
+	for _, want := range []string{"call      api-check_run_specs · start", "open 5m", "the call never reached the tool"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("stalled call lacks %q:\n%s", want, joined)
+		}
+	}
+	for _, line := range stalled {
+		if !line.Adverse {
+			t.Fatalf("a stalled call reported a line that is not adverse: %q", line.Text)
+		}
+	}
+
+	streaming := callLinesFor(&records.Tools{
+		Tool: "run_specs", Phase: records.ToolInput, InputCharsSoFar: 4200,
+		TS: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano),
+	}, time.Now())
+	if len(streaming) != 1 || streaming[0].Adverse {
+		t.Fatalf("a streaming call = %+v", streaming)
+	}
+	if !strings.Contains(streaming[0].Text, "4,200 chars") {
+		t.Fatalf("the argument count is not stated: %q", streaming[0].Text)
+	}
+
+	ended := callLinesFor(&records.Tools{Tool: "edit", Phase: records.ToolEnd,
+		TS: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}, time.Now())
+	if len(ended) != 1 || ended[0].Adverse || strings.Contains(ended[0].Text, "open ") {
+		t.Fatalf("an ended call = %+v", ended)
+	}
+}
+
+// The server line names the binary and its CPU share, and says when the process
+// is gone.
+func TestServerLinesNameTheProcessAndItsWork(t *testing.T) {
+	runDir := t.TempDir()
+	stepDir := filepath.Join(runDir, "steps", "implemented-1")
+	if err := os.MkdirAll(stepDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"servers":[{"name":"api-check","commit":"c45acfd44deadbeef","pid":` + strconv.Itoa(os.Getpid()) + `}]}`
+	if err := os.WriteFile(filepath.Join(stepDir, "mcp.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := serverLines(runDir, "implemented-1")
+	if len(lines) != 1 || lines[0].Adverse {
+		t.Fatalf("server lines = %+v", lines)
+	}
+	if !strings.Contains(lines[0].Text, "api-check@c45acfd4") || !strings.Contains(lines[0].Text, "cpu ") {
+		t.Fatalf("server line = %q", lines[0].Text)
+	}
+
+	gone := `{"servers":[{"name":"api-check","commit":"c45acfd44","pid":999999}]}`
+	if err := os.WriteFile(filepath.Join(stepDir, "mcp.json"), []byte(gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines = serverLines(runDir, "implemented-1")
+	if len(lines) != 1 || !lines[0].Adverse || !strings.Contains(lines[0].Text, "gone") {
+		t.Fatalf("a gone server = %+v", lines)
 	}
 }
