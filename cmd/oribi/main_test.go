@@ -469,3 +469,32 @@ func TestHistoryLinesNameTheStepServers(t *testing.T) {
 		t.Fatalf("a step that names none gained a server list:\n%s", joined)
 	}
 }
+
+// The MCP node is a log, not a summary: the server's own captured output is the
+// reason to walk to it, and it is read from the tail of the step's journal.
+func TestServerOutputReadsTheCapturedLines(t *testing.T) {
+	runDir := t.TempDir()
+	instance := "043911s523788Z-556837-deliverer"
+	journal := filepath.Join(runDir, "steps", "pull-request-2", "klipspringer", "raw", "host", "20261210", instance, "journal")
+	if err := os.MkdirAll(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Join([]string{
+		`{"kind":"process.output","timestamp":"2026-12-10T05:03:30Z","data":{"name":"api-check","channel":"stderr","text":"api-check: started\n"}}`,
+		`{"kind":"process.output","timestamp":"2026-12-10T05:03:31Z","data":{"name":"blesbok","channel":"stderr","text":"not this server\n"}}`,
+		`{"kind":"process.output","timestamp":"2026-12-10T05:03:32Z","data":{"name":"api-check","channel":"stdout","text":"DONE scenario 12\n"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(journal, "s000000000000.jsonl"), []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := serverOutput(runDir, "pull-request-2", instance, "api-check", 10)
+	if len(lines) != 2 {
+		t.Fatalf("output = %v", lines)
+	}
+	if !strings.Contains(lines[0], "DONE scenario 12") || !strings.Contains(lines[1], "api-check: started") {
+		t.Fatalf("output order = %v", lines)
+	}
+	if forServer := serverOutput(runDir, "pull-request-2", instance, "infra", 10); len(forServer) != 0 {
+		t.Fatalf("another server's output = %v", forServer)
+	}
+}

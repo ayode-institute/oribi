@@ -753,9 +753,10 @@ named on it is a node. Choosing the instance switches the log pane to
 `history/<instance>.log` — its identity banner, tool calls, turn summaries and
 the step's launch log, filtered from the run telemetry by that instance id.
 Choosing a server points the pane at `mcp/<instance>/<server>`, which states what
-the step declared and launched — commit, pid — and the statistics that show
-whether the process is doing anything now: state, current and average CPU share,
-bytes written and system calls.
+the step declared and launched — commit, pid — the statistics that show whether
+the process is doing anything now, and the server's own **output**: Klipspringer
+captures every process of the step, and the rows named for the server are its
+log. The cover is above it; the tail is what the node is for.
 
 The selection is in the history list, not in the strip: the strip stays the
 leaf's collections. The chosen node is marked in place, the way the strip marks a

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -757,9 +758,18 @@ func (s liveState) mcpDetail(leaf *registry.Leaf, name string) []string {
 	lines = append(lines, fmt.Sprintf("pid       %d", launched.PID))
 	stats, alive := processUsage(launched.PID)
 	if !alive {
-		return append(lines, "process   gone — the process is no longer running")
+		lines = append(lines, "process   gone — the process is no longer running")
+	} else {
+		lines = append(lines, "process   "+serverStatsText(launched.PID, stats))
 	}
-	return append(lines, "process   "+serverStatsText(launched.PID, stats))
+	// The server's own output is captured while it runs: that is the log this
+	// node exists to show, and the summary above is only its cover.
+	output := serverOutput(runDir, span.Step, instance, server, serverOutputLines)
+	if len(output) == 0 {
+		return append(lines, "", "output    (nothing captured)")
+	}
+	lines = append(lines, "", "── output ──")
+	return append(lines, output...)
 }
 
 // recordsOf renders the selected job's records: one per producer, plus the whole
@@ -1111,6 +1121,93 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 			status+trail)
 	}
 	return lines
+}
+
+// serverOutputLines bounds how much of a server's captured output the node
+// shows. The whole capture can be hundreds of thousands of lines; the pane is a
+// reader, not an archive.
+const serverOutputLines = 40
+
+// serverOutput reads the newest captured lines the step's launcher recorded for
+// one server. Klipspringer captures every process of the step — the gateway, the
+// runtime and each MCP server — as process.output rows in its own journal, and
+// the server's own name selects it. Only the tail of each segment is read: a
+// suite can print tens of thousands of lines, and the pane asks for a screenful.
+func serverOutput(runDir, step, instance, server string, limit int) []string {
+	if runDir == "" || step == "" || instance == "" || server == "" || limit <= 0 {
+		return nil
+	}
+	pattern := filepath.Join(runDir, "steps", step, "klipspringer", "raw", "*", "*", instance, "journal", "*.jsonl")
+	segments, err := filepath.Glob(pattern)
+	if err != nil || len(segments) == 0 {
+		return nil
+	}
+	sort.Strings(segments)
+	var found []string
+	for index := len(segments) - 1; index >= 0 && len(found) < limit; index-- {
+		found = append(found, tailProcessOutput(segments[index], server, limit-len(found))...)
+	}
+	// The segments were walked newest first, and so were the lines within each:
+	// the pane reads a log newest first, like every other record here.
+	return found
+}
+
+// tailProcessOutput reads the last lines of one journal segment that the named
+// process wrote. It seeks into the tail rather than parsing the file: the
+// capture of a running step is large and only its end is on screen.
+func tailProcessOutput(path, server string, limit int) []string {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil
+	}
+	const window = 256 << 10
+	offset := info.Size() - window
+	if offset < 0 {
+		offset = 0
+	}
+	if _, err = file.Seek(offset, 0); err != nil {
+		return nil
+	}
+	body, err := io.ReadAll(file)
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(string(body), "\n")
+	// A tail that starts mid-record begins with a partial line: it is dropped
+	// unless the window reached the file's start.
+	if offset > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	var found []string
+	for index := len(lines) - 1; index >= 0 && len(found) < limit; index-- {
+		raw := strings.TrimSpace(lines[index])
+		if raw == "" {
+			continue
+		}
+		var row struct {
+			Kind      string `json:"kind"`
+			Timestamp string `json:"timestamp"`
+			Data      struct {
+				Name    string `json:"name"`
+				Channel string `json:"channel"`
+				Text    string `json:"text"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(raw), &row) != nil || row.Kind != "process.output" || row.Data.Name != server {
+			continue
+		}
+		text := strings.TrimRight(row.Data.Text, "\n")
+		if text == "" {
+			continue
+		}
+		found = append(found, fmt.Sprintf("%s %-6s %s", clockOf(row.Timestamp), row.Data.Channel, text))
+	}
+	return found
 }
 
 // spanServers reads the MCP servers each instance named: the route's declaration
