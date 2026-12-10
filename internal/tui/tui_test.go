@@ -1142,11 +1142,6 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 	if model.LogName != "mcp/inst-2/infra" {
 		t.Fatalf("second node = %q", model.LogName)
 	}
-	// The strip shows the node beside the collections, marked as the choice.
-	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/infra]") {
-		t.Fatalf("strip = %q", strip)
-	}
-
 	// Left walks back to the instance, which is the history log.
 	model.key("left")
 	model.key("left")
@@ -1155,47 +1150,47 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 	}
 }
 
-// The strip is what the log pane is showing, so the arrows choose it from the
-// log pane as well: a reader reading logs should not have to leave the pane to
-// reach the node a history row names.
-func TestLogPaneArrowsReachTheHistoryRowServers(t *testing.T) {
+// The arrows act on the history row while the cursor is on it: the row is the
+// instance, then each MCP server it names, and the log pane follows the choice.
+// The strip stays the leaf's collections; the selection lives in the history
+// list, where the reader is.
+func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
 	model := treeModel()
 	model.Records = Record{
 		Collections: []string{"@interventions", "@state"},
 		HistoryLogs: []string{"history/inst-2.log"},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check",
+			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check, infra",
 		},
 	}
 	model.LogNames = model.Records.Collections
 	model.LogName = model.LogNames[0]
-	model.Focus = FocusLogs
+	model.Focus = FocusDetails
 	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
 	model.DetailCursor = 2
 
-	if choices := model.logChoices(); len(choices) != 4 || choices[2] != "history/inst-2.log" || choices[3] != "mcp/inst-2/api-check" {
-		t.Fatalf("choices = %v", choices)
-	}
-	model.key("right")
-	model.key("right")
-	if model.LogName != "history/inst-2.log" {
+	// The cursor on the row chooses its own log first, as before.
+	if !model.adoptHistoryLog() || model.LogName != "history/inst-2.log" {
 		t.Fatalf("the instance node = %q", model.LogName)
 	}
+	// Right walks to the servers; the strip is not where the choice is made.
 	model.key("right")
 	if model.LogName != "mcp/inst-2/api-check" {
-		t.Fatalf("the log pane did not reach the server: %q", model.LogName)
+		t.Fatalf("first server = %q", model.LogName)
 	}
-	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/api-check]") {
-		t.Fatalf("strip = %q", strip)
+	model.key("right")
+	if model.LogName != "mcp/inst-2/infra" {
+		t.Fatalf("second server = %q", model.LogName)
 	}
+	model.key("left")
 	model.key("left")
 	if model.LogName != "history/inst-2.log" {
-		t.Fatalf("left did not walk back to the instance: %q", model.LogName)
+		t.Fatalf("back at the instance = %q", model.LogName)
 	}
-	model.key("left")
-	if model.LogName != "@state" {
-		t.Fatalf("left did not walk back to the collections: %q", model.LogName)
+	// The strip still lists only the leaf's collections.
+	if strip := model.logStrip(120, false); strings.Contains(strip, "mcp/") || strings.Contains(strip, "history/") {
+		t.Fatalf("the strip gained a row node: %q", strip)
 	}
 }
 
