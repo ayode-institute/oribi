@@ -457,6 +457,7 @@ run       20261209T225700Z-f134b4c2964e9efa
 live      tool_input · idle 12s
 call      shell · input · 1,766 chars · open 7s
 server    api-check@c45acfd4 · pid 517002 · cpu 0.4% · sleeping
+          infra · declared, no process recorded
 now       implemented-3 · working
           routed by findings.disposed.outcome equals "accepted"
 tools     api-check_check_fallback_classification×8
@@ -482,10 +483,13 @@ was truncated, it failed upstream, it was cancelled, or it is unrecognized — a
 stays quiet otherwise: the newest
 finished turn lags the one in flight, and this gateway records an ordinary
 message end as `done` even when the message asked for a tool.
-`server` names each MCP server the step launched — commit, pid, CPU share and
-process state — so a tool that is listening can be told from one that is
-executing. `now` is the current step with the live verdict, or the journal's
-outcome when nothing is running. When a step stopped, its reason follows, which
+`server` states **every** MCP server the current step declared, read from the
+route, so the list is known from the moment the step starts and never depends on
+a record the launcher may not have written yet: a server with a launch record
+carries its commit, pid, CPU share and process state; one without says
+`declared, no process recorded`; a step that declares none says `none declared`.
+`now` is the current step with the live verdict, or the journal's outcome when
+nothing is running. When a step stopped, its reason follows, which
 is what explains a run that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded
@@ -494,7 +498,8 @@ none; the summary is the last resort, because it can read like an approval. A
 last two reviews: a reviewer that narrows a blocker keeps its id, and calling
 that a repeat would deny the work that narrowed it. `tools` names the MCP tools
 the run actually called — `none used` beside the offered servers when it called
-none — so "the tool was missing" can be told apart from "the tool was there and
+none, and absent for a step that declared nothing, which `server` has already
+said — so "the tool was missing" can be told apart from "the tool was there and
 the work was blocked elsewhere". A block that has been decided, and a finding
 that stopped appearing, are spent and are not shown. `recent` lists the steps the
 run last took, newest first. `cycle` counts every attempt, stopped ones

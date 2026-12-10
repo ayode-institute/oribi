@@ -463,3 +463,55 @@ func TestCallLinesNeedInstanceSilence(t *testing.T) {
 		t.Fatalf("a call under a silent instance = %+v", lines)
 	}
 }
+
+// The running step's servers are stated from the route the moment it starts,
+// before any process is recorded: "which servers does this step have?" must
+// have an answer even when the launcher has written nothing yet.
+func TestServerLinesStateTheDeclaration(t *testing.T) {
+	runDir := t.TempDir()
+	route := `{"steps":{"feature-reviewed":{"mcp":["api-check","infra"]},"implemented":{"mcp":[]}}}`
+	if err := os.WriteFile(filepath.Join(runDir, "route.accepted.json"), []byte(route), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := serverLines(runDir, "feature-reviewed-1")
+	joined := textsOf(lines)
+	for _, want := range []string{
+		"server    api-check · declared, no process recorded",
+		"server    infra · declared, no process recorded",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("server lines lack %q:\n%s", want, joined)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("server lines = %+v", lines)
+	}
+
+	// A step that declares nothing says so, rather than showing no block at all.
+	none := serverLines(runDir, "implemented-2")
+	if len(none) != 1 || none[0].Text != "server    none declared" {
+		t.Fatalf("a step that declares nothing = %+v", none)
+	}
+
+	// With a launch record the process is stated instead of the placeholder.
+	stepDir := filepath.Join(runDir, "steps", "feature-reviewed-1")
+	if err := os.MkdirAll(stepDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launch := `{"servers":[{"name":"api-check","commit":"c45acfd4deadbeef","pid":` + strconv.Itoa(os.Getpid()) + `}]}`
+	if err := os.WriteFile(filepath.Join(stepDir, "mcp.json"), []byte(launch), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines = serverLines(runDir, "feature-reviewed-1")
+	joined = textsOf(lines)
+	if !strings.Contains(joined, "server    api-check@c45acfd4 · pid ") ||
+		!strings.Contains(joined, "server    infra · declared, no process recorded") {
+		t.Fatalf("server lines = %s", joined)
+	}
+
+	// A route that cannot be read is not a declaration of nothing.
+	empty := t.TempDir()
+	if lines := serverLines(empty, "feature-reviewed-1"); len(lines) != 0 {
+		t.Fatalf("a run with no route = %+v", lines)
+	}
+}

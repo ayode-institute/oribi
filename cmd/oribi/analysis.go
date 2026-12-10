@@ -207,12 +207,13 @@ func analyseRunIn(issueDir, issue string) ([]tui.AnalysisLine, string) {
 	return lines, runDir
 }
 
-// routeSteps reads the MCP servers each state declared, from the run's accepted
-// route. A step's declaration is what it launches, so this is the whole list.
-func routeSteps(runDir string) map[string][]string {
+// routeDeclarations reads the MCP servers each state declared, from the run's
+// accepted route. The second value says the route was read: a route that cannot
+// be read cannot be used to say a step declares nothing.
+func routeDeclarations(runDir string) (map[string][]string, bool) {
 	body, err := os.ReadFile(filepath.Join(runDir, "route.accepted.json"))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var document struct {
 		Steps map[string]struct {
@@ -220,15 +221,37 @@ func routeSteps(runDir string) map[string][]string {
 		} `json:"steps"`
 	}
 	if json.Unmarshal(body, &document) != nil {
-		return nil
+		return nil, false
 	}
 	steps := make(map[string][]string, len(document.Steps))
 	for state, step := range document.Steps {
-		if len(step.MCP) > 0 {
-			steps[state] = step.MCP
+		steps[state] = append([]string(nil), step.MCP...)
+	}
+	return steps, true
+}
+
+// routeSteps reads the declarations that name at least one server, for the
+// history rows that state what a step launched.
+func routeSteps(runDir string) map[string][]string {
+	declarations, _ := routeDeclarations(runDir)
+	steps := make(map[string][]string, len(declarations))
+	for state, servers := range declarations {
+		if len(servers) > 0 {
+			steps[state] = servers
 		}
 	}
 	return steps
+}
+
+// declaredServers reads the servers one step declared. known says the route
+// names the step: an absent step is not the same as a step that declares none.
+func declaredServers(runDir, step string) (servers []string, known bool) {
+	declarations, ok := routeDeclarations(runDir)
+	if !ok {
+		return nil, false
+	}
+	servers, known = declarations[stateOf(step)]
+	return servers, known
 }
 
 // stateOf is the state a step id belongs to: the id carries the visit number.
@@ -282,7 +305,12 @@ func journalNamesStep(path, step string) bool {
 // that declared nothing and a step that declared a tool it never used look the
 // same in a blocker's text; they are not the same problem.
 func toolsLine(runDir, step string) (string, bool) {
-	declared := routeSteps(runDir)[stateOf(step)]
+	declared, known := declaredServers(runDir, step)
+	if !known || len(declared) == 0 {
+		// The server line states the declaration, including "none declared"; this
+		// line only has something to add when a server was offered.
+		return "", false
+	}
 	counts := map[string]int{}
 	if body, err := os.ReadFile(filepath.Join(runDir, "telemetry", "tools.jsonl")); err == nil {
 		for _, raw := range strings.Split(string(body), "\n") {
@@ -307,8 +335,6 @@ func toolsLine(runDir, step string) (string, bool) {
 	}
 	sort.Strings(used)
 	switch {
-	case len(declared) == 0:
-		return "none declared", true
 	case len(used) > 0:
 		return "declared [" + strings.Join(declared, ", ") + "] · used " + strings.Join(used, " · "), true
 	}
@@ -894,35 +920,77 @@ func turnExplainsTrouble(outcome records.Outcome) bool {
 // suite burns CPU; one that is listening does not, and the difference is what
 // tells a slow call from a lost one.
 func serverLines(runDir, step string) []tui.AnalysisLine {
+	declared, known := declaredServers(runDir, step)
+	launched := launchedServers(runDir, step)
+	var lines []tui.AnalysisLine
+	named := make(map[string]bool, len(declared))
+	for _, name := range declared {
+		named[name] = true
+		lines = append(lines, serverLine(name, launched[name]))
+	}
+	// A server that ran is stated even when the route does not name it: it was a
+	// process of this step, and leaving it out would hide work the step did.
+	extra := make([]string, 0, len(launched))
+	for name := range launched {
+		if !named[name] {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(extra)
+	for _, name := range extra {
+		lines = append(lines, serverLine(name, launched[name]))
+	}
+	if len(lines) == 0 && known {
+		// The step declared nothing. Stating it is the point: an absent block is
+		// indistinguishable from a block the reader failed to find.
+		lines = append(lines, plain("server    none declared"))
+	}
+	return lines
+}
+
+// serverLine states one server: the commit it was built from and the process
+// serving it, or that nothing was recorded for it.
+func serverLine(name string, launched *launchedServer) tui.AnalysisLine {
+	if launched == nil {
+		return plain("server    " + name + " · declared, no process recorded")
+	}
+	label := name
+	if launched.Commit != "" {
+		label += "@" + launched.Commit[:min(8, len(launched.Commit))]
+	}
+	state, percent, ok := processUsage(launched.PID)
+	if !ok {
+		return adverse(fmt.Sprintf("server    %s · pid %d · gone", label, launched.PID))
+	}
+	return plain(fmt.Sprintf("server    %s · pid %d · cpu %.1f%% · %s", label, launched.PID, percent, state))
+}
+
+// launchedServer is one server the launcher recorded for a step: the commit it
+// was built from and the process serving it.
+type launchedServer struct {
+	Name   string `json:"name"`
+	Commit string `json:"commit"`
+	PID    int    `json:"pid"`
+}
+
+// launchedServers reads the record the launcher wrote beside the declaration.
+func launchedServers(runDir, step string) map[string]*launchedServer {
 	body, err := os.ReadFile(filepath.Join(runDir, "steps", step, "mcp.json"))
 	if err != nil {
 		return nil
 	}
 	var document struct {
-		Servers []struct {
-			Name   string `json:"name"`
-			Commit string `json:"commit"`
-			PID    int    `json:"pid"`
-		} `json:"servers"`
+		Servers []launchedServer `json:"servers"`
 	}
 	if json.Unmarshal(body, &document) != nil {
 		return nil
 	}
-	var lines []tui.AnalysisLine
-	for _, server := range document.Servers {
-		label := server.Name
-		if server.Commit != "" {
-			label += "@" + server.Commit[:min(8, len(server.Commit))]
-		}
-		state, percent, ok := processUsage(server.PID)
-		switch {
-		case !ok:
-			lines = append(lines, adverse(fmt.Sprintf("server    %s · pid %d · gone", label, server.PID)))
-		default:
-			lines = append(lines, plain(fmt.Sprintf("server    %s · pid %d · cpu %.1f%% · %s", label, server.PID, percent, state)))
-		}
+	servers := make(map[string]*launchedServer, len(document.Servers))
+	for index := range document.Servers {
+		server := document.Servers[index]
+		servers[server.Name] = &server
 	}
-	return lines
+	return servers
 }
 
 // processUsage reads one process's CPU share and state from /proc. The share is
