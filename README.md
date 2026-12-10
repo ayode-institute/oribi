@@ -755,8 +755,10 @@ run telemetry by that instance id. Choosing a server points the pane at
 `mcp/<instance>/<server>`, which states what the step declared and launched —
 commit, pid — and the statistics that show whether the process is doing anything
 now: state, current and average CPU share, bytes written and system calls. The
-strip shows the node beside the collections and marks it as the choice, so the
-pane always says which node it is showing. Neither name is a collection of the
+node joins the strip beside the collections as `mcp/<server>`, marked when it is
+the choice, and the arrows reach it from the log pane as well as from the records
+pane — the strip is what the log pane is showing, so a reader reading logs does
+not have to leave the pane to choose another. Neither name is a collection of the
 leaf: they belong to the row, and another leaf's node is never carried over. A
 legacy instance whose ready row records no storage has no log to read.
 

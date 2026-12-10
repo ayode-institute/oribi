@@ -1143,7 +1143,7 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 		t.Fatalf("second node = %q", model.LogName)
 	}
 	// The strip shows the node beside the collections, marked as the choice.
-	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/inst-2/infra]") {
+	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/infra]") {
 		t.Fatalf("strip = %q", strip)
 	}
 
@@ -1152,6 +1152,42 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 	model.key("left")
 	if model.LogName != "history/inst-2.log" {
 		t.Fatalf("back at the instance = %q", model.LogName)
+	}
+}
+
+// The strip is what the log pane is showing, so the arrows choose it from the
+// log pane as well: a reader reading logs should not have to leave the pane to
+// reach the node a history row names.
+func TestLogPaneArrowsReachTheHistoryRowServers(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Collections: []string{"@interventions", "@state"},
+		HistoryLogs: []string{"history/inst-2.log"},
+		Whole: []string{
+			"history   2 instance(s), newest first",
+			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check",
+		},
+	}
+	model.LogNames = model.Records.Collections
+	model.LogName = model.LogNames[0]
+	model.Focus = FocusLogs
+	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.DetailCursor = 2
+
+	if choices := model.logChoices(); len(choices) != 3 || choices[2] != "mcp/inst-2/api-check" {
+		t.Fatalf("choices = %v", choices)
+	}
+	model.key("right")
+	model.key("right")
+	if model.LogName != "mcp/inst-2/api-check" {
+		t.Fatalf("the log pane did not reach the node: %q", model.LogName)
+	}
+	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/api-check]") {
+		t.Fatalf("strip = %q", strip)
+	}
+	model.key("left")
+	if model.LogName != "@state" {
+		t.Fatalf("left did not walk back: %q", model.LogName)
 	}
 }
 

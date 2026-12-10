@@ -121,12 +121,29 @@ func (m *Model) logTopDown() bool {
 }
 
 func (m *Model) logNameIndex() int {
-	for index, name := range m.LogNames {
+	for index, name := range m.logChoices() {
 		if name == m.LogName {
 			return index
 		}
 	}
 	return -1
+}
+
+// logChoices lists what the strip offers: the leaf's collections, then the MCP
+// servers the selected history row names. The servers belong to that row, not to
+// the leaf, so the list is built when it is read rather than stored with the
+// leaf's collections; the arrows then walk them like any other entry.
+func (m *Model) logChoices() []string {
+	names := append([]string(nil), m.LogNames...)
+	instance := m.selectedHistoryInstance()
+	servers := m.selectedHistoryServers()
+	if instance == "" {
+		return names
+	}
+	for _, server := range servers {
+		names = append(names, "mcp/"+instance+"/"+server)
+	}
+	return names
 }
 
 // adoptLogNames records the collections the leaf publishes and keeps the chosen
@@ -164,7 +181,7 @@ func (m *Model) ensureLogChoice() {
 	if m.Focus != FocusDetails || m.DetailCursor != 0 || m.logNameIndex() >= 0 || len(m.LogNames) == 0 {
 		return
 	}
-	m.LogName = m.LogNames[0]
+	m.LogName = m.logChoices()[0]
 	m.LogCursor, m.LogOffset = 0, 0
 }
 
@@ -184,7 +201,8 @@ func (m *Model) hasHistoryLog(name string) bool {
 // reader from job to job, and the position is only where that name happens to sit
 // in this leaf's list.
 func (m *Model) moveLogChoice(delta int) {
-	if len(m.LogNames) == 0 {
+	names := m.logChoices()
+	if len(names) == 0 {
 		return
 	}
 	at := m.logNameIndex()
@@ -196,10 +214,10 @@ func (m *Model) moveLogChoice(delta int) {
 	if at < 0 {
 		at = 0
 	}
-	if at >= len(m.LogNames) {
-		at = len(m.LogNames) - 1
+	if at >= len(names) {
+		at = len(names) - 1
 	}
-	m.LogName = m.LogNames[at]
+	m.LogName = names[at]
 	m.LogCursor, m.LogOffset = 0, 0
 }
 
@@ -1685,25 +1703,36 @@ func bar(text string, width int, colour bool) string {
 	return titleBarStyle + fitted + resetStyle
 }
 
+// displayLogName is how a log name reads in the strip: an MCP node names one
+// server of one instance, and the instance is stated in the pane, not in the
+// strip where it would push every collection out of view.
+func displayLogName(name string) string {
+	if !strings.HasPrefix(name, "mcp/") {
+		return name
+	}
+	parts := strings.SplitN(strings.TrimPrefix(name, "mcp/"), "/", 2)
+	if len(parts) != 2 {
+		return name
+	}
+	return "mcp/" + parts[1]
+}
+
 // logStrip is the records pane's first row: the leaf's collections, with the one
 // being shown marked. Moving the cursor along this row changes the log, so the log
 // is chosen here rather than below, and does not follow the tree line.
 func (m *Model) logStrip(width int, colour bool) string {
 	const label = "LOGS "
-	names := m.LogNames
+	names := m.logChoices()
 	chosen := m.logNameIndex()
-	if strings.HasPrefix(m.LogName, "mcp/") {
-		// The node a history row exposes is shown beside the collections, marked
-		// the same way: the strip is where this pane states what it is showing.
-		names = append(append([]string(nil), names...), m.LogName)
-		chosen = len(names) - 1
-	}
 	entries := make([]string, len(names))
 	for index, name := range names {
+		// The node's identity is the instance and the server; the strip shows the
+		// server, and the pane it selects states the instance.
+		label := displayLogName(name)
 		if index == chosen {
-			entries[index] = " [" + name + "] "
+			entries[index] = " [" + label + "] "
 		} else {
-			entries[index] = " " + name + " "
+			entries[index] = " " + label + " "
 		}
 	}
 	// Window the strip so the chosen name stays on screen: a leaf with many

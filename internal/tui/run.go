@@ -505,6 +505,11 @@ func (m *Model) key(pressed string) bool {
 			// itself is the instance, and the arrows walk to each server, whose
 			// detail the log pane then shows.
 			m.moveHistoryMCP(delta)
+		case m.Focus == FocusLogs:
+			// The strip is what the log pane is showing, so the arrows run along
+			// it here too: a reader who is reading logs should not have to leave
+			// the pane to choose another one.
+			m.moveLogChoice(delta)
 		case m.Focus == FocusTree:
 			m.setOpen(m.SelectedID(), delta > 0)
 		}
