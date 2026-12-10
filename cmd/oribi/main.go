@@ -1146,6 +1146,15 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 		}
 		lines = append(lines, detail)
 	}
+	// The servers the step launched are the other half of a tool call: a call in
+	// flight is working if the process behind it is, and lost if it is not.
+	if issueDir, ok := leaf.DerivedIssueDir(); ok && instance.Step != "" {
+		if runDir := newestRunDir(issueDir); runDir != "" {
+			for _, line := range serverLines(runDir, instance.Step) {
+				lines = append(lines, line.Text)
+			}
+		}
+	}
 	if telemetryErr == nil && telemetry.Provider != nil {
 		if outcome, basis, err := records.ClassifyTurn(*telemetry.Provider); err == nil {
 			lines = append(lines, "turn      "+string(outcome)+" — "+basis)

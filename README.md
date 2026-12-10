@@ -271,7 +271,9 @@ The tool, turn and summary detail is read from the run's local telemetry first â
 resolved through `@session.storage.logDir` or derived from the issue and
 `@state.run`. A legacy leaf with no local directory keeps reading
 `@tools`/`@provider`/`@summary`. The report states the telemetry directory it
-resolved, so a reader can see which store the detail came from.
+resolved, so a reader can see which store the detail came from. When the current
+step launched MCP servers, each one is stated with its commit, pid, CPU share
+and process state, from the record the launcher wrote beside the declaration.
 
 The umbrella relation reads from either end: a covered issue answers from the
 umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
