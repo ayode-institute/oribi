@@ -1174,20 +1174,28 @@ func TestLogPaneArrowsReachTheHistoryRowServers(t *testing.T) {
 	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
 	model.DetailCursor = 2
 
-	if choices := model.logChoices(); len(choices) != 3 || choices[2] != "mcp/inst-2/api-check" {
+	if choices := model.logChoices(); len(choices) != 4 || choices[2] != "history/inst-2.log" || choices[3] != "mcp/inst-2/api-check" {
 		t.Fatalf("choices = %v", choices)
 	}
 	model.key("right")
 	model.key("right")
+	if model.LogName != "history/inst-2.log" {
+		t.Fatalf("the instance node = %q", model.LogName)
+	}
+	model.key("right")
 	if model.LogName != "mcp/inst-2/api-check" {
-		t.Fatalf("the log pane did not reach the node: %q", model.LogName)
+		t.Fatalf("the log pane did not reach the server: %q", model.LogName)
 	}
 	if strip := model.logStrip(120, false); !strings.Contains(strip, "[mcp/api-check]") {
 		t.Fatalf("strip = %q", strip)
 	}
 	model.key("left")
+	if model.LogName != "history/inst-2.log" {
+		t.Fatalf("left did not walk back to the instance: %q", model.LogName)
+	}
+	model.key("left")
 	if model.LogName != "@state" {
-		t.Fatalf("left did not walk back: %q", model.LogName)
+		t.Fatalf("left did not walk back to the collections: %q", model.LogName)
 	}
 }
 

@@ -136,14 +136,31 @@ func (m *Model) logNameIndex() int {
 func (m *Model) logChoices() []string {
 	names := append([]string(nil), m.LogNames...)
 	instance := m.selectedHistoryInstance()
-	servers := m.selectedHistoryServers()
 	if instance == "" {
 		return names
 	}
-	for _, server := range servers {
+	// The row itself is the first node after the collections: its own log, then
+	// each server it names. The walk is one list, so the arrows move through the
+	// row the way they move through the strip.
+	if log := m.historyLogName(instance); log != "" {
+		names = append(names, log)
+	}
+	for _, server := range m.selectedHistoryServers() {
 		names = append(names, "mcp/"+instance+"/"+server)
 	}
 	return names
+}
+
+// historyLogName is the log a history instance publishes, or "" when the leaf
+// has none for it. An archivist's report is the .md form.
+func (m *Model) historyLogName(instance string) string {
+	if m.hasHistoryLog("history/" + instance + ".log") {
+		return "history/" + instance + ".log"
+	}
+	if m.hasHistoryLog("history/" + instance + ".md") {
+		return "history/" + instance + ".md"
+	}
+	return ""
 }
 
 // adoptLogNames records the collections the leaf publishes and keeps the chosen
@@ -1268,9 +1285,9 @@ func (m *Model) adoptHistoryLog() bool {
 	if instance == "" {
 		return false
 	}
-	name := "history/" + instance + ".log"
-	if m.hasHistoryLog("history/" + instance + ".md") {
-		name = "history/" + instance + ".md"
+	name := m.historyLogName(instance)
+	if name == "" {
+		return false
 	}
 	if name == m.LogName {
 		return false
