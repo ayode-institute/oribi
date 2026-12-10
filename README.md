@@ -747,21 +747,21 @@ declaration for that step, then any server the step launched that the route does
 not name. The names trail the row, so a reader looking for the step that ran a
 tool reads it there.
 
-Each history row also carries nodes, and the **left and right arrows** walk them:
-the row itself is the instance, and each server named on it is a node. Choosing
-the instance switches the log pane to `history/<instance>.log` — its identity
-banner, tool calls, turn summaries and the step's launch log, filtered from the
-run telemetry by that instance id. Choosing a server points the pane at
-`mcp/<instance>/<server>`, which states what the step declared and launched —
-commit, pid — and the statistics that show whether the process is doing anything
-now: state, current and average CPU share, bytes written and system calls. The
-node joins the strip beside the collections — the row's own log first, then each
-server as `mcp/<server>`, the choice marked — and the arrows reach them from the
-log pane as well as from the records pane: the strip is what the log pane is
-showing, so a reader reading logs does not have to leave the pane to choose
-another. Neither name is a collection of the
-leaf: they belong to the row, and another leaf's node is never carried over. A
-legacy instance whose ready row records no storage has no log to read.
+Each history row also carries nodes, and the **left and right arrows** walk them
+while the cursor is on the row: the row itself is the instance, and each server
+named on it is a node. Choosing the instance switches the log pane to
+`history/<instance>.log` — its identity banner, tool calls, turn summaries and
+the step's launch log, filtered from the run telemetry by that instance id.
+Choosing a server points the pane at `mcp/<instance>/<server>`, which states what
+the step declared and launched — commit, pid — and the statistics that show
+whether the process is doing anything now: state, current and average CPU share,
+bytes written and system calls.
+
+The selection is in the history list, not in the strip: the strip stays the
+leaf's collections, and the description column marks the chosen node under `MCP
+SERVERS` and names the keys. Neither name is a collection of the leaf; they
+belong to the row, and another leaf's node is never carried over. A legacy
+instance whose ready row records no storage has no log to read.
 
 A tool row carries the call's progress while its input streams
 (`chars=… elapsed=…`) and its outcome when it ends (`status=… duration=… in=…B
