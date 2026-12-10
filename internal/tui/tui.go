@@ -1267,6 +1267,12 @@ func (m *Model) adoptHistoryLog() bool {
 	if instance == "" {
 		return false
 	}
+	// The row is several nodes: its log is the first, and a server the reader
+	// walked to is a choice of its own. Adopting the log again here would undo
+	// the walk on the next keystroke or refresh.
+	if m.historyMCPFor == instance && m.HistoryMCP > 0 {
+		return false
+	}
 	name := "history/" + instance + ".log"
 	if m.hasHistoryLog("history/" + instance + ".md") {
 		name = "history/" + instance + ".md"

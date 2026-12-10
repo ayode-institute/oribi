@@ -2754,3 +2754,37 @@ func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 		t.Fatalf("an empty declaration is not stated:\n%s", frame)
 	}
 }
+
+// Adopting the row's log must not undo the walk: the next keystroke and the next
+// refresh both call it, and a server choice has to survive them.
+func TestRefreshKeepsTheChosenServerNode(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Collections: []string{"@interventions"},
+		HistoryLogs: []string{"history/inst-2.log"},
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          pull-request-4  deliverer  inst-2  running  mcp api-check",
+		},
+	}
+	model.LogNames = model.Records.Collections
+	model.LogName = model.LogNames[0]
+	model.Focus = FocusDetails
+	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.DetailCursor = 2
+
+	model.key("right")
+	if model.LogName != "mcp/inst-2/api-check" {
+		t.Fatalf("the server node was not chosen: %q", model.LogName)
+	}
+	// A keystroke elsewhere runs the same adoption the key loop runs.
+	model.key("down")
+	model.key("up")
+	if model.LogName != "mcp/inst-2/api-check" {
+		t.Fatalf("a keystroke undid the node choice: %q", model.LogName)
+	}
+	// And so does a refresh, which adopts the row's log for the cursor.
+	if model.adoptHistoryLog() {
+		t.Fatalf("the refresh adopted the row log over the node: %q", model.LogName)
+	}
+}
