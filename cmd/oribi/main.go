@@ -426,6 +426,9 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		instance, _ := state.instances[key]
 		return analyseIssue(state.leaves[key], key, instance.Issue)
 	}
+	model.MCPFor = func(key, step string) []string {
+		return declaredForLeaf(state.leaves[key], step)
+	}
 	model.Rows, model.ReadAt = state.rowsOf(), time.Now().UTC()
 	if state.err != nil {
 		model.Err = state.err.Error()
@@ -448,6 +451,9 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := current.instances[key]
 		return analyseIssue(current.leaves[key], key, instance.Issue)
+	}
+	model.MCPFor = func(key, step string) []string {
+		return declaredForLeaf(current.leaves[key], step)
 	}
 	refresh := func() ([]tui.Row, time.Time, string) {
 		current = readLive(root)

@@ -2622,3 +2622,64 @@ func TestHintNamesNoAnalysisKey(t *testing.T) {
 		}
 	}
 }
+
+// The analysis is a property of the tree: it shows while the cursor is there,
+// and the details column reverts to the selection while it is elsewhere.
+func TestAnalysisShowsOnlyFromTheTree(t *testing.T) {
+	model := testModel()
+	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "job"}} }
+	render := func() string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	}
+	if !strings.Contains(render(), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis is not shown with the tree focused")
+	}
+	model.Focus = FocusDetails
+	if strings.Contains(render(), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis is still shown with the records focused")
+	}
+	model.Focus = FocusTree
+	if !strings.Contains(render(), "PROGRESS ANALYSIS") {
+		t.Fatal("the analysis did not return with the tree focus")
+	}
+}
+
+// A selected history row names its step, and the details column states the MCP
+// servers that step declared.
+func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
+	model := testModel()
+	long := "           feature-reviewed-5          reviewer  003217s384394Z-66902-reviewer   running"
+	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
+	model.Records.Blesbok = model.Records.Whole
+	model.Focus = FocusDetails
+	model.MCPFor = func(key, step string) []string {
+		if step == "feature-reviewed-5" {
+			return []string{"api-check", "ops-console"}
+		}
+		return nil
+	}
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	at := -1
+	for index, line := range model.details {
+		if strings.HasPrefix(line.source, " ") && strings.Contains(line.source, "feature-reviewed-5") {
+			at = index
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatal("the fixture history row is not in the details")
+	}
+	model.DetailCursor = at + 1
+
+	frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	for _, want := range []string{"MCP SERVERS", "api-check", "ops-console"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("the details column lacks %q:\n%s", want, frame)
+		}
+	}
+
+	model.MCPFor = func(key, step string) []string { return nil }
+	if frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false); !strings.Contains(frame, "none declared") {
+		t.Fatalf("an empty declaration is not stated:\n%s", frame)
+	}
+}

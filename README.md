@@ -441,8 +441,10 @@ mark and the selection brackets — stay wherever the cursor is.
 With the tree's cursor on a job's **top-level line**, the selection details show
 a **progress analysis** of that job, read from its run record. No key is needed:
 the analysis is recomputed whenever the cursor lands on a top-level node and the
-records have been read again. A producer line under the same job keeps the
-analysis it already has; another job's line replaces it:
+records have been read again. It is shown **only while the tree holds the
+cursor**; moving to the records, logs or selection panes puts the selection
+details back, and returning to the tree brings it back. A producer line under the
+same job keeps the analysis it already has; another job's line replaces it:
 
 ```
 PROGRESS ANALYSIS
@@ -476,6 +478,10 @@ none — so "the tool was missing" can be told apart from "the tool was there an
 the work was blocked elsewhere". A block that has been decided, and a finding
 that stopped appearing, are spent and are not shown. `cycle` counts every attempt, stopped ones included: a disposition
 that was refused still spent a visit.
+
+A selected **history row** names the step it records, and the details column adds
+the MCP servers that step declared (`MCP SERVERS`, or `none declared`), read from
+the route that planned it — the same list the step launches.
 
 It states only what the record holds — nothing is inferred. **Adverse lines are
 red**: a step that stopped and the reason it gives, a block and its findings, and

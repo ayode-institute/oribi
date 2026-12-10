@@ -43,6 +43,12 @@ func fixtureRun(t *testing.T, lastRoute string, blockedIDs ...string) string {
 		journal = append(journal, `{"at":"2026-12-10T00:25:00Z","outcome":"routed","reason":`+lastRoute+`}`)
 	}
 	write(filepath.Join(runDir, "journal.jsonl"), strings.Join(journal, "\n"))
+	// The route declares the servers each state requires, which is what a step
+	// launches: the analysis reads the declaration, not a catalogue.
+	write(filepath.Join(runDir, "route.accepted.json"), `{"version":2,"steps":{`+
+		`"feature-reviewed":{"agent":"reviewer","objective":"review","mcp":["api-check"]},`+
+		`"implemented":{"agent":"implementer","objective":"build","mcp":["api-check"]},`+
+		`"disposition":{"agent":"dispatcher","objective":"dispose","mcp":["api-check"]}}}`)
 	write(filepath.Join(runDir, "steps", "plan-reviewed-1", "plan-review.verdict.json"),
 		`{"step":"plan-reviewed-1","verdict":"request_changes","findings":[{"id":"G1"}]}`)
 	write(filepath.Join(runDir, "steps", "plan-reviewed-2", "plan-review.verdict.json"),
@@ -70,7 +76,7 @@ func fixtureRun(t *testing.T, lastRoute string, blockedIDs ...string) string {
 // A run whose route has moved on reports where it is, not what it once hit: the
 // blocked reviews are spent, so they are absent.
 func TestAnalyseRunReportsThePresent(t *testing.T) {
-	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1", nil)
+	lines := analyseRun(fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`, "IMPLEMENTED1-APICHECK-MCP-UNAVAILABLE"), "owner/project#1")
 	joined := textsOf(lines)
 	for _, want := range []string{
 		"owner/project#1",
@@ -108,7 +114,7 @@ func TestAnalyseRunReportsThePresent(t *testing.T) {
 // While the block is the open question — the current step was chosen by a
 // blocked verdict — the analysis states it, with its id, failure and source.
 func TestAnalyseRunReportsAnOpenBlock(t *testing.T) {
-	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1", nil)
+	lines := analyseRun(fixtureRun(t, `"feature-review.verdict.verdict equals \"blocked\""`, "REVIEW-CONTINUITY-1"), "owner/project#1")
 	joined := textsOf(lines)
 	for _, want := range []string{
 		`now       feature-reviewed-2`,
@@ -132,7 +138,7 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 		[]byte(`{"step":"feature-reviewed-2","verdict":"request_changes","findings":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	joined := textsOf(analyseRun(issueDir, "owner/project#1", nil))
+	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
 	if strings.Contains(joined, "loop") {
 		t.Fatalf("a finding absent from the newest review was reported as a loop:\n%s", joined)
 	}
@@ -140,7 +146,7 @@ func TestAnalyseRunDropsAFinishedLoop(t *testing.T) {
 
 // An issue with no run record says so rather than rendering an empty pane.
 func TestAnalyseRunWithoutARecordSaysSo(t *testing.T) {
-	lines := analyseRun(t.TempDir(), "owner/project#1", nil)
+	lines := analyseRun(t.TempDir(), "owner/project#1")
 	if len(lines) < 2 || !strings.Contains(textsOf(lines), "no run record") {
 		t.Fatalf("analysis = %q, want a stated absence", textsOf(lines))
 	}
@@ -171,7 +177,7 @@ func TestAnalyseRunStatesWhyItStopped(t *testing.T) {
 		`{"step":"feature-reviewed-1","verdict":"blocked","summary":"reads like an approval",`+
 			`"findings":[{"id":"BVT-1","failure":"no authorized free partition was established"}]}`)
 
-	lines := analyseRun(issueDir, "owner/project#1", nil)
+	lines := analyseRun(issueDir, "owner/project#1")
 	joined := textsOf(lines)
 	for _, want := range []string{
 		"now       disposition-1 · stopped",
@@ -243,8 +249,8 @@ func TestAnalyseRunNamesTheToolsItUsed(t *testing.T) {
 	writeToolCalls(t, runDir, "api-check_list_suites", "api-check_list_suites", "api-check_list_suites",
 		"api-check_list_suites", "shell", "read")
 
-	joined := textsOf(analyseRun(issueDir, "owner/project#1", []string{"api-check", "ops-console"}))
-	if !strings.Contains(joined, "tools     api-check_list_suites×4") {
+	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
+	if !strings.Contains(joined, "tools     declared [api-check] · used api-check_list_suites×4") {
 		t.Fatalf("analysis does not name the MCP tool it used:\n%s", joined)
 	}
 	if strings.Contains(joined, "tools     shell") {
@@ -256,8 +262,8 @@ func TestAnalyseRunNamesTheToolsItUsed(t *testing.T) {
 // tool is not a missing one.
 func TestAnalyseRunStatesTheServersItWasOffered(t *testing.T) {
 	issueDir := fixtureRun(t, `"plan-review.verdict.routing equals \"approve\""`)
-	joined := textsOf(analyseRun(issueDir, "owner/project#1", []string{"api-check", "ops-console"}))
-	if !strings.Contains(joined, "tools     offered [api-check, ops-console] · none used") {
+	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
+	if !strings.Contains(joined, "tools     declared [api-check] · none used") {
 		t.Fatalf("analysis does not state the offered servers:\n%s", joined)
 	}
 }
@@ -282,7 +288,7 @@ func TestAnalyseRunDoesNotCallAChangedFindingALoop(t *testing.T) {
 	write(filepath.Join(runDir, "steps", "feature-reviewed-2", "feature-review.verdict"),
 		`{"step":"feature-reviewed-2","verdict":"blocked","findings":[{"id":"BVT-1","failure":"no free partition"}]}`)
 
-	joined := textsOf(analyseRun(issueDir, "owner/project#1", nil))
+	joined := textsOf(analyseRun(issueDir, "owner/project#1"))
 	if strings.Contains(joined, "loop") {
 		t.Fatalf("a narrowed finding was reported as a loop:\n%s", joined)
 	}

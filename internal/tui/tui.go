@@ -340,6 +340,10 @@ type Model struct {
 	// Analyse produces the deterministic progress analysis for one job. The caller
 	// holds the registry leaf; the board reads only what it is given.
 	Analyse func(key string) []AnalysisLine
+	// MCPFor names the MCP servers a step declared, given the job and the step id
+	// a history row records. The caller reads the run's route; the board only
+	// renders it.
+	MCPFor func(key, step string) []string
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
 	// lands on a top-level node and the records have been read again, so it is
@@ -740,7 +744,7 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 // analysisShown reports whether the details column is showing the analysis for
 // the selected job.
 func (m *Model) analysisShown() bool {
-	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey()
+	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() && m.Focus == FocusTree
 }
 
 // analysisColumn wraps the progress analysis into the details column. The
@@ -996,6 +1000,19 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 			lines = append(lines, wrapWords("Reading instance metrics…", width)...)
 		}
 	}
+	// A selected history row names a step, and the route that planned it says
+	// which MCP servers the step declared. The list is what the step launches,
+	// so its absence is stated rather than left blank.
+	if step := m.selectedHistoryStep(); step != "" && m.MCPFor != nil {
+		servers := m.MCPFor(m.selectedKey(), step)
+		lines = append(lines, "", "MCP SERVERS")
+		if len(servers) == 0 {
+			lines = append(lines, wrapWords("  none declared", width)...)
+		}
+		for _, server := range servers {
+			lines = append(lines, wrapWords("  "+server, width)...)
+		}
+	}
 	// A line about a role carries the purpose the run's agents configuration
 	// records for it, below the field's own gloss.
 	if role := m.selectedRole(details, label); role != "" {
@@ -1126,6 +1143,23 @@ func (m *Model) selectedHistoryInstance() string {
 		return ""
 	}
 	return fields[2]
+}
+
+// selectedHistoryStep is the step a selected history row records, or "".
+func (m *Model) selectedHistoryStep() string {
+	at := m.DetailCursor - 1
+	if at < 0 || at >= len(m.details) {
+		return ""
+	}
+	line := m.details[at]
+	if !strings.HasPrefix(line.source, " ") || m.detailLabel(m.details) != "history" {
+		return ""
+	}
+	fields := strings.Fields(line.source)
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[0]
 }
 
 // historyInstanceIsRunning reports whether the selected history row is the

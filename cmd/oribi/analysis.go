@@ -76,7 +76,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 	if !ok {
 		return nil
 	}
-	lines := analyseRun(issueDir, issue, mcpServers(leaf))
+	lines := analyseRun(issueDir, issue)
 	if measured, err := leaf.UsageStat(); err == nil {
 		cost := "-"
 		if measured.CostUSD != nil {
@@ -94,7 +94,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 // analyseRun reads one issue's run record and states what is true of it now. It
 // takes the issue directory rather than a leaf so the reading can be exercised
 // against a fixture.
-func analyseRun(issueDir, issue string, servers []string) []tui.AnalysisLine {
+func analyseRun(issueDir, issue string) []tui.AnalysisLine {
 	runDir := newestRunDir(issueDir)
 	if runDir == "" {
 		return []tui.AnalysisLine{plain(valueOr(issue)), plain(""), plain("no run record"), plain("  " + issueDir)}
@@ -123,7 +123,7 @@ func analyseRun(issueDir, issue string, servers []string) []tui.AnalysisLine {
 
 	// What the run could reach and what it used: the difference between "the tool
 	// was missing" and "the tool was there and the work was blocked elsewhere".
-	if tools, ok := toolsLine(runDir, servers); ok {
+	if tools, ok := toolsLine(runDir, step); ok {
 		lines = append(lines, plain("tools     "+tools))
 	}
 
@@ -161,47 +161,82 @@ func analyseRun(issueDir, issue string, servers []string) []tui.AnalysisLine {
 	return lines
 }
 
-// mcpServers names the MCP servers the leaf offers this run. Eland publishes
-// them as `@mcp`; the board reads the same row Klipspringer does.
-func mcpServers(leaf *registry.Leaf) []string {
-	if leaf == nil {
-		return nil
-	}
-	body, err := os.ReadFile(filepath.Join(leaf.Path, "@mcp"))
+// routeSteps reads the MCP servers each state declared, from the run's accepted
+// route. A step's declaration is what it launches, so this is the whole list.
+func routeSteps(runDir string) map[string][]string {
+	body, err := os.ReadFile(filepath.Join(runDir, "route.accepted.json"))
 	if err != nil {
 		return nil
 	}
-	for _, raw := range strings.Split(string(body), "\n") {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
+	var document struct {
+		Steps map[string]struct {
+			MCP []string `json:"mcp"`
+		} `json:"steps"`
+	}
+	if json.Unmarshal(body, &document) != nil {
+		return nil
+	}
+	steps := make(map[string][]string, len(document.Steps))
+	for state, step := range document.Steps {
+		if len(step.MCP) > 0 {
+			steps[state] = step.MCP
+		}
+	}
+	return steps
+}
+
+// stateOf is the state a step id belongs to: the id carries the visit number.
+func stateOf(step string) string {
+	if dash := strings.LastIndexByte(step, '-'); dash > 0 {
+		return step[:dash]
+	}
+	return step
+}
+
+// declaredForStep names the MCP servers a step declared, found by the run whose
+// journal recorded it: a history row may belong to a route older than the newest
+// one, and each route declares its own.
+func declaredForStep(issueDir, step string) []string {
+	if step == "" {
+		return nil
+	}
+	runs, err := os.ReadDir(filepath.Join(issueDir, "logs"))
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(runs))
+	for _, run := range runs {
+		if run.IsDir() {
+			names = append(names, run.Name())
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	for _, name := range names {
+		runDir := filepath.Join(issueDir, "logs", name)
+		if !journalNamesStep(filepath.Join(runDir, "journal.jsonl"), step) {
 			continue
 		}
-		var registry struct {
-			Servers []struct {
-				Name   string `json:"name"`
-				Health string `json:"health"`
-			} `json:"servers"`
+		if servers := routeSteps(runDir)[stateOf(step)]; len(servers) > 0 {
+			return servers
 		}
-		if json.Unmarshal([]byte(raw), &registry) != nil || len(registry.Servers) == 0 {
-			continue
-		}
-		names := make([]string, 0, len(registry.Servers))
-		for _, server := range registry.Servers {
-			if server.Name == "" || (server.Health != "" && server.Health != "ready") {
-				continue
-			}
-			names = append(names, server.Name)
-		}
-		sort.Strings(names)
-		return names
 	}
 	return nil
 }
 
-// toolsLine states which MCP tools the run actually called, and what it was
-// offered when it called none. A missing tool and an unused one look the same in
-// a blocker's text; they are not the same problem.
-func toolsLine(runDir string, servers []string) (string, bool) {
+// journalNamesStep reports whether one run recorded the step.
+func journalNamesStep(path, step string) bool {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(body), `"stepId":"`+step+`"`)
+}
+
+// toolsLine states what the step declared and what it actually called. A step
+// that declared nothing and a step that declared a tool it never used look the
+// same in a blocker's text; they are not the same problem.
+func toolsLine(runDir, step string) (string, bool) {
+	declared := routeSteps(runDir)[stateOf(step)]
 	counts := map[string]int{}
 	if body, err := os.ReadFile(filepath.Join(runDir, "telemetry", "tools.jsonl")); err == nil {
 		for _, raw := range strings.Split(string(body), "\n") {
@@ -217,7 +252,7 @@ func toolsLine(runDir string, servers []string) (string, bool) {
 		}
 	}
 	var used []string
-	for _, server := range servers {
+	for _, server := range declared {
 		for name, count := range counts {
 			if strings.HasPrefix(name, server+"_") {
 				used = append(used, fmt.Sprintf("%s×%d", name, count))
@@ -226,12 +261,12 @@ func toolsLine(runDir string, servers []string) (string, bool) {
 	}
 	sort.Strings(used)
 	switch {
+	case len(declared) == 0:
+		return "none declared", true
 	case len(used) > 0:
-		return strings.Join(used, " · "), true
-	case len(servers) > 0:
-		return "offered [" + strings.Join(servers, ", ") + "] · none used", true
+		return "declared [" + strings.Join(declared, ", ") + "] · used " + strings.Join(used, " · "), true
 	}
-	return "none offered", true
+	return "declared [" + strings.Join(declared, ", ") + "] · none used", true
 }
 
 // plain is an ordinary analysis line.
@@ -629,4 +664,27 @@ func thousands(value int) string {
 		out.WriteRune(digit)
 	}
 	return out.String()
+}
+
+// mcpCache remembers a step's declared servers: the board asks once per rendered
+// frame, and a route does not change under a finished run.
+var mcpCache = map[string][]string{}
+
+// declaredForLeaf answers the MCP servers a step declared, for the job the step
+// belongs to. The answer is cached by issue and step.
+func declaredForLeaf(leaf *registry.Leaf, step string) []string {
+	if leaf == nil || step == "" {
+		return nil
+	}
+	issueDir, ok := leaf.DerivedIssueDir()
+	if !ok {
+		return nil
+	}
+	key := issueDir + "\x00" + step
+	if servers, seen := mcpCache[key]; seen {
+		return servers
+	}
+	servers := declaredForStep(issueDir, step)
+	mcpCache[key] = servers
+	return servers
 }
