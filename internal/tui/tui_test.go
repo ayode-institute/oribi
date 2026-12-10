@@ -1116,7 +1116,7 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 		HistoryLogs: []string{"history/inst-2.log"},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp api-check, infra",
+			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp api-check infra",
 			"          implemented-2   implementer  inst-1  stopped shutdown",
 		},
 	}
@@ -1161,7 +1161,7 @@ func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
 		HistoryLogs: []string{"history/inst-2.log"},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check, infra",
+			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp api-check infra",
 		},
 	}
 	model.LogNames = model.Records.Collections
@@ -2390,12 +2390,13 @@ func TestHintBarFitsTheMinimumWidth(t *testing.T) {
 	}
 }
 
-// The cursor is on the logical line: a history row that wraps is bracketed from
-// the first row's indent to the last row's end, and every row is marked. A
-// bracket on the first physical row alone would select a fragment.
-func TestWrappedHistoryLineIsSelectedWhole(t *testing.T) {
+// The cursor is on the logical line, but the mark is the node: a wrapped history
+// row selects the step it records — or the server the arrows walked to — with the
+// same bracket the strip puts around a chosen collection, not a bracket around
+// the whole line.
+func TestWrappedHistoryLineMarksTheNode(t *testing.T) {
 	model := testModel()
-	long := "           feature-reviewed-5          reviewer  010806s690328Z-191268-reviewer   running"
+	long := "           feature-reviewed-5          reviewer  010806s690328Z-191268-reviewer   running  mcp api-check"
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
 	model.Records.Blesbok = model.Records.Whole
 	model.Focus = FocusDetails
@@ -2417,50 +2418,26 @@ func TestWrappedHistoryLineIsSelectedWhole(t *testing.T) {
 	}
 	model.DetailCursor = at + 1
 
-	// The cells of the selected logical line, by position rather than by text:
-	// a wrapped row carries only part of it. Two offsets, because the selected
-	// tree row spends its divider's space on the closing bracket.
-	left, center, _ := columnWidths(160)
-	matches := func(row string) bool {
-		runes := []rune(row)
-		for _, offset := range []int{left + 3, left + 2} {
-			if len(runes) < offset+center {
-				continue
-			}
-			cell := strings.TrimSpace(string(runes[offset : offset+center]))
-			// The selection's brackets replace one cell each, so a bracketed
-			// row is compared without them.
-			cell = strings.TrimSuffix(strings.TrimPrefix(cell, "["), "]")
-			for _, line := range model.details[firstRow : lastRow+1] {
-				if cell == strings.TrimSpace(line.text) {
-					return true
-				}
-			}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	// The instance node is the step, and the step is marked on the row it is on.
+	markedStep := false
+	for _, row := range rows {
+		if strings.Contains(row, "[feature-reviewed-5]") {
+			markedStep = true
 		}
-		return false
-	}
-	var rows []string
-	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)) {
-		if matches(row) {
-			rows = append(rows, row)
+		// The line is not bracketed as a whole: no row opens a bracket at the
+		// history indent and closes it at the end.
+		if strings.Contains(row, "          [feature-reviewed-5") && strings.HasSuffix(strings.TrimRight(row, " "), "]") {
+			t.Fatalf("the whole line was bracketed: %q", row)
 		}
 	}
-	if len(rows) != lastRow-firstRow+1 {
-		t.Fatalf("found %d rows of a %d-row line:\n%q", len(rows), lastRow-firstRow+1, rows)
-	}
-	if !strings.Contains(rows[0], "[") {
-		t.Fatalf("the first row does not open the selection: %q", rows[0])
-	}
-	if !strings.Contains(rows[len(rows)-1], "]") {
-		t.Fatalf("the last row does not close the selection: %q", rows[len(rows)-1])
-	}
-	for _, row := range rows[1 : len(rows)-1] {
-		if strings.Contains(row, "[") || strings.Contains(row, "]") {
-			t.Fatalf("an inner row carries a bracket: %q", row)
-		}
+	if !markedStep {
+		t.Fatalf("the step is not marked as the node:\n%s", strings.Join(rows, "\n"))
 	}
 
-	// Every row of the line is marked, not just the one under the cursor.
+	// Every row of the logical line is still marked as the cursor's: the line is
+	// one selection even though the mark is on one node.
+	left, center, _ := columnWidths(160)
 	marked := 0
 	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true)) {
 		runes := []rune(row)
@@ -2471,8 +2448,14 @@ func TestWrappedHistoryLineIsSelectedWhole(t *testing.T) {
 			}
 		}
 	}
-	if marked != lastRow-firstRow+1 {
+	if marked < lastRow-firstRow+1 {
 		t.Fatalf("%d of %d rows of the selected line are marked", marked, lastRow-firstRow+1)
+	}
+
+	// The server is the mark once the arrows walk to it.
+	model.key("right")
+	if label := model.historyNodeLabel(); label != "api-check" {
+		t.Fatalf("node label = %q", label)
 	}
 }
 

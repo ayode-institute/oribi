@@ -758,8 +758,10 @@ whether the process is doing anything now: state, current and average CPU share,
 bytes written and system calls.
 
 The selection is in the history list, not in the strip: the strip stays the
-leaf's collections, and the description column marks the chosen node under `MCP
-SERVERS` and names the keys. Neither name is a collection of the leaf; they
+leaf's collections. The chosen node is marked in place, the way the strip marks a
+chosen collection — `[feature-reviewed-2]` on the step for the instance node, or
+`[api-check]` on the server the arrows walked to — and the description column
+repeats it under `MCP SERVERS` and names the keys. Neither name is a collection of the leaf; they
 belong to the row, and another leaf's node is never carried over. A legacy
 instance whose ready row records no storage has no log to read.
 

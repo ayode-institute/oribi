@@ -1209,8 +1209,8 @@ func (m *Model) selectedHistoryServers() []string {
 	if cut < 0 {
 		return nil
 	}
-	names := strings.Split(strings.TrimSpace(line[cut+len("  mcp "):]), ", ")
-	if len(names) == 1 && names[0] == "" {
+	names := strings.Fields(line[cut+len("  mcp "):])
+	if len(names) == 0 {
 		return nil
 	}
 	return names
@@ -1411,6 +1411,49 @@ const (
 // on its last, so the brackets span the whole line and the columns still line
 // up. A row with no indent is left alone: there is no cell to spend on a
 // bracket without shifting the text under it.
+// historyNodeLabel is the node the history row under the cursor exposes: the
+// instance the row records, or the server the arrows walked to. It is "" when
+// the cursor is not on such a row.
+func (m *Model) historyNodeLabel() string {
+	instance := m.selectedHistoryInstance()
+	if instance == "" {
+		return ""
+	}
+	if m.historyMCPFor != instance || m.HistoryMCP == 0 {
+		// The instance node is marked on the step, its first column: the instance
+		// id is longer than the pane and would be split across rows, and the step
+		// names the same row.
+		return m.selectedHistoryStep()
+	}
+	servers := m.selectedHistoryServers()
+	if m.HistoryMCP > len(servers) {
+		return m.selectedHistoryStep()
+	}
+	return servers[m.HistoryMCP-1]
+}
+
+// markHistoryNode brackets the node's own text in one rendered row, the way the
+// strip brackets the chosen entry. A row that does not carry the node is left
+// alone, so a wrapped line shows the mark on the row the node falls in.
+func markHistoryNode(fitted, label string) string {
+	if label == "" {
+		return fitted
+	}
+	at := strings.Index(fitted, label)
+	if at == 0 || at < 0 {
+		return fitted
+	}
+	// The brackets take the cells the field already sits between, so the mark
+	// costs nothing and the row keeps its width. A label with no space beside it
+	// — the middle of a list, or a truncated row — is left unmarked rather than
+	// drawn short.
+	end := at + len(label)
+	if fitted[at-1] != ' ' || end >= len(fitted) || fitted[end] != ' ' {
+		return fitted
+	}
+	return fitted[:at-1] + "[" + label + "]" + fitted[end+1:]
+}
+
 func bracketRow(fitted string, open, close bool) string {
 	runes := []rune(fitted)
 	if len(runes) < 2 {
@@ -2606,10 +2649,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				// cursor.
 				start, end := detailSpan(details, at)
 				selected := m.DetailCursor-1 >= start && m.DetailCursor-1 <= end
-				// A line with no indent has no cell to spend on an opening
-				// bracket, so the pair is skipped rather than half-drawn.
-				if selected && historyMark && strings.HasPrefix(details[start].text, " ") {
-					record = bracketRow(record, at == start, at == end)
+				// The history cursor marks the node, the way the strip marks a
+				// chosen collection: the row's own instance when the row is the
+				// node, or the server the arrows walked to. Marking the whole line
+				// would say a line is one choice when it is several.
+				if selected && historyMark {
+					record = markHistoryNode(record, m.historyNodeLabel())
 				}
 				switch {
 				case selected && m.Focus == FocusDetails:
