@@ -689,6 +689,12 @@ func recentSteps(rows []journalRow, limit int) []journalRow {
 	if len(steps) > limit {
 		steps = steps[len(steps)-limit:]
 	}
+	// The newest step leads. An operator opening this reads what just happened
+	// first, and the rows under it are what led there; the other way round makes
+	// them scroll to the bottom of a fixed list to find the present.
+	for left, right := 0, len(steps)-1; left < right; left, right = left+1, right-1 {
+		steps[left], steps[right] = steps[right], steps[left]
+	}
 	return steps
 }
 
@@ -852,35 +858,20 @@ func turnLines(leaf *registry.Leaf) []tui.AnalysisLine {
 	if err != nil {
 		return nil
 	}
-	return turnLinesFor(telemetry.Provider, telemetry.Tools)
+	return turnLinesFor(telemetry.Provider)
 }
 
-// turnLinesFor is the pure half: the judgement of a turn and a call, so it can
-// be exercised without a leaf.
-func turnLinesFor(provider *records.Provider, call *records.Tools) []tui.AnalysisLine {
+// turnLinesFor is the pure half, so the judgement can be exercised without a
+// leaf. Only a turn that did not continue the work is stated: the newest
+// finished turn lags the one in flight, and this gateway records an ordinary
+// message end as `done` even when the message asked for a tool, so stating a
+// healthy turn would say "final answer" beside a step that is editing files.
+func turnLinesFor(provider *records.Provider) []tui.AnalysisLine {
 	if provider == nil {
 		return nil
 	}
 	outcome, basis, err := records.ClassifyTurn(*provider)
-	if err != nil {
-		return nil
-	}
-	// The provider row is the newest turn that has finished, and a turn only
-	// records its finish when it ends. An open call touched after that row began a
-	// turn that has not finished, which is ordinary work in flight; an open call
-	// the finished turn passed over is the orphan.
-	orphaned := outcome == records.OutcomeFinalAnswer && callOpen(call) && endedAfter(provider, call)
-	if orphaned {
-		return []tui.AnalysisLine{
-			adverse("turn      " + string(outcome) + " — " + basis),
-			adverse("          the turn ended after this call opened, so the call is orphaned, not running"),
-		}
-	}
-	// Otherwise the turn is named only when its outcome explains trouble. The
-	// newest finished turn lags the turn in flight, so stating a healthy one
-	// would say "final answer" beside a running step and read as a contradiction
-	// the reader would have to dismiss.
-	if !turnExplainsTrouble(outcome) {
+	if err != nil || !turnExplainsTrouble(outcome) {
 		return nil
 	}
 	return []tui.AnalysisLine{adverse("turn      " + string(outcome) + " — " + basis)}
@@ -894,28 +885,6 @@ func turnExplainsTrouble(outcome records.Outcome) bool {
 		return true
 	}
 	return false
-}
-
-// endedAfter reports that the turn's finish row is newer than the call's newest
-// row. Without both times there is nothing to compare, so it says no.
-func endedAfter(provider *records.Provider, call *records.Tools) bool {
-	if provider == nil || call == nil {
-		return false
-	}
-	turn, err := time.Parse(time.RFC3339Nano, firstNonEmpty(provider.At, provider.TS))
-	if err != nil {
-		return false
-	}
-	started, err := time.Parse(time.RFC3339Nano, firstNonEmpty(call.At, call.TS))
-	if err != nil {
-		return false
-	}
-	return turn.After(started)
-}
-
-// callOpen reports a recorded tool call that has not ended.
-func callOpen(call *records.Tools) bool {
-	return call != nil && call.Phase != records.ToolEnd
 }
 
 // serverLines states each MCP server the step launched: the commit it was built

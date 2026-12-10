@@ -464,9 +464,9 @@ plan      approved at plan-reviewed-3 after 2 revisions
 cycle     planned×3 · plan-reviewed×3 · implemented×2 ·
           feature-reviewed×2 · disposition×2
 elapsed   2h04m · 15 completed · 1 stopped
-recent    00:41:27  implemented-2          completed
+recent    01:05:06  disposition-2          completed
           01:00:40  feature-reviewed-2     completed
-          01:05:06  disposition-2          completed
+          00:41:27  implemented-2          completed
 usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
 ```
 
@@ -477,8 +477,9 @@ the newest tool call: its phase, how many argument characters streamed, and how
 long it has been open; a call open for minutes with no arguments is a broken
 stream, not slow work, and is marked adverse. A `turn` line appears only when the
 newest finished turn explains trouble — it was truncated, it failed upstream, it
-was cancelled, or it ended with a call still open, which orphans that call — and
-stays quiet otherwise, because the newest finished turn lags the one in flight.
+was cancelled, or it is unrecognized — and stays quiet otherwise: the newest
+finished turn lags the one in flight, and this gateway records an ordinary
+message end as `done` even when the message asked for a tool.
 `server` names each MCP server the step launched — commit, pid, CPU share and
 process state — so a tool that is listening can be told from one that is
 executing. `now` is the current step with the live verdict, or the journal's
@@ -493,9 +494,9 @@ that a repeat would deny the work that narrowed it. `tools` names the MCP tools
 the run actually called — `none used` beside the offered servers when it called
 none — so "the tool was missing" can be told apart from "the tool was there and
 the work was blocked elsewhere". A block that has been decided, and a finding
-that stopped appearing, are spent and are not shown. `cycle` counts every
-attempt, stopped ones included: a disposition that was refused still spent a
-visit.
+that stopped appearing, are spent and are not shown. `recent` lists the steps the
+run last took, newest first. `cycle` counts every attempt, stopped ones
+included: a disposition that was refused still spent a visit.
 
 A selected **history row** names the step it records, and the details column adds
 the MCP servers that step declared (`MCP SERVERS`, or `none declared`), read from
