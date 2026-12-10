@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/tui"
 )
 
@@ -294,5 +295,38 @@ func TestAnalyseRunDoesNotCallAChangedFindingALoop(t *testing.T) {
 	}
 	if !strings.Contains(joined, "no free partition") {
 		t.Fatalf("the current blocker is missing:\n%s", joined)
+	}
+}
+
+// The run record can name a step the agent has stopped inside: only the
+// liveness rows say so, and a stalled instance must be stated as adverse.
+func TestLiveLinesStateAStall(t *testing.T) {
+	lines := liveLines(render.Instance{
+		Verdict: "stalled", State: "idle", Idle: "24m59s",
+		Refusal:             "agent declared stalled — idle 24m59s since 03:25:57Z",
+		InterventionVerdict: "delivered", Subject: "agent",
+	})
+	if len(lines) != 3 {
+		t.Fatalf("live lines = %+v", lines)
+	}
+	joined := textsOf(lines)
+	for _, want := range []string{
+		"live      idle 24m59s",
+		"agent declared stalled",
+		"wake delivered · the refusal is about the agent",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("live lines lack %q:\n%s", want, joined)
+		}
+	}
+	for _, line := range lines {
+		if !line.Adverse {
+			t.Fatalf("a stalled instance reported a line that is not adverse: %q", line.Text)
+		}
+	}
+
+	working := liveLines(render.Instance{Verdict: "working", State: "tool_input", Idle: "0s"})
+	if len(working) != 1 || working[0].Adverse {
+		t.Fatalf("a working instance = %+v", working)
 	}
 }

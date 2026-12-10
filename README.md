@@ -451,7 +451,10 @@ PROGRESS ANALYSIS
 
 example-org/example-project#4117
 run       20261209T225700Z-f134b4c2964e9efa
-now       implemented-3 · running
+live      idle 24m59s
+          agent declared stalled — the agent was helped and did not respond
+          wake delivered · the refusal is about the agent
+now       implemented-3 · stalled
           routed by findings.disposed.outcome equals "accepted"
 tools     api-check_check_fallback_classification×8
 plan      approved at plan-reviewed-3 after 2 revisions
@@ -464,9 +467,12 @@ recent    00:41:27  implemented-2          completed
 usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
 ```
 
-It reports where the run is, not what it has been through: `now` is the current
-step, how it ended, and — when it stopped — the reason the record gives, which is
-what explains a run that has gone nowhere. A `blocked` line appears only while
+It reports where the run is, not what it has been through: `live` states the
+running instance's verdict, idle time, refusal and whether a wake reached it —
+the journal can name a step the agent has already stopped inside — and `now` is
+the current step with that verdict, or the journal's outcome when nothing is
+running. When a step stopped, its reason follows, which is what explains a run
+that has gone nowhere. A `blocked` line appears only while
 the block is the open question — the current step was chosen by a blocked
 verdict — and states the verdict's blockers, or its findings when it recorded
 none; the summary is the last resort, because it can read like an approval. A

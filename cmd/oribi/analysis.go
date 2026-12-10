@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/registry"
+	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/tui"
 )
 
@@ -68,7 +69,7 @@ type reviewRecord struct {
 // the step it is in, the decision that put it there, the plan's standing, how
 // many rounds it has taken, and — only while it is still open — the blocker.
 // Nothing here is inferred, and nothing that is over is reported.
-func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
+func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instance) []tui.AnalysisLine {
 	if leaf == nil {
 		return nil
 	}
@@ -77,6 +78,29 @@ func analyseIssue(leaf *registry.Leaf, key, issue string) []tui.AnalysisLine {
 		return nil
 	}
 	lines := analyseRun(issueDir, issue)
+	// The run record says which step it is in; only the liveness rows say whether
+	// the instance is working, stalled or dead. A step can be "running" in the
+	// journal while the agent behind it has stopped, and that is the difference a
+	// reader needs.
+	if live := liveLines(instance); len(live) > 0 {
+		// The journal says which step it is in; the liveness row says what the
+		// instance behind it is doing. When both are known, the now line carries
+		// the live verdict, because "running" beside "stalled" is a contradiction
+		// the reader has to resolve themselves.
+		if at := nowLine(lines); at >= 0 {
+			head := lines[at].Text
+			if cut := strings.Index(head, " · "); cut > 0 {
+				head = head[:cut]
+			}
+			head += " · " + instance.Verdict
+			lines[at] = marked(head, instance.Verdict != "working")
+		}
+		at := 2
+		if at > len(lines) {
+			at = len(lines)
+		}
+		lines = append(lines[:at], append(live, lines[at:]...)...)
+	}
 	if measured, err := leaf.UsageStat(); err == nil {
 		cost := "-"
 		if measured.CostUSD != nil {
@@ -267,6 +291,57 @@ func toolsLine(runDir, step string) (string, bool) {
 		return "declared [" + strings.Join(declared, ", ") + "] · used " + strings.Join(used, " · "), true
 	}
 	return "declared [" + strings.Join(declared, ", ") + "] · none used", true
+}
+
+// liveLines states what the running instance is doing now: its verdict, how long
+// it has been idle, and — when it is not working — the refusal and whether help
+// reached it. A stalled instance is the fact the run record cannot show.
+func liveLines(instance render.Instance) []tui.AnalysisLine {
+	if strings.TrimSpace(instance.Verdict) == "" {
+		return nil
+	}
+	bad := instance.Verdict != "working"
+	parts := make([]string, 0, 2)
+	if state := strings.TrimSpace(instance.State); state != "" && state != "idle" {
+		parts = append(parts, state)
+	}
+	if idle := strings.TrimSpace(instance.Idle); idle != "" {
+		parts = append(parts, "idle "+idle)
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "no liveness detail")
+	}
+	headline := "live      " + strings.Join(parts, " · ")
+	lines := []tui.AnalysisLine{lineFor(headline, bad)}
+	if refusal := strings.TrimSpace(instance.Refusal); refusal != "" {
+		lines = append(lines, marked("          "+trim(refusal, 220), bad))
+	}
+	if lines[0].Adverse && instance.InterventionVerdict != "" {
+		note := "wake " + instance.InterventionVerdict
+		if instance.Subject != "" {
+			note += " · the refusal is about the " + instance.Subject
+		}
+		lines = append(lines, marked("          "+note, bad))
+	}
+	return lines
+}
+
+// nowLine is the index of the analysis line that names the current step, or -1.
+func nowLine(lines []tui.AnalysisLine) int {
+	for index, line := range lines {
+		if strings.HasPrefix(line.Text, "now       ") {
+			return index
+		}
+	}
+	return -1
+}
+
+// marked is a line that is adverse only when the circumstance it reports is.
+func marked(text string, bad bool) tui.AnalysisLine {
+	if bad {
+		return adverse(text)
+	}
+	return plain(text)
 }
 
 // plain is an ordinary analysis line.

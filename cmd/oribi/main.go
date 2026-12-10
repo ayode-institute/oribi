@@ -424,7 +424,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 	state := readLive(root)
 	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := state.instances[key]
-		return analyseIssue(state.leaves[key], key, instance.Issue)
+		return analyseIssue(state.leaves[key], key, instance.Issue, instance)
 	}
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(state.leaves[key], step)
@@ -450,7 +450,7 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	model := &tui.Model{Root: root.Path()}
 	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := current.instances[key]
-		return analyseIssue(current.leaves[key], key, instance.Issue)
+		return analyseIssue(current.leaves[key], key, instance.Issue, instance)
 	}
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(current.leaves[key], step)
