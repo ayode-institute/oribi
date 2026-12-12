@@ -638,7 +638,7 @@ reads `Unavailable`, never `0%`.
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node while the tree holds the cursor |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
-| `f` | start or stop **follow** in the records or log pane: while the cursor is on the newest line, a new line takes the cursor with it |
+| `f` | start or stop **follow** in the records or log pane: starting it takes the newest line, and while the cursor is on that line a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
 | `r` | re-read the registry now |
 | `q` | quit |
@@ -671,12 +671,14 @@ The cursor **stays on the line it is on** when a read brings new lines. It is he
 by the line's content, not by its index, so a job that appears above the selection
 or a row that lands at the top of a log does not carry the cursor off to a
 different line. Two panes can **follow** instead: in the records or the log pane,
-`f` starts follow, and a new line then takes the cursor with it — but only while
-the cursor is already on the newest line. Moving the cursor off that line stops
-follow, so a reader who scrolls back is never dragged forward again. A following
-pane's cursor is drawn **black on bright yellow** rather than black on white, and
-the control legend reads `f)ollow=on`, so a pane that will move on its own is
-never mistaken for one that will stay where it is.
+`f` starts follow, takes the newest line, and lets a new line carry the cursor
+with it. Starting the mode has to take the line — the records cursor rests on the
+`LOGS` strip, which is not a record, so a mode that waited for the cursor to
+arrive on its own would look like it did nothing at all. Moving the cursor off
+that line stops follow, so a reader who scrolls back is never dragged forward
+again. A following pane's cursor is drawn **black on bright yellow** rather than
+black on white, and the control legend reads `f)ollow=on`, so a pane that will
+move on its own is never mistaken for one that will stay where it is.
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
