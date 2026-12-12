@@ -533,26 +533,19 @@ func (m *Model) key(pressed string) bool {
 			m.fold(m.SelectedID())
 		}
 	case "follow":
-		// Follow is the records and log panes' own mode: it asks the pane to keep
-		// the cursor on the newest line as rows arrive. The tree has no newest
-		// line to follow, and the selection details follow the centre cursor.
-		//
-		// Asking for the mode also takes the newest line. The records cursor starts
-		// on the log strip, which is not a record line, so a mode that waited for
-		// the cursor to arrive on its own would look broken from the pane's own
-		// starting position — the reader would set it, see nothing change, and
-		// conclude it does nothing. Taking the line is what makes follow mean
-		// something at the moment it is asked for.
+		// Follow is the records and log panes' own mode, and it is offered only on
+		// the newest line. The mode exists to keep the cursor where new lines
+		// arrive; asked for anywhere else it could only do nothing or move a reader
+		// who did not ask to move, and both read as a broken key. The legend names
+		// it in the same place, so the key is never offered where it would not work.
 		switch m.Focus {
 		case FocusDetails:
-			m.FollowDetails = !m.FollowDetails
-			if m.FollowDetails {
-				m.setDetailLineCursor(m.detailNewestRow())
+			if m.detailAtNewest() {
+				m.FollowDetails = !m.FollowDetails
 			}
 		case FocusLogs:
-			m.FollowLogs = !m.FollowLogs
-			if m.FollowLogs {
-				m.moveLogCursor(m.logNewestCursor() - m.LogCursor)
+			if m.logAtNewest() {
+				m.FollowLogs = !m.FollowLogs
 			}
 		}
 	case "home":

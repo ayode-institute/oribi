@@ -2949,17 +2949,27 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // wherever the cursor is.
 func (m *Model) hintBar() string {
 	const legends = "·=no sample · [brackets]=selection"
-	// The two panes that can follow name the key and whether it is on, so a pane
-	// that will move on its own says so in words as well as in the highlight.
-	follow := "f)ollow"
-	if (m.Focus == FocusDetails && m.FollowDetails) || (m.Focus == FocusLogs && m.FollowLogs) {
-		follow = "f)ollow=on"
+	// Follow is named only where it works: the newest line of the pane holding the
+	// cursor. A key that would do nothing is not offered, so its absence is the
+	// signal that the cursor is not on the newest entry.
+	follow := ""
+	switch {
+	case m.Focus == FocusDetails && m.detailAtNewest():
+		follow = " · f)ollow"
+		if m.FollowDetails {
+			follow = " · f)ollow=on"
+		}
+	case m.Focus == FocusLogs && m.logAtNewest():
+		follow = " · f)ollow"
+		if m.FollowLogs {
+			follow = " · f)ollow=on"
+		}
 	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · " + follow + " · Tab→selection · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection · r refresh · q quit"
 	case FocusLogs:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · " + follow + " · Tab→details · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details · r refresh · q quit"
 	case FocusSelection:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
 	}
