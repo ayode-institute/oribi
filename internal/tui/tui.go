@@ -84,6 +84,10 @@ const (
 	// selectionStyle is the stable selection mark (the brackets): bright white
 	// text, readable while the cursor is in another pane.
 	selectionStyle = "\x1b[97m"
+	// followStyle is the cursor of a pane that follows its newest line: black on
+	// a bright-yellow background instead of the white one. A following pane moves
+	// on its own, so it must not look like a pane that will stay where it is.
+	followStyle = "\x1b[30;103m"
 	// adverseStyle marks a circumstance that needs the reader: a stop, a block,
 	// a finding that keeps coming back. It is a colour, so --no-color drops it
 	// and the words carry the meaning alone.
@@ -376,6 +380,12 @@ type Model struct {
 	DetailOffset    int
 	SelectionOffset int
 	SelectionCursor int
+	// selectionText is the selection details column as last drawn, stripped of
+	// its styling, and selectionTextFor the centre selection it described. A read
+	// that leaves the centre selection alone still changes the text under the
+	// cursor, so the column is anchored on its own lines while the identity holds.
+	selectionText    []string
+	selectionTextFor string
 	// HistoryMCP is the node the cursor's history row exposes: 0 is the instance
 	// itself, 1..n the MCP servers the row names. historyMCPFor remembers whose
 	// row the index belongs to, so a move to another row starts at the instance.
@@ -385,6 +395,20 @@ type Model struct {
 	// DetailCursor is the line of the details pane the cursor is on. Exactly one
 	// pane shows a cursor, and it is the one with focus.
 	DetailCursor int
+	// FollowLogs and FollowDetails follow the newest line of their pane. The mode
+	// moves the cursor only while the cursor is already on the newest line, and a
+	// move off that line clears it, so a reader who scrolls back is never dragged
+	// forward again.
+	FollowLogs    bool
+	FollowDetails bool
+	// detailAnchor and detailAnchorLabel name the records line the cursor was on
+	// when a read replaced the record, and followDetailNewest asks for the newest
+	// line instead. The wrapped rows are rebuilt on every frame, so the anchor is
+	// the source line rather than a row index, and Render resolves it once the new
+	// wrapping is known.
+	detailAnchor       string
+	detailAnchorLabel  string
+	followDetailNewest bool
 	// paneRows is how many body rows the last frame had, so a cursor move can keep
 	// itself visible without a render.
 	paneRows int
@@ -1950,6 +1974,80 @@ func (m *Model) moveDetailPage(delta int) {
 // setDetailCursor places the pane's cursor and scrolls to keep it visible.
 func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor) }
 
+// detailAtNewest reports whether the cursor is on the records line new rows
+// arrive on: the last logical line of the record.
+func (m *Model) detailAtNewest() bool {
+	if len(m.details) == 0 || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
+		return false
+	}
+	_, end := detailSpan(m.details, m.DetailCursor-1)
+	return end == len(m.details)-1
+}
+
+// setDetailLineCursor puts the cursor at the start of the logical line that
+// contains row, scrolled into view. A wrapped line is one step however many rows
+// it occupies, so the cursor always lands on a line's first row.
+func (m *Model) setDetailLineCursor(row int) {
+	if len(m.details) == 0 {
+		m.DetailCursor, m.DetailOffset = 0, 0
+		return
+	}
+	if row < 0 {
+		row = 0
+	}
+	if row >= len(m.details) {
+		row = len(m.details) - 1
+	}
+	start, _ := detailSpan(m.details, row)
+	if want := start + 1; want != m.DetailCursor {
+		m.setDetailCursor(want)
+	}
+	m.scrollDetailLineIntoView(start)
+}
+
+// adoptRecords replaces the pane's record, remembering the line the cursor is on
+// so the next frame can put the cursor back on it. The wrapped rows do not exist
+// until Render rebuilds them, so the anchor is the source line and Render
+// resolves it.
+func (m *Model) adoptRecords(record Record, key string) {
+	m.Records, m.RecordKey = record, key
+	m.followDetailNewest = m.FollowDetails && m.detailAtNewest()
+	m.detailAnchor, m.detailAnchorLabel = "", ""
+	if m.followDetailNewest || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
+		return
+	}
+	row := m.details[m.DetailCursor-1]
+	m.detailAnchor, m.detailAnchorLabel = row.source, row.label
+}
+
+// resolveDetailAnchor puts the cursor back on the anchored records line once
+// Render has rebuilt the wrapped rows, or moves it to the newest line a following
+// pane asked for. An anchor the new record no longer carries leaves the cursor to
+// the ordinary clamp.
+func (m *Model) resolveDetailAnchor() {
+	following := m.followDetailNewest
+	m.followDetailNewest = false
+	anchor, label := m.detailAnchor, m.detailAnchorLabel
+	m.detailAnchor, m.detailAnchorLabel = "", ""
+	switch {
+	case len(m.details) == 0:
+		m.DetailCursor, m.DetailOffset = 0, 0
+	case following:
+		m.setDetailLineCursor(len(m.details) - 1)
+	case anchor != "":
+		for at, row := range m.details {
+			if row.source != anchor {
+				continue
+			}
+			if label != "" && row.label != label {
+				continue
+			}
+			m.setDetailLineCursor(at)
+			return
+		}
+	}
+}
+
 // selectionPage is how many lines a page key moves the selection details pane.
 func (m *Model) selectionPage() int {
 	if m.selectionRows <= 0 {
@@ -2054,6 +2152,100 @@ func (m *Model) moveLogCursor(delta int) {
 
 // setLogCursor places the log cursor and scrolls to keep it visible.
 func (m *Model) setLogCursor(at int) { m.moveLogCursor(at - m.LogCursor) }
+
+// logDataIndex is the row of Log the cursor is on.
+func (m *Model) logDataIndex() int {
+	if m.logTopDown() {
+		return m.LogCursor
+	}
+	return len(m.Log) - 1 - m.LogCursor
+}
+
+// setLogDataIndex places the cursor on a row of Log and keeps it visible.
+func (m *Model) setLogDataIndex(at int) {
+	if len(m.Log) == 0 {
+		m.LogCursor, m.LogOffset = 0, 0
+		return
+	}
+	if at < 0 {
+		at = 0
+	}
+	if at >= len(m.Log) {
+		at = len(m.Log) - 1
+	}
+	target := at
+	if !m.logTopDown() {
+		target = len(m.Log) - 1 - at
+	}
+	if target != m.LogCursor {
+		m.moveLogCursor(target - m.LogCursor)
+		return
+	}
+	m.moveLogCursor(0)
+}
+
+// logNewestCursor is the cursor coordinate of the line new rows arrive on: the
+// newest row for a history, and the last row for a report read in file order.
+func (m *Model) logNewestCursor() int {
+	if m.logTopDown() {
+		return len(m.Log) - 1
+	}
+	return 0
+}
+
+// logAtNewest reports whether the cursor is on the line new rows arrive on.
+func (m *Model) logAtNewest() bool {
+	return len(m.Log) > 0 && m.LogCursor == m.logNewestCursor()
+}
+
+// adoptLog replaces the pane's rows without moving the cursor off the line it is
+// reading. A following pane whose cursor was on the newest line takes the new
+// newest line instead; a line the new rows no longer carry leaves the cursor on
+// the clamp, because inventing a neighbour would be a second opinion about what
+// the reader was reading.
+func (m *Model) adoptLog(lines []string) {
+	anchor, hadAnchor, oldIndex := "", false, 0
+	if len(m.Log) > 0 && m.LogCursor >= 0 && m.LogCursor < len(m.Log) {
+		oldIndex = m.logDataIndex()
+		anchor, hadAnchor = m.Log[oldIndex], true
+	}
+	following := m.FollowLogs && m.logAtNewest()
+	m.Log = lines
+	switch {
+	case len(m.Log) == 0:
+		m.LogCursor, m.LogOffset = 0, 0
+	case following:
+		m.moveLogCursor(m.logNewestCursor() - m.LogCursor)
+	case hadAnchor:
+		if at := indexOfLineNear(m.Log, anchor, oldIndex); at >= 0 {
+			m.setLogDataIndex(at)
+			return
+		}
+		m.setLogDataIndex(m.logDataIndex())
+	default:
+		m.setLogDataIndex(m.logDataIndex())
+	}
+}
+
+// indexOfLineNear finds want in lines, preferring the occurrence closest to near.
+// A collection may repeat a line, so the nearest match keeps the cursor on the row
+// it was reading instead of on an identical one further away.
+func indexOfLineNear(lines []string, want string, near int) int {
+	best, bestDistance := -1, 0
+	for at, text := range lines {
+		if text != want {
+			continue
+		}
+		distance := at - near
+		if distance < 0 {
+			distance = -distance
+		}
+		if best < 0 || distance < bestDistance {
+			best, bestDistance = at, distance
+		}
+	}
+	return best
+}
 
 // SelectedID returns the node a fold would act on.
 func (m *Model) SelectedID() string {
@@ -2463,7 +2655,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if detailRows < 1 {
 		detailRows = 1
 	}
+	// Keep the tree cursor on the node it is on. The rows are rebuilt every frame,
+	// and a job that appeared above the selection would otherwise take the index
+	// and move the cursor to a different line.
+	selectedID := m.SelectedID()
 	m.entries = m.flatten(left, now)
+	m.restoreSelected(selectedID)
 	// The records pane's first row is the log strip, so its record lines have one
 	// row fewer than the pane.
 	m.paneRows = detailRows - 1
@@ -2485,6 +2682,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	m.details = details
 	m.detailLines = len(details)
+	m.resolveDetailAnchor()
 	m.trackChanges(details)
 	maxDetail := len(details) - m.paneRows
 	if maxDetail < 0 {
@@ -2526,6 +2724,15 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	// When it outgrows the body it gets a scrollbar in its last cell, so the
 	// content is wrapped one narrower to make room for the bar.
 	selectionWidth := right
+	// The column describes the centre selection, and a read can add lines to that
+	// description. While the centre selection itself has not changed, hold the
+	// cursor on its own line: anchoring on an index would carry the reader to a
+	// different field when a line appears above it.
+	identity := m.selectionIdentity()
+	selectionAnchor := ""
+	if identity == m.selectionTextFor && m.SelectionCursor >= 0 && m.SelectionCursor < len(m.selectionText) {
+		selectionAnchor = m.selectionText[m.SelectionCursor]
+	}
 	selection := m.detailsColumn(selectionWidth, now, colour)
 	selectionScrollbar := len(selection) > rows
 	if selectionScrollbar {
@@ -2540,6 +2747,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.SelectionCursor < 0 {
 		m.SelectionCursor = 0
 	}
+	if selectionAnchor != "" {
+		if at := indexInStripped(selection, selectionAnchor, m.SelectionCursor); at >= 0 {
+			m.setSelectionCursor(at)
+		}
+	}
+	m.selectionText, m.selectionTextFor = strippedLines(selection), identity
 	m.ensureSelectionCursor()
 	selectionBarStart, selectionBarSize := 0, 0
 	if selectionScrollbar {
@@ -2625,7 +2838,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				// The cursor is one surface: the line drops the jq palette, because
 				// colours inside an inverse line made the highlight look ragged
 				// rather than selected.
-				centerText = style(line(text, center), selectStyle, colour)
+				centerText = style(line(text, center), m.logCursorStyle(), colour)
 			case text == noRowsText:
 				centerText = line(text, center)
 			default:
@@ -2664,7 +2877,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				}
 				switch {
 				case selected && m.Focus == FocusDetails:
-					record = style(record, selectStyle, colour)
+					record = style(record, m.detailCursorStyle(), colour)
 				case selected && historyMark:
 					record = style(record, selectionStyle, colour)
 				case m.marks.detail[details[at].label]:
@@ -2713,11 +2926,17 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // wherever the cursor is.
 func (m *Model) hintBar() string {
 	const legends = "·=no sample · [brackets]=selection"
+	// The two panes that can follow name the key and whether it is on, so a pane
+	// that will move on its own says so in words as well as in the highlight.
+	follow := "f)ollow"
+	if (m.Focus == FocusDetails && m.FollowDetails) || (m.Focus == FocusLogs && m.FollowLogs) {
+		follow = "f)ollow=on"
+	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · " + follow + " · Tab→selection · r refresh · q quit"
 	case FocusLogs:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · Tab→details · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends · " + follow + " · Tab→details · r refresh · q quit"
 	case FocusSelection:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
 	}
@@ -2747,6 +2966,66 @@ func (m *Model) selectedBlock() (root, end int) {
 }
 
 // reconcile keeps the selection and the tree scroll inside the visible window.
+// strippedLines is lines with every escape sequence removed, so the selection
+// column can be anchored on what it says rather than on how it is coloured.
+func strippedLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for at, text := range lines {
+		out[at] = textwidth.StripANSI(text)
+	}
+	return out
+}
+
+// indexInStripped finds want in lines ignoring their styling, preferring the
+// occurrence closest to near.
+func indexInStripped(lines []string, want string, near int) int {
+	best, bestDistance := -1, 0
+	for at, text := range lines {
+		if textwidth.StripANSI(text) != want {
+			continue
+		}
+		distance := at - near
+		if distance < 0 {
+			distance = -distance
+		}
+		if best < 0 || distance < bestDistance {
+			best, bestDistance = at, distance
+		}
+	}
+	return best
+}
+
+// restoreSelected puts the tree cursor back on id after the rows were rebuilt.
+// A node the new rows no longer carry leaves the cursor to reconcile's clamp.
+func (m *Model) restoreSelected(id string) {
+	if id == "" {
+		return
+	}
+	for at := range m.entries {
+		if m.entries[at].id == id {
+			m.Selected = at
+			return
+		}
+	}
+}
+
+// detailCursorStyle is the cursor escape for the records pane: bright yellow while
+// the pane follows its newest line, and the ordinary white cursor otherwise.
+func (m *Model) detailCursorStyle() string {
+	if m.FollowDetails && m.detailAtNewest() {
+		return followStyle
+	}
+	return selectStyle
+}
+
+// logCursorStyle is the same for the log pane.
+func (m *Model) logCursorStyle() string {
+	if m.FollowLogs && m.logAtNewest() {
+		return followStyle
+	}
+	return selectStyle
+}
+
 func (m *Model) reconcile(rows int) {
 	if len(m.entries) == 0 {
 		m.Selected, m.TreeOffset = 0, 0

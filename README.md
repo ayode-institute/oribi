@@ -437,9 +437,10 @@ ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTE
 
 The last row is the **control legend**, and it follows the cursor: every pane
 names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tree,
-`←/→ log` only in the log strip and the records pane's first row, and the `Tab`
-direction names the pane it reaches. The two non-key legends — the no-sample
-mark and the selection brackets — stay wherever the cursor is.
+`←/→ log` only in the log strip and the records pane's first row, `f)ollow` only
+in the records and log panes, and the `Tab` direction names the pane it reaches.
+The two non-key legends — the no-sample mark and the selection brackets — stay
+wherever the cursor is.
 
 With the tree's cursor on a job's **top-level line**, the selection details show
 a **progress analysis** of that job, read from its run record. No key is needed:
@@ -636,7 +637,8 @@ reads `Unavailable`, never `0%`.
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node while the tree holds the cursor |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
-| `Tab` (or `f`) / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
+| `f` | start or stop **follow** in the records or log pane: while the cursor is on the newest line, a new line takes the cursor with it |
+| `Tab` / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
 | `r` | re-read the registry now |
 | `q` | quit |
 
@@ -663,6 +665,17 @@ disappears is not marked, and the cursor's inverse wins over the bold.
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks
 what the arrow keys will act on.
+
+The cursor **stays on the line it is on** when a read brings new lines. It is held
+by the line's content, not by its index, so a job that appears above the selection
+or a row that lands at the top of a log does not carry the cursor off to a
+different line. Two panes can **follow** instead: in the records or the log pane,
+`f` starts follow, and a new line then takes the cursor with it — but only while
+the cursor is already on the newest line. Moving the cursor off that line stops
+follow, so a reader who scrolls back is never dragged forward again. A following
+pane's cursor is drawn **black on bright yellow** rather than black on white, and
+the control legend reads `f)ollow=on`, so a pane that will move on its own is
+never mistaken for one that will stay where it is.
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping

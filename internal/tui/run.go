@@ -274,7 +274,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				logWanted = ""
 			}
 			if msg.id == model.SelectedKey()+"\x00"+model.LogName {
-				model.Log = msg.lines
+				model.adoptLog(msg.lines)
 				model.LogPending = false
 			}
 		case msg := <-journalReads:
@@ -302,7 +302,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				wanted = ""
 			}
 			if msg.key == model.SelectedKey() {
-				model.Records, model.RecordKey = msg.record, msg.key
+				model.adoptRecords(msg.record, msg.key)
 				model.RecordAt = time.Now()
 				model.RecordPending = false
 				// A history log belongs to a row of this record. If the selection moved
@@ -527,6 +527,16 @@ func (m *Model) key(pressed string) bool {
 		if m.Focus == FocusTree {
 			m.fold(m.SelectedID())
 		}
+	case "follow":
+		// Follow is the records and log panes' own mode: it asks the pane to keep
+		// the cursor on the newest line as rows arrive. The tree has no newest
+		// line to follow, and the selection details follow the centre cursor.
+		switch m.Focus {
+		case FocusDetails:
+			m.FollowDetails = !m.FollowDetails
+		case FocusLogs:
+			m.FollowLogs = !m.FollowLogs
+		}
 	case "home":
 		switch m.Focus {
 		case FocusDetails:
@@ -551,12 +561,33 @@ func (m *Model) key(pressed string) bool {
 			m.Selected = len(m.entries) - 1
 		}
 	}
+	// Moving the cursor off the newest line cancels follow: the reader asked to
+	// stay where they were, and a pane that dragged them forward afterwards would
+	// undo the move they just made. A key that cannot move a line cursor leaves the
+	// mode alone, including the `f` that just set it.
+	if movesCursor(pressed) {
+		if m.Focus == FocusDetails && m.FollowDetails && !m.detailAtNewest() {
+			m.FollowDetails = false
+		}
+		if m.Focus == FocusLogs && m.FollowLogs && !m.logAtNewest() {
+			m.FollowLogs = false
+		}
+	}
 	// A new centre selection is new detail text; start it at the top rather
 	// than keeping a scroll position from a different line.
 	if m.selectionIdentity() != before {
 		m.SelectionCursor, m.SelectionOffset = 0, 0
 	}
 	return true
+}
+
+// movesCursor reports whether a key can move the pane's line cursor.
+func movesCursor(pressed string) bool {
+	switch pressed {
+	case "up", "down", "page-up", "page-down", "home", "end":
+		return true
+	}
+	return false
 }
 
 // readKeys decodes the escape sequences this view understands. Anything else is
@@ -637,7 +668,7 @@ func readKeys(input io.Reader, output chan<- string) {
 		case ' ':
 			output <- "toggle"
 		case 'f', 'F':
-			output <- "focus"
+			output <- "follow"
 		}
 	}
 }

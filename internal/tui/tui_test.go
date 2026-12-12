@@ -736,8 +736,8 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"space", " ", "toggle"},
 		{"tab", "\t", "tab"},
 		{"shift tab", "\x1b[Z", "back-tab"},
-		{"f", "f", "focus"},
-		{"F", "F", "focus"},
+		{"f", "f", "follow"},
+		{"F", "F", "follow"},
 		{"q", "q", "quit"},
 		{"j", "j", "down"},
 		{"k", "k", "up"},
@@ -2786,5 +2786,220 @@ func TestRefreshKeepsTheChosenServerNode(t *testing.T) {
 	// And so does a refresh, which adopts the row's log for the cursor.
 	if model.adoptHistoryLog() {
 		t.Fatalf("the refresh adopted the row log over the node: %q", model.LogName)
+	}
+}
+
+// TestNewLogRowsLeaveTheCursorOnItsLine pins the default: a log read does not
+// move the cursor off the row being read. The cursor is held by the row's
+// content, not by its distance from the newest row.
+func TestNewLogRowsLeaveTheCursorOnItsLine(t *testing.T) {
+	model := treeModel()
+	model.Log = []string{"one", "two", "three"} // oldest first
+	model.LogCursor = 1                         // "two"
+	model.adoptLog([]string{"one", "two", "three", "four"})
+	if got := model.Log[model.logDataIndex()]; got != "two" {
+		t.Fatalf("cursor is on %q, want the row it was reading (%q)", got, "two")
+	}
+}
+
+// TestFollowLogsMovesTheCursorToTheNewestLine pins the mode: while the cursor is
+// on the newest row and follow is on, a new row takes the cursor with it.
+func TestFollowLogsMovesTheCursorToTheNewestLine(t *testing.T) {
+	model := treeModel()
+	model.Log = []string{"one", "two"}
+	model.LogCursor = 0 // newest
+	model.FollowLogs = true
+	model.adoptLog([]string{"one", "two", "three"})
+	if got := model.Log[model.logDataIndex()]; got != "three" {
+		t.Fatalf("cursor is on %q, want the newest row", got)
+	}
+}
+
+// TestFollowLogsDoesNotDragACursorThatWasNotOnTheNewestRow pins the limit of the
+// mode: follow never moves a cursor that was reading an older row.
+func TestFollowLogsDoesNotDragACursorThatWasNotOnTheNewestRow(t *testing.T) {
+	model := treeModel()
+	model.Log = []string{"one", "two", "three"}
+	model.LogCursor = 2 // oldest: "one"
+	model.FollowLogs = true
+	model.adoptLog([]string{"one", "two", "three", "four"})
+	if got := model.Log[model.logDataIndex()]; got != "one" {
+		t.Fatalf("cursor is on %q, want the row it was reading (%q)", got, "one")
+	}
+}
+
+// TestMovingOffTheNewestLineCancelsFollow pins that scrolling back is the cancel:
+// a pane must not drag a reader forward after they moved.
+func TestMovingOffTheNewestLineCancelsFollow(t *testing.T) {
+	model := treeModel()
+	model.Focus = FocusLogs
+	model.Log = []string{"one", "two", "three"}
+	model.LogCursor = 0
+	model.FollowLogs = true
+	model.key("down")
+	if model.FollowLogs {
+		t.Fatal("moving off the newest row left follow on")
+	}
+}
+
+// TestFollowKeyTogglesOnlyThePaneHoldingTheCursor pins that `f` acts on the pane
+// under the cursor and not on the other one.
+func TestFollowKeyTogglesOnlyThePaneHoldingTheCursor(t *testing.T) {
+	model := treeModel()
+	model.Log = []string{"one"}
+	model.Focus = FocusLogs
+	model.key("follow")
+	if !model.FollowLogs || model.FollowDetails {
+		t.Fatalf("f on the log pane set logs=%v details=%v, want only the log", model.FollowLogs, model.FollowDetails)
+	}
+	model.key("follow")
+	if model.FollowLogs {
+		t.Fatal("a second f did not stop follow")
+	}
+	model.Focus = FocusDetails
+	model.key("follow")
+	if !model.FollowDetails || model.FollowLogs {
+		t.Fatalf("f on the records pane set details=%v logs=%v, want only the records", model.FollowDetails, model.FollowLogs)
+	}
+}
+
+// TestFollowIsBrightYellowAndThePlainCursorIsWhite pins the whole visible
+// difference between a pane that follows and one that does not.
+func TestFollowIsBrightYellowAndThePlainCursorIsWhite(t *testing.T) {
+	model := treeModel()
+	model.LogNames = []string{"@liveness"}
+	model.LogName = "@liveness"
+	model.Log = []string{"older-row", "newest-row"} // oldest first
+	model.Focus = FocusLogs
+	model.LogCursor = 0
+	rowWith := func(rows []string, want string) string {
+		for _, row := range rows {
+			if strings.Contains(row, want) {
+				return row
+			}
+		}
+		return ""
+	}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	model.FollowLogs = true
+	row := rowWith(render(), "newest-row")
+	if !strings.Contains(row, followStyle) {
+		t.Fatalf("cursor row = %q, want the follow style", row)
+	}
+	if strings.Contains(row, selectStyle) {
+		t.Fatalf("cursor row = %q, a following pane must not use the plain cursor", row)
+	}
+	model.FollowLogs = false
+	row = rowWith(render(), "newest-row")
+	if !strings.Contains(row, selectStyle) {
+		t.Fatalf("cursor row = %q, want the plain cursor when not following", row)
+	}
+	if strings.Contains(row, followStyle) {
+		t.Fatalf("cursor row = %q, the follow style is still applied", row)
+	}
+}
+
+// TestFollowDetailsMovesTheCursorToTheNewestRecordLine pins the mode on the
+// records pane: the newest line is the last one, and follow takes it.
+func TestFollowDetailsMovesTheCursorToTheNewestRecordLine(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	render()
+	model.setDetailLineCursor(len(model.details) - 1)
+	if !model.detailAtNewest() {
+		t.Fatalf("cursor is not on the newest records line: cursor %d of %d rows", model.DetailCursor, len(model.details))
+	}
+	model.FollowDetails = true
+	model.adoptRecords(Record{Whole: []string{"alpha", "beta", "gamma"}}, "job-1")
+	render()
+	if got := model.details[model.DetailCursor-1].source; got != "gamma" {
+		t.Fatalf("cursor is on %q, want the newest line (%q)", got, "gamma")
+	}
+}
+
+// TestANewRecordLeavesTheRecordsCursorOnItsLine pins the default on the records
+// pane: a read that puts a line ABOVE the cursor does not move the cursor to a
+// different line. Appending alone would not prove it, because an index that does
+// not shift still lands on the same text.
+func TestANewRecordLeavesTheRecordsCursorOnItsLine(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	render()
+	model.setDetailLineCursor(1)
+	before := model.details[model.DetailCursor-1].source
+	if before != "beta" {
+		t.Fatalf("cursor starts on %q, want %q", before, "beta")
+	}
+	model.adoptRecords(Record{Whole: []string{"landed-above", "alpha", "beta"}}, "job-1")
+	render()
+	if got := model.details[model.DetailCursor-1].source; got != before {
+		t.Fatalf("cursor moved from %q to %q after a read inserted a line above it", before, got)
+	}
+}
+
+// TestANewJobAboveTheSelectionLeavesTheTreeCursorOnItsNode pins the tree half:
+// the cursor is held by the node, not by the row index.
+func TestANewJobAboveTheSelectionLeavesTheTreeCursorOnItsNode(t *testing.T) {
+	model := treeModel()
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	render()
+	want := "blesbok:job-1"
+	for at := range model.entries {
+		if model.entries[at].id == want {
+			model.Selected = at
+		}
+	}
+	model.Rows = append([]Row{{
+		Key: "job-0", Verdict: "working", Idle: "0s", State: "thinking",
+		Children: []Node{{
+			ID: "hartebeest:job-0", Producer: ProducerHartebeest, Label: "Hartebeest  o/p#0",
+			Children: []Node{{
+				ID: "blesbok:job-0", Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
+			}},
+		}},
+	}}, model.Rows...)
+	render()
+	if model.Selected < 0 || model.Selected >= len(model.entries) {
+		t.Fatalf("tree cursor is out of range: %d of %d", model.Selected, len(model.entries))
+	}
+	if got := model.entries[model.Selected].id; got != want {
+		t.Fatalf("tree cursor is on %q, want %q", got, want)
+	}
+}
+
+// TestSelectionDetailsAreAnchoredByTextNotIndex pins the selection column's
+// anchor: it is found by what the line says, with its styling ignored, and the
+// occurrence nearest the old position wins when a line repeats.
+func TestSelectionDetailsAreAnchoredByTextNotIndex(t *testing.T) {
+	lines := []string{
+		redStyle + "verdict" + resetStyle,
+		boldStyle + "state" + resetStyle,
+		"model",
+		"state",
+	}
+	if got := indexInStripped(lines, "state", 1); got != 1 {
+		t.Fatalf("indexInStripped(state) = %d, want the nearest occurrence at 1", got)
+	}
+	if got := indexInStripped(lines, "state", 4); got != 3 {
+		t.Fatalf("indexInStripped(state, near 4) = %d, want 3", got)
+	}
+	if got := indexInStripped(lines, "absent", 0); got != -1 {
+		t.Fatalf("indexInStripped(absent) = %d, want -1", got)
+	}
+	stripped := strippedLines(lines)
+	if stripped[0] != "verdict" || stripped[1] != "state" {
+		t.Fatalf("strippedLines = %q, want the text without escapes", stripped)
 	}
 }
