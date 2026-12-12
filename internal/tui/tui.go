@@ -1974,14 +1974,37 @@ func (m *Model) moveDetailPage(delta int) {
 // setDetailCursor places the pane's cursor and scrolls to keep it visible.
 func (m *Model) setDetailCursor(at int) { m.moveDetailCursor(at - m.DetailCursor) }
 
-// detailAtNewest reports whether the cursor is on the records line new rows
-// arrive on: the last logical line of the record.
+// detailNewestRow is the row of the records pane that new content lands on.
+//
+// A record's own fields grow at the end, so its newest row is the last line. A
+// history does not: it is written newest first, so a new instance appears at the
+// TOP of its table, and the newest entry is the first row under the heading. The
+// heading carries the `history` label and its rows are indented, which is how the
+// render tells them apart.
+func (m *Model) detailNewestRow() int {
+	if len(m.details) == 0 {
+		return -1
+	}
+	for at, row := range m.details {
+		if row.label != "history" {
+			continue
+		}
+		if at+1 < len(m.details) && strings.HasPrefix(m.details[at+1].source, " ") {
+			return at + 1
+		}
+		return at
+	}
+	return len(m.details) - 1
+}
+
+// detailAtNewest reports whether the cursor is on the row new content lands on.
 func (m *Model) detailAtNewest() bool {
-	if len(m.details) == 0 || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
+	newest := m.detailNewestRow()
+	if newest < 0 || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
 		return false
 	}
-	_, end := detailSpan(m.details, m.DetailCursor-1)
-	return end == len(m.details)-1
+	start, end := detailSpan(m.details, m.DetailCursor-1)
+	return newest >= start && newest <= end
 }
 
 // setDetailLineCursor puts the cursor at the start of the logical line that
@@ -2033,7 +2056,7 @@ func (m *Model) resolveDetailAnchor() {
 	case len(m.details) == 0:
 		m.DetailCursor, m.DetailOffset = 0, 0
 	case following:
-		m.setDetailLineCursor(len(m.details) - 1)
+		m.setDetailLineCursor(m.detailNewestRow())
 	case anchor != "":
 		for at, row := range m.details {
 			if row.source != anchor {
