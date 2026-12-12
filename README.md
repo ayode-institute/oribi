@@ -674,11 +674,14 @@ different line. Two panes can **follow** instead: in the records or the log pane
 `f` starts follow, takes the newest line, and lets a new line carry the cursor
 with it. Starting the mode has to take the line — the records cursor rests on the
 `LOGS` strip, which is not a record, so a mode that waited for the cursor to
-arrive on its own would look like it did nothing at all. Moving the cursor off
-that line stops follow, so a reader who scrolls back is never dragged forward
-again. A following pane's cursor is drawn **black on bright yellow** rather than
-black on white, and the control legend reads `f)ollow=on`, so a pane that will
-move on its own is never mistaken for one that will stay where it is.
+arrive on its own would look like it did nothing at all. In a record's **history**
+the newest entry is the first row under its heading, because the history is
+written newest first; everywhere else the newest line is the record's last line.
+Moving the cursor off that line stops follow, so a reader who scrolls back is
+never dragged forward again. A following pane's cursor is drawn **black on bright
+yellow** rather than black on white, and the control legend reads `f)ollow=on`, so
+a pane that will move on its own is never mistaken for one that will stay where
+it is.
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping

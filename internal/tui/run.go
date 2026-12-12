@@ -547,7 +547,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusDetails:
 			m.FollowDetails = !m.FollowDetails
 			if m.FollowDetails {
-				m.setDetailLineCursor(len(m.details) - 1)
+				m.setDetailLineCursor(m.detailNewestRow())
 			}
 		case FocusLogs:
 			m.FollowLogs = !m.FollowLogs

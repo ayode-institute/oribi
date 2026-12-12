@@ -3086,3 +3086,91 @@ func TestFollowFromAnOlderRowTakesTheNewestRow(t *testing.T) {
 		t.Fatalf("cursor is on %q, want the newest row (%q)", got, "three")
 	}
 }
+
+// historyRecord is a records pane carrying a history table, newest entry first,
+// the way historyLines writes it.
+func historyRecord() Record {
+	return Record{Whole: []string{
+		"verdict   working",
+		"history   3 instance(s), newest first",
+		"          planned-1  planner  inst-1  running",
+		"          fixing-2   fixer    inst-2  stopped shutdown",
+		"          fixing-1   fixer    inst-3  stopped shutdown",
+	}}
+}
+
+// TestFollowStayOnTheNewestHistoryEntry reproduces the report: the records pane
+// lists a history newest first, so the newest entry is the FIRST row under the
+// heading. Pressing f on it must keep the cursor there, not carry it to the
+// bottom of the table, which is the oldest entry.
+func TestFollowStayOnTheNewestHistoryEntry(t *testing.T) {
+	model := treeModel()
+	model.Records = historyRecord()
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	render()
+	newest := -1
+	for at, row := range model.details {
+		if strings.Contains(row.source, "planned-1") {
+			newest = at
+		}
+	}
+	if newest < 0 {
+		t.Fatal("the newest entry is not in the record")
+	}
+	model.setDetailLineCursor(newest)
+	model.key("follow")
+	if !model.FollowDetails {
+		t.Fatal("f did not enable follow on the records pane")
+	}
+	if at := model.DetailCursor - 1; at < 0 || at >= len(model.details) ||
+		!strings.Contains(model.details[at].source, "planned-1") {
+		t.Fatalf("cursor moved to %q, want it to stay on the newest history entry",
+			model.details[max(at, 0)].source)
+	}
+}
+
+// TestFollowTakesANewHistoryEntryAtTheTop pins the follow itself on a history: a
+// new instance lands at the top of the table, and the cursor goes with it.
+func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
+	model := treeModel()
+	model.Records = historyRecord()
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	render()
+	for at, row := range model.details {
+		if strings.Contains(row.source, "planned-1") {
+			model.setDetailLineCursor(at)
+		}
+	}
+	if !model.detailAtNewest() {
+		t.Fatal("the newest history entry was not recognised as the newest row")
+	}
+	model.FollowDetails = true
+	model.adoptRecords(Record{Whole: []string{
+		"verdict   working",
+		"history   4 instance(s), newest first",
+		"          planned-2  planner  inst-4  running",
+		"          planned-1  planner  inst-1  stopped shutdown",
+		"          fixing-2   fixer    inst-2  stopped shutdown",
+		"          fixing-1   fixer    inst-3  stopped shutdown",
+	}}, "job-1")
+	rows := render()
+	at := model.DetailCursor - 1
+	if at < 0 || at >= len(model.details) || !strings.Contains(model.details[at].source, "planned-2") {
+		t.Fatalf("cursor is on row %d, want the new top entry (planned-2)", at)
+	}
+	row := ""
+	for _, candidate := range rows {
+		if strings.Contains(candidate, "planned-2") {
+			row = candidate
+		}
+	}
+	if !strings.Contains(row, followStyle) {
+		t.Fatalf("new top entry = %q, want the follow style", row)
+	}
+}
