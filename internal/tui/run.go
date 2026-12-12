@@ -435,6 +435,11 @@ const cpuPrimeDelay = 200 * time.Millisecond
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {
 	before := m.selectionIdentity()
+	// Follow's cancel rule is "moved off the line", not "is not on the line": a
+	// cursor that was already away from the newest line has not moved off it, and
+	// pressing f there must not cancel the mode the same keystroke just set.
+	wasDetailNewest := m.Focus == FocusDetails && m.detailAtNewest()
+	wasLogNewest := m.Focus == FocusLogs && m.logAtNewest()
 	switch pressed {
 	case "quit":
 		return false
@@ -531,11 +536,24 @@ func (m *Model) key(pressed string) bool {
 		// Follow is the records and log panes' own mode: it asks the pane to keep
 		// the cursor on the newest line as rows arrive. The tree has no newest
 		// line to follow, and the selection details follow the centre cursor.
+		//
+		// Asking for the mode also takes the newest line. The records cursor starts
+		// on the log strip, which is not a record line, so a mode that waited for
+		// the cursor to arrive on its own would look broken from the pane's own
+		// starting position — the reader would set it, see nothing change, and
+		// conclude it does nothing. Taking the line is what makes follow mean
+		// something at the moment it is asked for.
 		switch m.Focus {
 		case FocusDetails:
 			m.FollowDetails = !m.FollowDetails
+			if m.FollowDetails {
+				m.setDetailLineCursor(len(m.details) - 1)
+			}
 		case FocusLogs:
 			m.FollowLogs = !m.FollowLogs
+			if m.FollowLogs {
+				m.moveLogCursor(m.logNewestCursor() - m.LogCursor)
+			}
 		}
 	case "home":
 		switch m.Focus {
@@ -563,13 +581,14 @@ func (m *Model) key(pressed string) bool {
 	}
 	// Moving the cursor off the newest line cancels follow: the reader asked to
 	// stay where they were, and a pane that dragged them forward afterwards would
-	// undo the move they just made. A key that cannot move a line cursor leaves the
-	// mode alone, including the `f` that just set it.
+	// undo the move they just made. Only a move that leaves the line cancels it —
+	// a cursor that was already elsewhere has not moved off it. A key that cannot
+	// move a line cursor leaves the mode alone, including the `f` that set it.
 	if movesCursor(pressed) {
-		if m.Focus == FocusDetails && m.FollowDetails && !m.detailAtNewest() {
+		if wasDetailNewest && m.FollowDetails && !m.detailAtNewest() {
 			m.FollowDetails = false
 		}
-		if m.Focus == FocusLogs && m.FollowLogs && !m.logAtNewest() {
+		if wasLogNewest && m.FollowLogs && !m.logAtNewest() {
 			m.FollowLogs = false
 		}
 	}

@@ -3003,3 +3003,86 @@ func TestSelectionDetailsAreAnchoredByTextNotIndex(t *testing.T) {
 		t.Fatalf("strippedLines = %q, want the text without escapes", stripped)
 	}
 }
+
+// TestFollowFromTheRecordsStripFollowsTheNewestLine reproduces what a reader
+// does: Tab into the records pane, press f, and expect the pane to follow. The
+// cursor starts on the log strip, which is not a record line, so the mode has to
+// put it on the newest line to be meaningful at all.
+func TestFollowFromTheRecordsStripFollowsTheNewestLine(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	render()
+	if model.DetailCursor != 0 {
+		t.Fatalf("cursor starts at %d, want the strip (0)", model.DetailCursor)
+	}
+	model.key("follow")
+	if !model.FollowDetails {
+		t.Fatal("f did not enable follow on the records pane")
+	}
+	model.adoptRecords(Record{Whole: []string{"alpha", "beta", "gamma"}}, "job-1")
+	rows := render()
+	if got := model.details[model.DetailCursor-1].source; got != "gamma" {
+		t.Fatalf("cursor is on %q, want the newest line (%q)", got, "gamma")
+	}
+	row := ""
+	for _, candidate := range rows {
+		if strings.Contains(candidate, "gamma") {
+			row = candidate
+		}
+	}
+	if !strings.Contains(row, followStyle) {
+		t.Fatalf("newest row = %q, want the follow style", row)
+	}
+}
+
+// TestFollowOnTheRecordsPaneIsBrightYellow pins the records half of the colour:
+// a following records cursor is black on bright yellow, not black on white.
+func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
+	model.Focus = FocusDetails
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	render()
+	model.setDetailLineCursor(len(model.details) - 1)
+	model.FollowDetails = true
+	rows := render()
+	row := ""
+	for _, candidate := range rows {
+		if strings.Contains(candidate, "beta") {
+			row = candidate
+		}
+	}
+	if row == "" {
+		t.Fatal("the newest record line is not on screen")
+	}
+	if !strings.Contains(row, followStyle) {
+		t.Fatalf("newest row = %q, want the follow style", row)
+	}
+	if strings.Contains(row, selectStyle) {
+		t.Fatalf("newest row = %q, a following pane must not use the plain cursor", row)
+	}
+}
+
+// TestFollowFromAnOlderRowTakesTheNewestRow pins the other half of asking for
+// follow: the mode means "stay at the live end", so it cannot leave the cursor on
+// an older row. The log cursor normally starts on the newest row, so the jump
+// matters only after a reader has scrolled back.
+func TestFollowFromAnOlderRowTakesTheNewestRow(t *testing.T) {
+	model := treeModel()
+	model.Focus = FocusLogs
+	model.Log = []string{"one", "two", "three"} // oldest first
+	model.LogCursor = 2                         // reading the oldest row
+	model.key("follow")
+	if !model.FollowLogs {
+		t.Fatal("f did not enable follow on the log pane")
+	}
+	if got := model.Log[model.logDataIndex()]; got != "three" {
+		t.Fatalf("cursor is on %q, want the newest row (%q)", got, "three")
+	}
+}
