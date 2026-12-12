@@ -2856,7 +2856,10 @@ func TestFollowKeyTogglesOnlyThePaneHoldingTheCursor(t *testing.T) {
 	if model.FollowLogs {
 		t.Fatal("a second f did not stop follow")
 	}
+	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.setDetailLineCursor(model.detailNewestRow())
 	model.key("follow")
 	if !model.FollowDetails || model.FollowLogs {
 		t.Fatalf("f on the records pane set details=%v logs=%v, want only the records", model.FollowDetails, model.FollowLogs)
@@ -3004,41 +3007,6 @@ func TestSelectionDetailsAreAnchoredByTextNotIndex(t *testing.T) {
 	}
 }
 
-// TestFollowFromTheRecordsStripFollowsTheNewestLine reproduces what a reader
-// does: Tab into the records pane, press f, and expect the pane to follow. The
-// cursor starts on the log strip, which is not a record line, so the mode has to
-// put it on the newest line to be meaningful at all.
-func TestFollowFromTheRecordsStripFollowsTheNewestLine(t *testing.T) {
-	model := treeModel()
-	model.Records = Record{Whole: []string{"alpha", "beta"}}
-	model.Focus = FocusDetails
-	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	}
-	render()
-	if model.DetailCursor != 0 {
-		t.Fatalf("cursor starts at %d, want the strip (0)", model.DetailCursor)
-	}
-	model.key("follow")
-	if !model.FollowDetails {
-		t.Fatal("f did not enable follow on the records pane")
-	}
-	model.adoptRecords(Record{Whole: []string{"alpha", "beta", "gamma"}}, "job-1")
-	rows := render()
-	if got := model.details[model.DetailCursor-1].source; got != "gamma" {
-		t.Fatalf("cursor is on %q, want the newest line (%q)", got, "gamma")
-	}
-	row := ""
-	for _, candidate := range rows {
-		if strings.Contains(candidate, "gamma") {
-			row = candidate
-		}
-	}
-	if !strings.Contains(row, followStyle) {
-		t.Fatalf("newest row = %q, want the follow style", row)
-	}
-}
-
 // TestFollowOnTheRecordsPaneIsBrightYellow pins the records half of the colour:
 // a following records cursor is black on bright yellow, not black on white.
 func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
@@ -3066,24 +3034,6 @@ func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
 	}
 	if strings.Contains(row, selectStyle) {
 		t.Fatalf("newest row = %q, a following pane must not use the plain cursor", row)
-	}
-}
-
-// TestFollowFromAnOlderRowTakesTheNewestRow pins the other half of asking for
-// follow: the mode means "stay at the live end", so it cannot leave the cursor on
-// an older row. The log cursor normally starts on the newest row, so the jump
-// matters only after a reader has scrolled back.
-func TestFollowFromAnOlderRowTakesTheNewestRow(t *testing.T) {
-	model := treeModel()
-	model.Focus = FocusLogs
-	model.Log = []string{"one", "two", "three"} // oldest first
-	model.LogCursor = 2                         // reading the oldest row
-	model.key("follow")
-	if !model.FollowLogs {
-		t.Fatal("f did not enable follow on the log pane")
-	}
-	if got := model.Log[model.logDataIndex()]; got != "three" {
-		t.Fatalf("cursor is on %q, want the newest row (%q)", got, "three")
 	}
 }
 
@@ -3172,5 +3122,69 @@ func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
 	}
 	if !strings.Contains(row, followStyle) {
 		t.Fatalf("new top entry = %q, want the follow style", row)
+	}
+}
+
+// TestFollowIsOfferedOnlyOnTheNewestRow pins the rule the key has to obey: f acts
+// only on the newest row, and the legend names it only there. A key that would do
+// nothing is not offered, so its absence is the signal that the cursor is not on
+// the newest entry.
+func TestFollowIsOfferedOnlyOnTheNewestRow(t *testing.T) {
+	model := treeModel()
+	model.Records = historyRecord()
+	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	// The strip is not a record row at all.
+	model.setDetailCursor(0)
+	model.key("follow")
+	if model.FollowDetails {
+		t.Fatal("f enabled follow with the cursor on the log strip")
+	}
+	if bar := model.hintBar(); strings.Contains(bar, "f)ollow") {
+		t.Fatalf("legend = %q, want no follow key off the newest row", bar)
+	}
+
+	// An older history entry is not the newest row either.
+	oldest := -1
+	for at, row := range model.details {
+		if strings.Contains(row.source, "fixing-1") {
+			oldest = at
+		}
+	}
+	model.setDetailLineCursor(oldest)
+	model.key("follow")
+	if model.FollowDetails {
+		t.Fatal("f enabled follow on an older history entry")
+	}
+	if bar := model.hintBar(); strings.Contains(bar, "f)ollow") {
+		t.Fatalf("legend = %q, want no follow key on an older entry", bar)
+	}
+
+	// On the newest entry it is offered, and it works.
+	model.setDetailLineCursor(model.detailNewestRow())
+	if bar := model.hintBar(); !strings.Contains(bar, "f)ollow") {
+		t.Fatalf("legend = %q, want the follow key on the newest entry", bar)
+	}
+	model.key("follow")
+	if !model.FollowDetails {
+		t.Fatal("f did not enable follow on the newest entry")
+	}
+	if bar := model.hintBar(); !strings.Contains(bar, "f)ollow=on") {
+		t.Fatalf("legend = %q, want f)ollow=on", bar)
+	}
+
+	// The log pane follows the same rule.
+	model.Focus = FocusLogs
+	model.Log = []string{"one", "two", "three"}
+	model.LogCursor = 1 // an older row
+	model.key("follow")
+	if model.FollowLogs {
+		t.Fatal("f enabled follow on an older log row")
+	}
+	model.LogCursor = 0 // the newest row
+	model.key("follow")
+	if !model.FollowLogs {
+		t.Fatal("f did not enable follow on the newest log row")
 	}
 }
