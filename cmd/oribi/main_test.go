@@ -250,11 +250,11 @@ func TestHistoryLinesAlignEveryRow(t *testing.T) {
 	if agentColumn < 0 || outcomeColumn < 0 {
 		t.Fatalf("row = %q", lines[1])
 	}
-	for _, line := range lines[1:] {
+	for at, line := range lines[1:] {
 		if strings.Contains(line, "older") {
 			t.Fatalf("the history was truncated: %q", line)
 		}
-		if strings.Index(line, "agent-") != agentColumn {
+		if got := strings.Index(line, spans[at].Agent); got != agentColumn {
 			t.Fatalf("agent column is not aligned: %q vs %q", lines[1], line)
 		}
 		if strings.Index(line, "stopped") != outcomeColumn {

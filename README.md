@@ -12,11 +12,12 @@ Oribi reads a registry and reports what it says. It answers two questions —
 *is this step still working?* and *what do we know about this issue?* — without
 guessing and without scanning.
 
-![An oribi standing alert on a termite mound in Queen Elizabeth National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Ourebia_ourebi_%28male%29.jpg/960px-Ourebia_ourebi_%28male%29.jpg)
+![A male oribi standing in grassland in Murchison Falls National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg/960px-Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg)
 
-*An oribi (Ourebia ourebi) on a termite mound; the species uses high ground to
-watch the grassland without walking it. Photograph: Charles J. Sharp, CC BY-SA
-4.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Ourebia_ourebi_%28male%29.jpg).*
+*A male oribi (Ourebia montana) in Murchison Falls National Park, Uganda; the
+oribi is a small, shy antelope of African grassland, and the species uses high
+ground to watch the grassland without walking it. Photograph: Bernard DUPONT,
+CC BY-SA 2.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg).*
 
 Oribi is a reader. It writes nothing, derives nothing and repairs nothing. Every
 conclusion it prints is a conclusion a writer already recorded, cited to the row
@@ -222,11 +223,11 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 
 ```
 root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 1 suspended
-KEY                                        VERDICT   IDLE     STATE       AGENT/STEP
-example-project-00004979       working   5s       tool_input  implementer/implemented-1
-example-project-00005002       stalled   20m0s    thinking    merge-reviewer/reviewed-1
-example-project-00004117       suspended -        abandoned   archivist/abandoned-2
-example-project-00005011       succeeded -        delivered   deliverer/delivered-1
+KEY                       VERDICT    IDLE   STATE       AGENT/STEP
+example-project-00004979  working    5s     tool_input  implementer/implemented-1
+example-project-00005002  stalled    20m0s  thinking    merge-reviewer/reviewed-1
+example-project-00004117  suspended  -      abandoned   archivist/abandoned-2
+example-project-00005011  succeeded  -      delivered   deliverer/delivered-1
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
@@ -402,19 +403,19 @@ Net KB/s unavailable      [··························�
 ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTED DETAILS                           | SELECTION DETAILS                         
 ▶[▾ working     5s      tool_input       0     0        - …ok-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
     ▾ Hartebeest  ayode-institute/blesbok#2                            | verdict   working (verdict-working)      █ | focused, Left and Right choose the        
-      ▾ Klipspringer  implementer · step-2                    | state     tool_input · idle 5s           █ | collection the log pane below shows; the  
+      ▾ Klipspringer  implementer · step-2                             | state     tool_input · idle 5s           █ | collection the log pane below shows; the  
           Blesbok  tool_input · working · idle 5s                      | model     openrouter/openai/gpt-6-luna ef█ | chosen one is marked.                     
 ▶ ▾ stalled     20m0s   thinking         0     0        - …ok-00000003 | fort=high                                █ |                                           
     ▾ Hartebeest  ayode-institute/blesbok#3                            | progress  reasoning=10963 content=0 toolA│ |                                           
-      ▾ Klipspringer  implementer · step-3                    | rgs=5579 endedToolCalls=6 turns=0 frames=│ |                                           
+      ▾ Klipspringer  implementer · step-3                             | rgs=5579 endedToolCalls=6 turns=0 frames=│ |                                           
           Blesbok  thinking · stalled · idle 20m0s                     | 0 seq=412                                │ |                                           
 ▶ ▾ dead        0s      thinking         0     0        - …ok-00000006 | message   turns=1 bytes=1000 parts{reason│ |                                           
     ▾ Hartebeest  ayode-institute/blesbok#6                            | ing=1}                                   │ |                                           
-      ▾ Klipspringer  implementer · step-6                    | session   ready                          │ |                                           
+      ▾ Klipspringer  implementer · step-6                             | session   ready                          │ |                                           
           Blesbok  thinking · dead · idle 0s                           | tools     bash phase=input callId=call_co│ |                                           
 ▶ ▾ working     1s      thinking         0     0        - …ok-00000007 | rpus inputCharsSoFar=2216                │ |                                           
     ▾ Hartebeest  ayode-institute/blesbok#7                            | ── LOGS · @liveness ────────────────────── |                                           
-      ▾ Klipspringer  implementer · step-7                    | 00:00:00 liveness tool_input verdict=work… |                                           
+      ▾ Klipspringer  implementer · step-7                             | 00:00:00 liveness tool_input verdict=work… |                                           
           Blesbok  thinking · working · idle 1s                        |                                            |                                           
 ▶ ▾ unmeasured  -       -                0     0        - …ok-00000008 |                                            |                                           
     ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                 |                                            |                                           
