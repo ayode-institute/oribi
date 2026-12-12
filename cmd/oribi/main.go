@@ -408,10 +408,14 @@ func liveCommand(args []string) error {
 		}
 		return runTUI(root, *interval, *noColour)
 	}
-	document, _, err := scanLive(root)
-	if err != nil {
-		return err
+	store := transitionStorePath(root)
+	memory := loadTransitions(store, transitionWindow, time.Now().UTC())
+	state := memory.apply(readLive(root), time.Now().UTC())
+	if state.err != nil {
+		return state.err
 	}
+	memory.save(store)
+	document := state.document
 	if *jsonFlag {
 		return render.WriteJSON(os.Stdout, document)
 	}
@@ -457,8 +461,11 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(current.leaves[key], step)
 	}
+	store := transitionStorePath(root)
+	transitions := loadTransitions(store, transitionWindow, time.Now().UTC())
 	refresh := func() ([]tui.Row, time.Time, string) {
-		current = readLive(root)
+		current = transitions.apply(readLive(root), time.Now().UTC())
+		transitions.save(store)
 		readAt := time.Now().UTC()
 		if current.err != nil {
 			// The previous rows are kept: an unreadable registry is not an empty
