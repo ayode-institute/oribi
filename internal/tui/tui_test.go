@@ -3188,3 +3188,75 @@ func TestFollowIsOfferedOnlyOnTheNewestRow(t *testing.T) {
 		t.Fatal("f did not enable follow on the newest log row")
 	}
 }
+
+// historyLogPane is the slice historyLog returns for history/<instance>.log:
+// activity oldest first, with the identity banner appended last so that it reads
+// first once the pane reverses the log.
+func historyLogPane() []string {
+	return []string{
+		"=== launch.log ===",
+		"launch line",
+		"",
+		"=== tool calls and turns ===",
+		"2026-12-12T20:12:52.169926898Z tool=execute phase=end",
+		"2026-12-12T20:13:02.051470224Z tool=api-check_run_specs phase=start",
+		"",
+		"=== instance i-1 ===",
+		"step: pull-request-1",
+		"agent: agent-delivery",
+		"run: apollo/x",
+		"started: 2026-12-12T20:02:33Z",
+		"stopped: no stop row recorded",
+		"telemetry: /tmp/t",
+	}
+}
+
+// TestFollowFromTheIdentityBannerTakesTheNewestActivity reproduces the report:
+// the top rows of a history log are its identity banner, not activity, so the
+// newest line is below them. Asking for follow on the banner must take it.
+func TestFollowFromTheIdentityBannerTakesTheNewestActivity(t *testing.T) {
+	model := treeModel()
+	model.LogName = "history/i-1.log"
+	model.Log = historyLogPane()
+	model.Focus = FocusLogs
+	model.LogCursor = 0 // the top row is the banner
+	if !model.logOffersFollow() {
+		t.Fatal("follow is not offered on the identity banner")
+	}
+	model.key("follow")
+	if !model.FollowLogs {
+		t.Fatal("f did not enable follow from the banner")
+	}
+	if !model.logAtNewest() {
+		t.Fatalf("cursor is at %d, want the newest activity row (%d)", model.LogCursor, model.logNewestCursor())
+	}
+	if got := model.Log[model.logDataIndex()]; !strings.Contains(got, "api-check_run_specs") {
+		t.Fatalf("cursor is on %q, want the newest activity row", got)
+	}
+	if model.logOffersFollow() && model.LogCursor > model.logNewestCursor() {
+		t.Fatal("follow is offered below the newest activity row")
+	}
+}
+
+// TestFollowTakesANewActivityRowBelowTheBanner pins the follow itself: a new line
+// lands under the banner, and the cursor goes with it.
+func TestFollowTakesANewActivityRowBelowTheBanner(t *testing.T) {
+	model := treeModel()
+	model.LogName = "history/i-1.log"
+	model.Log = historyLogPane()
+	model.Focus = FocusLogs
+	model.LogCursor = model.logNewestCursor()
+	model.FollowLogs = true
+	// A new activity row is appended to the activity block, before the "" that
+	// separates it from the banner.
+	next := append([]string{}, model.Log[:6]...)
+	next = append(next, "2026-12-12T20:13:09.0Z tool=execute phase=start")
+	next = append(next, model.Log[6:]...)
+	model.adoptLog(next)
+	if !model.logAtNewest() {
+		t.Fatalf("cursor is at %d, want the newest activity row (%d)", model.LogCursor, model.logNewestCursor())
+	}
+	if got := model.Log[model.logDataIndex()]; !strings.Contains(got, "20:13:09") {
+		t.Fatalf("cursor is on %q, want the new activity row", got)
+	}
+}

@@ -638,7 +638,7 @@ reads `Unavailable`, never `0%`.
 | `Home` / `End` | the first or last tree row, or the start or end of the pane |
 | `Space` | fold or unfold the selected node while the tree holds the cursor |
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
-| `f` | start or stop **follow** in the records or log pane, offered only on the newest entry: while the cursor is on that line a new line carries it along |
+| `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
 | `r` | re-read the registry now |
 | `q` | quit |
@@ -677,8 +677,13 @@ nowhere else — because a mode that keeps the cursor where new lines arrive has
 nothing to do anywhere else, and a key that would do nothing is not offered. In a
 record's **history** the newest entry is the first row under its heading, because
 the history is written newest first; everywhere else it is the record's last line.
-Moving the cursor off that line stops follow, so a reader who scrolls back is
-never dragged forward again. A following pane's cursor is drawn **black on bright
+A **history log** is the one place the newest line is not at the top of the pane:
+its first rows are the instance's identity banner — `=== instance … ===` and the
+step, agent, run, start and telemetry rows — which is written last precisely so it
+reads first, above the newest activity. The key is offered on that banner too, and
+takes the newest activity line when it is pressed there. Moving the cursor off the
+newest line stops follow, so a reader who scrolls back is never dragged forward
+again. A following pane's cursor is drawn **black on bright
 yellow** rather than black on white, and the legend reads `f)ollow=on`, so a pane
 that will move on its own is never mistaken for one that will stay where it is.
 

@@ -544,8 +544,14 @@ func (m *Model) key(pressed string) bool {
 				m.FollowDetails = !m.FollowDetails
 			}
 		case FocusLogs:
-			if m.logAtNewest() {
+			if m.logOffersFollow() {
 				m.FollowLogs = !m.FollowLogs
+				if m.FollowLogs {
+					// The newest row of a history log sits below its identity
+					// banner, so asking from the banner has to take it; there is no
+					// activity line at the cursor to stay on.
+					m.moveLogCursor(m.logNewestCursor() - m.LogCursor)
+				}
 			}
 		}
 	case "home":

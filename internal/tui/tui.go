@@ -2207,13 +2207,75 @@ func (m *Model) setLogDataIndex(at int) {
 	m.moveLogCursor(0)
 }
 
+// logBannerRows is how many rows at the top of the log pane are the instance's
+// identity banner rather than its activity.
+//
+// A synthesised history log appends that banner LAST in its slice, deliberately,
+// so that it reads first above the newest activity once the pane reverses the
+// log. The banner is therefore the trailing run of the slice: the
+// `=== instance … ===` marker, its `<field>: <value>` rows, and the blank line
+// that separates them from the activity.
+func (m *Model) logBannerRows() int {
+	rows := 0
+	for index := len(m.Log) - 1; index >= 0; index-- {
+		text := m.Log[index]
+		if isIdentityBannerLine(text) {
+			rows++
+			continue
+		}
+		if text == "" && rows > 0 {
+			rows++ // the blank between the banner and the activity
+		}
+		break
+	}
+	if rows >= len(m.Log) {
+		rows = len(m.Log) - 1
+	}
+	if rows < 0 {
+		rows = 0
+	}
+	return rows
+}
+
+// isIdentityBannerLine reports one line of an instance banner: the
+// `=== instance … ===` marker, or a `<field>: <value>` row. An activity row
+// carries a timestamp and a payload, so it never matches.
+func isIdentityBannerLine(text string) bool {
+	if strings.HasPrefix(text, "=== instance ") && strings.HasSuffix(text, " ===") {
+		return true
+	}
+	name, _, found := strings.Cut(text, ": ")
+	if !found || name == "" {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // logNewestCursor is the cursor coordinate of the line new rows arrive on: the
-// newest row for a history, and the last row for a report read in file order.
+// newest activity row for a history, and the last row for a report read in file
+// order.
+//
+// A history whose top rows are an identity banner keeps those rows out of it: the
+// banner states who the instance was, and a new line is activity, so it lands
+// below the banner rather than on it.
 func (m *Model) logNewestCursor() int {
 	if m.logTopDown() {
 		return len(m.Log) - 1
 	}
-	return 0
+	return m.logBannerRows()
+}
+
+// logOffersFollow reports whether the cursor is at the top of the log's activity:
+// on the newest row, or on the identity banner above it. Being on the banner is
+// being as close to the newest line as the log allows, so the key is offered
+// there and takes the newest row.
+func (m *Model) logOffersFollow() bool {
+	return len(m.Log) > 0 && m.LogCursor <= m.logNewestCursor()
 }
 
 // logAtNewest reports whether the cursor is on the line new rows arrive on.
@@ -2959,7 +3021,7 @@ func (m *Model) hintBar() string {
 		if m.FollowDetails {
 			follow = " · f)ollow=on"
 		}
-	case m.Focus == FocusLogs && m.logAtNewest():
+	case m.Focus == FocusLogs && m.logOffersFollow():
 		follow = " · f)ollow"
 		if m.FollowLogs {
 			follow = " · f)ollow=on"
