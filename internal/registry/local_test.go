@@ -389,7 +389,43 @@ func TestPendingLeasesTakesTheNewestRowPerTicket(t *testing.T) {
 	if len(rows) != 2 || rows[0].Ticket != 1 || rows[1].Ticket != 2 {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if rows[0].State != records.PendingLeaseLeasePending || len(rows[0].Blockers) != 1 {
+	if rows[0].State != records.PendingLeaseWaitingForLease || len(rows[0].Blockers) != 1 {
 		t.Fatalf("ticket 1 = %+v, want the newest row", rows[0])
+	}
+}
+
+// The canonical workflow snapshot is read beside liveness and supervision, and
+// an unreadable one is reported without changing the liveness verdict.
+func TestCurrentReadsWorkflowSnapshot(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "27", "proj-00000027")
+	stateDir := t.TempDir()
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-18T20:00:00Z","kind":"ready","issue":"o/proj#27",`+
+			`"storage":{"root":"/elsewhere","issueDir":"/elsewhere/proj/27","stateDir":"`+stateDir+`"}}`)
+	writePlain(t, filepath.Join(stateDir, "liveness.json"),
+		`{"v":1,"ts":"2026-12-18T20:00:05Z","state":"thinking","verdict":"working","idleMs":10}`)
+	writePlain(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":1,"ts":"2026-12-18T20:00:05Z","run":"r","state":"waiting-for-lease","pendingLease":["build:global"],"heldBy":"hartebeest:#9","expiresAt":"2026-12-18T20:45:00Z","retryCount":2}`)
+	leaf := openIssue(t, registryRoot, 27)
+	current, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Workflow == nil || current.Workflow.State != records.WorkflowWaitingForLease ||
+		len(current.Workflow.PendingLease) != 1 || current.Workflow.RetryCount != 2 {
+		t.Fatalf("workflow = %+v", current.Workflow)
+	}
+	if current.Liveness == nil || current.Liveness.Verdict != records.VerdictWorking {
+		t.Fatalf("liveness = %+v, want the separate working verdict", current.Liveness)
+	}
+
+	writePlain(t, filepath.Join(stateDir, "workflow.json"), `{"v":1,"state":"gate-failed"}`)
+	current, err = leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Workflow != nil || current.WorkflowError == "" {
+		t.Fatalf("workflow = %+v error=%q, want a refused snapshot", current.Workflow, current.WorkflowError)
 	}
 }

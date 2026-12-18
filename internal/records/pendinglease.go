@@ -8,36 +8,61 @@ package records
 
 import "fmt"
 
-// PendingLeaseState is Eland's admission state for one queued run or route. It
-// is a route-level scheduling state, not a liveness verdict.
+// PendingLeaseState is Eland's canonical admission state for one queued run or
+// route. It is a workflow state, not a liveness verdict.
 type PendingLeaseState string
 
 const (
-	PendingLeasePending      PendingLeaseState = "pending"
-	PendingLeaseStarting     PendingLeaseState = "starting"
-	PendingLeaseRunning      PendingLeaseState = "running"
-	PendingLeaseLeasePending PendingLeaseState = "lease-pending"
-	PendingLeaseFailed       PendingLeaseState = "failed"
-	PendingLeaseDone         PendingLeaseState = "done"
-	PendingLeaseCancelled    PendingLeaseState = "cancelled"
+	PendingLeaseQueued          PendingLeaseState = PendingLeaseState(WorkflowQueued)
+	PendingLeaseActive          PendingLeaseState = PendingLeaseState(WorkflowActive)
+	PendingLeaseWaitingForLease PendingLeaseState = PendingLeaseState(WorkflowWaitingForLease)
+	PendingLeaseNeedsHuman      PendingLeaseState = PendingLeaseState(WorkflowNeedsHuman)
+	PendingLeaseFailed          PendingLeaseState = PendingLeaseState(WorkflowFailed)
+	PendingLeaseCompleted       PendingLeaseState = PendingLeaseState(WorkflowCompleted)
+	PendingLeaseAbandoned       PendingLeaseState = PendingLeaseState(WorkflowAbandoned)
 )
 
-// Known reports whether Eland may record this state. An unrecognized value is
-// refused rather than coerced.
+// CanonicalPendingLeaseState maps a persisted queue token to the canonical
+// state. Legacy tokens are accepted for one release; ambiguous tokens are
+// refused with the reason.
+func CanonicalPendingLeaseState(raw string) (state PendingLeaseState, legacy bool, phase string, err error) {
+	switch raw {
+	case string(PendingLeaseQueued), string(PendingLeaseActive), string(PendingLeaseWaitingForLease),
+		string(PendingLeaseNeedsHuman), string(PendingLeaseFailed), string(PendingLeaseCompleted),
+		string(PendingLeaseAbandoned):
+		return PendingLeaseState(raw), false, "", nil
+	case "pending":
+		return PendingLeaseQueued, true, "", nil
+	case "starting":
+		return PendingLeaseActive, true, "starting", nil
+	case "running":
+		return PendingLeaseActive, true, "running", nil
+	case "lease-pending":
+		return PendingLeaseWaitingForLease, true, "", nil
+	case "done":
+		return PendingLeaseCompleted, true, "", nil
+	case "cancelled":
+		return PendingLeaseAbandoned, true, "", nil
+	}
+	return "", false, "", fmt.Errorf("decode @pendingLeases: state %q is not recognized", raw)
+}
+
+// Known reports whether Eland may record this canonical state.
 func (s PendingLeaseState) Known() bool {
 	switch s {
-	case PendingLeasePending, PendingLeaseStarting, PendingLeaseRunning,
-		PendingLeaseLeasePending, PendingLeaseFailed, PendingLeaseDone, PendingLeaseCancelled:
+	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
+		PendingLeaseNeedsHuman, PendingLeaseFailed, PendingLeaseCompleted, PendingLeaseAbandoned:
 		return true
 	}
 	return false
 }
 
-// Active reports whether the ticket is still in the queue.
+// Active reports whether the ticket is still in the queue. failed is resumable;
+// completed and abandoned are terminal.
 func (s PendingLeaseState) Active() bool {
 	switch s {
-	case PendingLeasePending, PendingLeaseStarting, PendingLeaseRunning,
-		PendingLeaseLeasePending, PendingLeaseFailed:
+	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
+		PendingLeaseNeedsHuman, PendingLeaseFailed:
 		return true
 	}
 	return false
@@ -56,6 +81,7 @@ type PendingLease struct {
 	Priority          int               `json:"priority,omitempty"`
 	RequiredResources []string          `json:"requiredResources"`
 	State             PendingLeaseState `json:"state"`
+	Phase             string            `json:"phase,omitempty"`
 	Action            string            `json:"action,omitempty"`
 	RequestedAt       string            `json:"requestedAt"`
 	UpdatedAt         string            `json:"updatedAt,omitempty"`
@@ -66,9 +92,23 @@ type PendingLease struct {
 	Position          int               `json:"position,omitempty"`
 	PID               int               `json:"pid,omitempty"`
 	LogPath           string            `json:"logPath,omitempty"`
+	Gate              string            `json:"gate,omitempty"`
+	GateResult        string            `json:"gateResult,omitempty"`
+	Question          string            `json:"question,omitempty"`
+	Finding           string            `json:"finding,omitempty"`
+	PendingLease      []string          `json:"pendingLease,omitempty"`
+	HeldBy            string            `json:"heldBy,omitempty"`
+	ExpiresAt         string            `json:"expiresAt,omitempty"`
+	RetryCount        int               `json:"retryCount,omitempty"`
+	AbandonedBy       string            `json:"abandonedBy,omitempty"`
+	AbandonReason     string            `json:"abandonReason,omitempty"`
+	DecidedAt         string            `json:"decidedAt,omitempty"`
+	LegacyState       string            `json:"legacyState,omitempty"`
+	AuthorityError    string            `json:"authorityError,omitempty"`
 }
 
-// DecodePendingLease decodes one Eland queue row.
+// DecodePendingLease decodes one Eland queue row. Old tokens are mapped and
+// named; an abandoned row without an authorized actor is flagged, not invented.
 func DecodePendingLease(raw []byte) (PendingLease, error) {
 	var row PendingLease
 	if err := strict(raw, &row); err != nil {
@@ -80,8 +120,21 @@ func DecodePendingLease(raw []byte) (PendingLease, error) {
 	if row.Ticket == 0 {
 		return PendingLease{}, fmt.Errorf("decode @pendingLeases: ticket is absent")
 	}
-	if !row.State.Known() {
-		return PendingLease{}, fmt.Errorf("decode @pendingLeases: state %q is not recognized", row.State)
+	state, legacy, phase, err := CanonicalPendingLeaseState(string(row.State))
+	if err != nil {
+		return PendingLease{}, err
+	}
+	if legacy {
+		row.LegacyState = string(row.State)
+		if row.Phase == "" {
+			row.Phase = phase
+		}
+	}
+	row.State = state
+	if row.State == PendingLeaseAbandoned {
+		if err := ValidateAbandonment(row.AbandonedBy, row.AbandonReason, row.DecidedAt); err != nil {
+			row.AuthorityError = err.Error()
+		}
 	}
 	return row, nil
 }

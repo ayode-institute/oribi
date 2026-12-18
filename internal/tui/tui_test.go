@@ -127,7 +127,7 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
-	if !strings.Contains(rows[7], "VERDICT") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "SELECTION DETAILS") {
+	if !strings.Contains(rows[7], "WORKFLOW") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "SELECTION DETAILS") {
 		t.Errorf("row 8 = %q, want the title bar", rows[7])
 	}
 	// The body starts at row 9 and the legend is the last row.
@@ -329,14 +329,14 @@ func TestJobLineIsAFoldContainer(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	rows := render()
-	if !strings.HasPrefix(rows[7], "ST  VERDICT") {
+	if !strings.HasPrefix(rows[7], "ST  WORKFLOW") {
 		t.Fatalf("row 8 = %q, want the status and marker gutters in the heading", rows[7])
 	}
 	if !strings.HasPrefix(rows[8], "▶[▾ ") {
 		t.Fatalf("row 9 = %q, want the job line marked live, open and selected", rows[8])
 	}
 	if got := strings.TrimPrefix(strings.TrimPrefix(rows[8], "▶["), "▾ "); got[:7] != "working" {
-		t.Fatalf("row 9 = %q, want the verdict under the VERDICT heading", rows[8])
+		t.Fatalf("row 9 = %q, want the workflow under the WORKFLOW heading", rows[8])
 	}
 
 	model.Selected = 0

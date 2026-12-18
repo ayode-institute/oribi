@@ -139,16 +139,17 @@ func TestWriteLivePrintsThePendingLease(t *testing.T) {
 	WriteLive(&out, Live{
 		Root: "/r", ReadAt: "now", Links: 0,
 		Instances: []Instance{{
-			Key: "queue-9", Verdict: QueuedVerdict,
+			Key: "queue-9", Verdict: string(records.VerdictUnmeasured),
+			Workflow: &records.Workflow{State: records.WorkflowQueued},
 			Queue: &records.PendingLease{
-				Ticket: 9, State: records.PendingLeasePending,
+				Ticket: 9, State: records.PendingLeaseQueued,
 				RequiredResources: []string{"build:global"},
 				Blockers:          []string{"build:global"},
 			},
 		}},
 	})
 	text := out.String()
-	for _, want := range []string{"queued", "ticket 9 pending", "build:global"} {
+	for _, want := range []string{"queued", "ticket 9 queued", "build:global"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("live output lacks %q:\n%s", want, text)
 		}
