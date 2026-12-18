@@ -2386,6 +2386,10 @@ func verdictStyle(verdict string) string {
 		return yellowStyle
 	case "succeeded":
 		return greenStyle
+	case "queued":
+		return cyanStyle
+	case "failed":
+		return redStyle
 	case "dead":
 		return redStyle
 	case "unmeasured":
@@ -2419,6 +2423,10 @@ func statusGlyph(verdict string) string {
 		return "✔"
 	case "lease-pending":
 		return "⏸"
+	case "queued":
+		return "…"
+	case "failed":
+		return "✖"
 	default:
 		return "▶"
 	}
@@ -2432,6 +2440,10 @@ func statusStyle(status string) string {
 		return yellowStyle
 	case "⏸":
 		return cyanStyle
+	case "…":
+		return cyanStyle
+	case "✖":
+		return redStyle
 	case "✔":
 		return greenStyle
 	default:
@@ -2515,7 +2527,7 @@ func (m *Model) tally() string {
 	}
 	// A finished route — succeeded or suspended — is not live; it stays on the
 	// board until the operator acknowledges it.
-	live := len(m.Rows) - counts["suspended"] - counts["succeeded"]
+	live := len(m.Rows) - counts["suspended"] - counts["succeeded"] - counts["queued"] - counts["failed"]
 	parts := []string{fmt.Sprintf("%d live", live)}
 	if counts["succeeded"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d succeeded", counts["succeeded"]))
@@ -2523,7 +2535,7 @@ func (m *Model) tally() string {
 	if counts["suspended"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d suspended", counts["suspended"]))
 	}
-	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured", "lease-pending"} {
+	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured", "lease-pending", "queued", "failed"} {
 		if counts[verdict] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdictLabel(verdict)))
 		}

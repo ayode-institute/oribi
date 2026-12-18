@@ -1303,6 +1303,26 @@ func (r *Root) Runs() ([]records.IndexRun, error) {
 	return readIndex(filepath.Join(r.path, indexDirectory, "@runs"), records.DecodeIndexRun)
 }
 
+// PendingLeases reads `_index/@pendingLeases`, Eland's append-only admission
+// log, and returns the newest row per ticket in ticket order. Terminal rows are
+// kept in the collection for audit; the caller can filter with State.Active.
+func (r *Root) PendingLeases() ([]records.PendingLease, error) {
+	rows, err := readIndex(filepath.Join(r.path, indexDirectory, "@pendingLeases"), records.DecodePendingLease)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[uint64]records.PendingLease{}
+	for _, row := range rows {
+		latest[row.Ticket] = row
+	}
+	out := make([]records.PendingLease, 0, len(latest))
+	for _, row := range latest {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ticket < out[j].Ticket })
+	return out, nil
+}
+
 func readIndex[T any](path string, decode func([]byte) (T, error)) ([]T, error) {
 	rows, err := sassaby.All(path)
 	if err != nil {

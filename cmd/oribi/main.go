@@ -297,6 +297,23 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 	document := render.Live{
 		Root: root.Path(), ReadAt: stamp(), Links: len(links), Instances: []render.Instance{},
 	}
+	pendingLeases, queueErr := root.PendingLeases()
+	if queueErr != nil {
+		document.QueueError = queueErr.Error()
+		document.Instances = append(document.Instances, render.Instance{
+			Key: "_pendingLeases", Verdict: string(records.VerdictUnmeasured),
+			Reason: "queue-unreadable", Error: queueErr.Error(),
+		})
+	}
+	queueByIssue := map[string]records.PendingLease{}
+	for _, entry := range pendingLeases {
+		if !entry.State.Active() || strings.TrimSpace(entry.Issue) == "" {
+			continue
+		}
+		if _, exists := queueByIssue[entry.Issue]; !exists {
+			queueByIssue[entry.Issue] = entry
+		}
+	}
 	leaves := make(map[string]*registry.Leaf, len(links)+len(suspended)+len(succeeded))
 	for _, link := range links {
 		if link.Err != nil {
@@ -351,6 +368,52 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		document.Instances = append(document.Instances, instance)
 		document.Succeeded++
 		leaves[link.Key] = link.Leaf
+	}
+	// Attach the queue's newest row to the live or finished issue it describes.
+	matched := map[string]bool{}
+	for index := range document.Instances {
+		instance := &document.Instances[index]
+		if instance.Issue == "" {
+			continue
+		}
+		if entry, ok := queueByIssue[instance.Issue]; ok {
+			copy := entry
+			instance.Queue = &copy
+			matched[instance.Issue] = true
+		}
+	}
+	// A queued issue with no live or finished row still belongs on the board: it
+	// is waiting for a resource, not absent. The synthetic row cites Eland's row
+	// and carries no liveness claim.
+	for _, entry := range pendingLeases {
+		if matched[entry.Issue] || strings.TrimSpace(entry.Issue) == "" {
+			continue
+		}
+		verdict := ""
+		switch entry.State {
+		case records.PendingLeasePending, records.PendingLeaseStarting:
+			verdict = render.QueuedVerdict
+		case records.PendingLeaseLeasePending:
+			verdict = string(records.VerdictLeasePending)
+		case records.PendingLeaseFailed:
+			verdict = render.FailedVerdict
+		default:
+			continue
+		}
+		key := fmt.Sprintf("queue-%d", entry.Ticket)
+		if parsed, err := address.Parse(entry.Issue); err == nil {
+			if leaf, found, err := root.Leaf(parsed); err == nil && found {
+				key = filepath.Base(leaf.Path)
+				leaves[key] = leaf
+			}
+		}
+		copy := entry
+		document.Instances = append(document.Instances, render.Instance{
+			Key: key, Issue: entry.Issue, Verdict: verdict,
+			State: string(entry.State), Idle: "-",
+			Reason: fmt.Sprintf("queue ticket %d · %s", entry.Ticket, entry.State),
+			Queue:  &copy,
+		})
 	}
 	return document, leaves, nil
 }
@@ -1009,6 +1072,12 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 			lines = append(lines, strings.Replace(line, "lease   ", "lease     ", 1))
 		}
 	}
+	if instance.Queue != nil {
+		lines = append(lines, fmt.Sprintf("queue     ticket %d %s", instance.Queue.Ticket, instance.Queue.State))
+		if len(instance.Queue.Blockers) > 0 {
+			lines = append(lines, "          blocked by "+strings.Join(instance.Queue.Blockers, ", "))
+		}
+	}
 	if line := convergenceLine(leaf); line != "" {
 		lines = append(lines, line)
 	}
@@ -1482,6 +1551,17 @@ func showCommand(args []string) error {
 		return err
 	}
 	document := render.Show{Root: root.Path(), ReadAt: stamp(), Issue: issue.String()}
+	if pending, queueErr := root.PendingLeases(); queueErr != nil {
+		document.QueueError = queueErr.Error()
+	} else {
+		for index := range pending {
+			if pending[index].Issue == issue.String() && pending[index].State.Active() {
+				entry := pending[index]
+				document.Queue = &entry
+				break
+			}
+		}
+	}
 	leaf, found, err := root.Leaf(issue)
 	if err != nil {
 		return err

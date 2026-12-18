@@ -362,3 +362,34 @@ func TestRemoveSucceededRefusesAPathAndANonLink(t *testing.T) {
 		t.Fatalf("the regular file was altered: %v", err)
 	}
 }
+
+// The pending-launch collection is an append-only log: the newest row for a
+// ticket is its state, and the result is ordered by ticket.
+func TestPendingLeasesTakesTheNewestRowPerTicket(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	index := filepath.Join(registryRoot, "_index", "@pendingLeases")
+	if err := os.MkdirAll(filepath.Dir(index), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"version":1,"ticket":2,"issue":"o/p#2","state":"pending","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
+		`{"version":1,"ticket":1,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
+		`{"version":1,"ticket":1,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" +
+		`{"_metadata":{"fileVersion":"` + zeros() + `"}}` + "\n"
+	if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := root.PendingLeases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Ticket != 1 || rows[1].Ticket != 2 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if rows[0].State != records.PendingLeaseLeasePending || len(rows[0].Blockers) != 1 {
+		t.Fatalf("ticket 1 = %+v, want the newest row", rows[0])
+	}
+}

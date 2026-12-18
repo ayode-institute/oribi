@@ -3379,3 +3379,24 @@ func TestRemoveRequiresConfirmation(t *testing.T) {
 		t.Fatalf("notice = %q", model.RemoveNotice)
 	}
 }
+
+// Queued and failed are Eland route statuses: they are not live instances and
+// must not be counted as such, but they remain visible on the board.
+func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
+	model := treeModel()
+	model.Rows = append(model.Rows,
+		Row{Key: "queue-1", Verdict: "queued", Idle: "-", State: "pending"},
+		Row{Key: "queue-2", Verdict: "failed", Idle: "-", State: "failed"})
+	tally := model.tally()
+	for _, want := range []string{"1 live", "1 queued", "1 failed"} {
+		if !strings.Contains(tally, want) {
+			t.Fatalf("tally = %q, want %q", tally, want)
+		}
+	}
+	if verdictStyle("queued") != cyanStyle || verdictStyle("failed") != redStyle {
+		t.Fatal("queue statuses do not carry their specified colours")
+	}
+	if statusGlyph("queued") != "…" || statusGlyph("failed") != "✖" {
+		t.Fatalf("queue glyphs = %q/%q", statusGlyph("queued"), statusGlyph("failed"))
+	}
+}

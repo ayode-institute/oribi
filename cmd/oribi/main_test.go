@@ -498,3 +498,79 @@ func TestServerOutputReadsTheCapturedLines(t *testing.T) {
 		t.Fatalf("another server's output = %v", forServer)
 	}
 }
+
+// A pending launch with no live or finished row still belongs on the board as a
+// queued issue, citing Eland's writer row rather than inventing a liveness state.
+func TestScanLiveAddsQueuedIssuesWithoutALiveRow(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rootDir, "_index"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	row := `{"version":1,"ticket":9,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`
+	body := row + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Instances) != 1 {
+		t.Fatalf("instances = %+v", document.Instances)
+	}
+	instance := document.Instances[0]
+	if instance.Key != "queue-9" || instance.Verdict != render.QueuedVerdict || instance.Queue == nil {
+		t.Fatalf("queued instance = %+v", instance)
+	}
+	if instance.Queue.Ticket != 9 || len(instance.Queue.Blockers) != 1 {
+		t.Fatalf("queue = %+v", instance.Queue)
+	}
+}
+
+// A queue row attaches to the live issue row instead of creating a second row.
+func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rootDir, "_index"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leafDir := filepath.Join(rootDir, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	liveness := `{"v":1,"ts":"2026-12-18T18:00:00Z","issue":"o/p#1","run":"r","host":"h","step":"s","instance":"i","agent":"a","state":"thinking","verdict":"working","idleMs":1}` + "\n" + meta
+	if err := os.WriteFile(filepath.Join(leafDir, "@liveness"), []byte(liveness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_live", "proj-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	queue := `{"version":1,"ticket":4,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" + meta
+	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(queue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Instances) != 1 {
+		t.Fatalf("instances = %+v", document.Instances)
+	}
+	if document.Instances[0].Key != "proj-00000001" || document.Instances[0].Queue == nil || document.Instances[0].Queue.Ticket != 4 {
+		t.Fatalf("live instance = %+v", document.Instances[0])
+	}
+}

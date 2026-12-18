@@ -67,6 +67,9 @@ type Instance struct {
 	// LeaseError is a snapshot that exists but cannot be read. The liveness
 	// verdict is unaffected; the lease question is reported as refused.
 	LeaseError string `json:"leaseError,omitempty"`
+	// Queue is Eland's newest pending-launch row for the issue, when one was
+	// recorded. It is scheduling evidence, not a liveness verdict.
+	Queue *records.PendingLease `json:"pendingLease,omitempty"`
 }
 
 // Process is what the process table says about one instance.
@@ -99,6 +102,14 @@ const SuspendedVerdict = "suspended"
 // liveness verdict; the terminal state itself is in the row's state field.
 const SucceededVerdict = "succeeded"
 
+// QueuedVerdict is Eland's pending-launch status for a run or route that has not
+// started yet. Like SuspendedVerdict it is a route status, not a liveness verdict.
+const QueuedVerdict = "queued"
+
+// FailedVerdict is Eland's terminal launch failure. It is distinct from the
+// liveness verdict "dead": the queue could not start the route.
+const FailedVerdict = "failed"
+
 // DisplayVerdict renders a verdict or route status for a human reader. The JSON
 // vocabulary stays the writer's (`lease-pending`); only the display carries the
 // space the prose states.
@@ -117,6 +128,9 @@ type Live struct {
 	Succeeded int        `json:"succeeded"`
 	Suspended int        `json:"suspended"`
 	Instances []Instance `json:"instances"`
+	// QueueError reports an unreadable _index/@pendingLeases collection. The
+	// live rows still stand; the queue question is refused, not omitted.
+	QueueError string `json:"queueError,omitempty"`
 }
 
 // Show is the document `oribi show` prints for one issue.
@@ -151,6 +165,11 @@ type Show struct {
 	// TelemetryDir is the local telemetry directory the reader resolved, when
 	// one exists. Provider/summary/tool detail below may come from it.
 	TelemetryDir string `json:"telemetryDir,omitempty"`
+	// Queue is Eland's newest pending-launch row for this issue, when one was
+	// recorded.
+	Queue *records.PendingLease `json:"pendingLease,omitempty"`
+	// QueueError is an unreadable _index/@pendingLeases collection.
+	QueueError string `json:"queueError,omitempty"`
 	// LivenessSource and SupervisionSource say whether each current record came
 	// from the local file or from the legacy collection.
 	LivenessSource    string `json:"livenessSource,omitempty"`
@@ -200,6 +219,54 @@ type Verify struct {
 	Worst      string           `json:"worst"`
 	AnyFinding bool             `json:"anyFinding"`
 	Findings   []verify.Finding `json:"findings"`
+}
+
+// QueueSummary is the one-line queue statement used by the console view.
+func QueueSummary(entry *records.PendingLease) string {
+	if entry == nil {
+		return "queue not recorded"
+	}
+	parts := []string{fmt.Sprintf("ticket %d %s", entry.Ticket, entry.State)}
+	if len(entry.RequiredResources) > 0 {
+		parts = append(parts, "resources "+strings.Join(entry.RequiredResources, ", "))
+	}
+	if len(entry.Blockers) > 0 {
+		parts = append(parts, "blocked by "+strings.Join(entry.Blockers, ", "))
+	}
+	if entry.Attempts > 0 {
+		parts = append(parts, fmt.Sprintf("attempts %d", entry.Attempts))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// QueueLines renders Eland's newest pending-launch row in the reader's terms.
+// It states the recorded ticket and state, then the resources and blockers the
+// row names; it never computes a queue position the writer did not record.
+func QueueLines(entry *records.PendingLease) []string {
+	if entry == nil {
+		return []string{"queue   not recorded"}
+	}
+	line := fmt.Sprintf("queue   ticket %d %s", entry.Ticket, entry.State)
+	if entry.Position > 0 {
+		line += fmt.Sprintf(" position %d", entry.Position)
+	}
+	lines := []string{line}
+	if entry.Issue != "" {
+		lines = append(lines, "        issue "+entry.Issue)
+	}
+	if len(entry.RequiredResources) > 0 {
+		lines = append(lines, "        resources "+strings.Join(entry.RequiredResources, ", "))
+	}
+	if len(entry.Blockers) > 0 {
+		lines = append(lines, "        blocked by "+strings.Join(entry.Blockers, ", "))
+	}
+	if entry.Attempts > 0 {
+		lines = append(lines, fmt.Sprintf("        attempts %d", entry.Attempts))
+	}
+	if entry.LastError != "" {
+		lines = append(lines, "        error "+entry.LastError)
+	}
+	return lines
 }
 
 // LeaseLines renders the writer's lease snapshot in the reader's terms. A
@@ -278,6 +345,12 @@ func WriteLive(w io.Writer, document Live) {
 		if instance.LeaseError != "" {
 			fmt.Fprintf(w, "\n%s: lease refused: %s\n", instance.Key, instance.LeaseError)
 		}
+		if instance.Queue != nil {
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, QueueSummary(instance.Queue))
+		}
+	}
+	if document.QueueError != "" {
+		fmt.Fprintf(w, "\n_pendingLeases: unreadable: %s\n", document.QueueError)
 	}
 	// An instance that could not keep its own writes is reported separately: its
 	// record is incomplete, so every verdict about it is provisional.
@@ -296,6 +369,14 @@ func WriteLive(w io.Writer, document Live) {
 func WriteShow(w io.Writer, document Show) {
 	fmt.Fprintf(w, "issue %s\n", document.Issue)
 	fmt.Fprintf(w, "root  %s at %s\n", document.Root, document.ReadAt)
+	if document.Queue != nil {
+		for _, line := range QueueLines(document.Queue) {
+			fmt.Fprintln(w, line)
+		}
+	}
+	if document.QueueError != "" {
+		fmt.Fprintf(w, "queue   refused: %s\n", document.QueueError)
+	}
 	if !document.Found {
 		fmt.Fprintf(w, "leaf  (no data for this issue)\n")
 		return
