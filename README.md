@@ -686,6 +686,18 @@ thresholds for colour and draw both as `|` scale marks; they are scale
 references, not alerts, and they survive `--no-color`. A gauge with no value
 reads `Unavailable`, never `0%`.
 
+The **CPU** gauge is the share of CPU time the host spent busy, from the
+aggregate `cpu` line of `/proc/stat` over the two-second host interval: `100%`
+means every logical CPU was busy for the whole interval. The **Load** line is
+the kernel's one-, five- and fifteen-minute load average, and its chart's full
+height is the logical CPU count, so the top of that chart is one
+runnable-or-blocked task per CPU. They answer different questions: the load
+average also counts tasks blocked in uninterruptible I/O and is an average over
+minutes, so a host can show a high load while the CPU gauge shows little busy
+time, and a burst that has just ended keeps the load elevated for a while. Two
+CPU readings closer together than 100 ms cannot measure an interval; the gauge
+keeps its previous value until a real interval has passed.
+
 | Key | Action |
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, the log's line cursor, or the selection details cursor |
