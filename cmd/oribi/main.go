@@ -526,6 +526,7 @@ func workflowFromPendingLease(entry records.PendingLease) *records.Workflow {
 		Gate: entry.Gate, GateResult: entry.GateResult, LastError: entry.LastError,
 		RetryCount: entry.RetryCount, PendingLease: entry.PendingLease,
 		HeldBy: entry.HeldBy, ExpiresAt: entry.ExpiresAt,
+		DependsOn: entry.DependsOn, WakeWhen: entry.WakeWhen, ParkedAt: entry.ParkedAt,
 		Question: entry.Question, Finding: entry.Finding,
 		AbandonedBy: entry.AbandonedBy, AbandonReason: entry.AbandonReason,
 		DecidedAt: entry.DecidedAt, AuthorityError: entry.AuthorityError,

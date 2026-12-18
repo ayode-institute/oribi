@@ -32,3 +32,25 @@ func TestDecodePendingLeaseRefusesUnknownStateAndMissingTicket(t *testing.T) {
 		t.Fatalf("missing ticket = %v", err)
 	}
 }
+
+func TestDecodePendingLeaseReadsAWaitingForDependencyRow(t *testing.T) {
+	row, err := DecodePendingLease([]byte(`{"version":1,"ticket":7,"idempotencyKey":"route:/r","kind":"route","path":"/r","issue":"o/p#2","requiredResources":[],"state":"waiting-for-dependency","dependsOn":"o/p#1","wakeWhen":"completed","parkedAt":"2026-12-18T18:00:00Z","requestedAt":"2026-12-18T18:00:00Z","blockers":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.State != PendingLeaseWaitingForDependency || !row.State.Active() {
+		t.Fatalf("row = %+v", row)
+	}
+	if row.DependsOn != "o/p#1" || row.WakeWhen != "completed" || row.ParkedAt == "" {
+		t.Fatalf("dependency attributes = %+v", row)
+	}
+}
+
+func TestDecodePendingLeaseAcceptsBothLegacyLeaseTokens(t *testing.T) {
+	for _, token := range []string{"lease-pending", "lease pending"} {
+		row, err := DecodePendingLease([]byte(`{"version":1,"ticket":1,"state":"` + token + `"}`))
+		if err != nil || row.State != PendingLeaseWaitingForLease || row.LegacyState != token {
+			t.Fatalf("%q = %+v err=%v", token, row, err)
+		}
+	}
+}

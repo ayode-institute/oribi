@@ -248,6 +248,8 @@ func DisplayWorkflow(state string) string {
 	switch state {
 	case string(records.WorkflowWaitingForLease):
 		return "waiting for lease"
+	case string(records.WorkflowWaitingForDependency):
+		return "waiting for dependency"
 	case string(records.WorkflowNeedsHuman):
 		return "needs human"
 	}
@@ -264,6 +266,9 @@ func WorkflowLines(workflow *records.Workflow) []string {
 		return []string{"workflow   not recorded"}
 	}
 	head := "workflow   " + DisplayWorkflow(string(workflow.State))
+	if workflow.State == records.WorkflowWaitingForDependency {
+		head = "workflow   parked on " + workflowValue(workflow.DependsOn, "not recorded")
+	}
 	if workflow.LegacyState != "" {
 		head += " (legacy " + workflow.LegacyState + ")"
 	}
@@ -290,6 +295,10 @@ func WorkflowLines(workflow *records.Workflow) []string {
 		lines = append(lines, "           held by "+workflowValue(workflow.HeldBy, "not recorded"))
 		lines = append(lines, "           expires "+workflowValue(workflow.ExpiresAt, "not recorded"))
 		lines = append(lines, fmt.Sprintf("           retry count %d", workflow.RetryCount))
+	}
+	if workflow.State == records.WorkflowWaitingForDependency {
+		lines = append(lines, "           wake when "+workflowValue(workflow.WakeWhen, "not recorded"))
+		lines = append(lines, "           parked at "+workflowValue(workflow.ParkedAt, "not recorded"))
 	}
 	if workflow.State == records.WorkflowNeedsHuman {
 		lines = append(lines, "           question "+workflowValue(workflow.Question, "not recorded"))
@@ -334,6 +343,10 @@ func WorkflowSummary(workflow *records.Workflow) string {
 			parts = append(parts, "expires "+workflow.ExpiresAt)
 		}
 	}
+	if workflow.State == records.WorkflowWaitingForDependency {
+		parts = append(parts, "parked on "+workflowValue(workflow.DependsOn, "not recorded"))
+		parts = append(parts, "wake when "+workflowValue(workflow.WakeWhen, "not recorded"))
+	}
 	if workflow.GateResult != "" {
 		parts = append(parts, "gate "+strings.TrimSpace(workflow.Gate+" "+workflow.GateResult))
 	}
@@ -370,6 +383,12 @@ func QueueSummary(entry *records.PendingLease) string {
 		return "queue not recorded"
 	}
 	parts := []string{fmt.Sprintf("ticket %d %s", entry.Ticket, entry.State)}
+	if entry.DependsOn != "" {
+		parts = append(parts, "parked on "+entry.DependsOn)
+	}
+	if entry.WakeWhen != "" {
+		parts = append(parts, "wake when "+entry.WakeWhen)
+	}
 	if len(entry.RequiredResources) > 0 {
 		parts = append(parts, "resources "+strings.Join(entry.RequiredResources, ", "))
 	}
@@ -396,6 +415,15 @@ func QueueLines(entry *records.PendingLease) []string {
 	lines := []string{line}
 	if entry.Issue != "" {
 		lines = append(lines, "        issue "+entry.Issue)
+	}
+	if entry.DependsOn != "" {
+		lines = append(lines, "        parked on "+entry.DependsOn)
+	}
+	if entry.WakeWhen != "" {
+		lines = append(lines, "        wake when "+entry.WakeWhen)
+	}
+	if entry.ParkedAt != "" {
+		lines = append(lines, "        parked at "+entry.ParkedAt)
 	}
 	if len(entry.RequiredResources) > 0 {
 		lines = append(lines, "        resources "+strings.Join(entry.RequiredResources, ", "))

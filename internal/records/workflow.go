@@ -17,13 +17,14 @@ import (
 type WorkflowState string
 
 const (
-	WorkflowQueued          WorkflowState = "queued"
-	WorkflowActive          WorkflowState = "active"
-	WorkflowWaitingForLease WorkflowState = "waiting-for-lease"
-	WorkflowNeedsHuman      WorkflowState = "needs-human"
-	WorkflowFailed          WorkflowState = "failed"
-	WorkflowCompleted       WorkflowState = "completed"
-	WorkflowAbandoned       WorkflowState = "abandoned"
+	WorkflowQueued               WorkflowState = "queued"
+	WorkflowActive               WorkflowState = "active"
+	WorkflowWaitingForLease      WorkflowState = "waiting-for-lease"
+	WorkflowWaitingForDependency WorkflowState = "waiting-for-dependency"
+	WorkflowNeedsHuman           WorkflowState = "needs-human"
+	WorkflowFailed               WorkflowState = "failed"
+	WorkflowCompleted            WorkflowState = "completed"
+	WorkflowAbandoned            WorkflowState = "abandoned"
 )
 
 // Known reports whether a state is canonical. A legacy token is mapped by
@@ -31,7 +32,8 @@ const (
 func (s WorkflowState) Known() bool {
 	switch s {
 	case WorkflowQueued, WorkflowActive, WorkflowWaitingForLease,
-		WorkflowNeedsHuman, WorkflowFailed, WorkflowCompleted, WorkflowAbandoned:
+		WorkflowWaitingForDependency, WorkflowNeedsHuman, WorkflowFailed,
+		WorkflowCompleted, WorkflowAbandoned:
 		return true
 	}
 	return false
@@ -43,8 +45,8 @@ func CanonicalWorkflowState(raw string) (state WorkflowState, legacy bool, err e
 	value := strings.TrimSpace(raw)
 	switch value {
 	case string(WorkflowQueued), string(WorkflowActive), string(WorkflowWaitingForLease),
-		string(WorkflowNeedsHuman), string(WorkflowFailed), string(WorkflowCompleted),
-		string(WorkflowAbandoned):
+		string(WorkflowWaitingForDependency), string(WorkflowNeedsHuman), string(WorkflowFailed),
+		string(WorkflowCompleted), string(WorkflowAbandoned):
 		return WorkflowState(value), false, nil
 	case "pending":
 		return WorkflowQueued, true, nil
@@ -61,7 +63,7 @@ func CanonicalWorkflowState(raw string) (state WorkflowState, legacy bool, err e
 	case "suspended":
 		return "", false, fmt.Errorf("suspended is ambiguous; classify by the recorded reason")
 	case "blocked":
-		return "", false, fmt.Errorf("blocked is ambiguous; a review/dependency block is needs-human and a lease hold is waiting-for-lease")
+		return "", false, fmt.Errorf("blocked is ambiguous; a review/external block is needs-human, another issue/route wait is waiting-for-dependency, and a lease hold is waiting-for-lease")
 	case "working", "stalled", "dead", "unmeasured":
 		return "", false, fmt.Errorf("%s is a liveness verdict, not a workflow state", value)
 	}
@@ -101,6 +103,9 @@ type Workflow struct {
 	PendingLease  []string      `json:"pendingLease,omitempty"`
 	HeldBy        string        `json:"heldBy,omitempty"`
 	ExpiresAt     string        `json:"expiresAt,omitempty"`
+	DependsOn     string        `json:"dependsOn,omitempty"`
+	WakeWhen      string        `json:"wakeWhen,omitempty"`
+	ParkedAt      string        `json:"parkedAt,omitempty"`
 	Question      string        `json:"question,omitempty"`
 	Finding       string        `json:"finding,omitempty"`
 	AbandonedBy   string        `json:"abandonedBy,omitempty"`
