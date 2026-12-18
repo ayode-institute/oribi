@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
 )
 
@@ -66,5 +67,67 @@ func TestWriteShowNamesTheRunInRouteHistory(t *testing.T) {
 	text := out.String()
 	if !strings.Contains(text, "run=run-b") || !strings.Contains(text, "run=run-a") {
 		t.Fatalf("route history must name each run:\n%s", text)
+	}
+}
+
+// TestWriteLiveLabelsLeasePending pins the console half of the contract: the
+// writer's `lease-pending` is shown as `lease pending`, and the refusal names
+// the waiting key instead of reading as a failure.
+func TestWriteLiveLabelsLeasePending(t *testing.T) {
+	lease := &records.Lease{
+		State: records.LeasePending,
+		Pending: &records.LeasePendingDetail{
+			Keys: []string{"build:global"},
+			Blockers: []records.LeaseBlocker{{
+				Resource: "build:global", LeaseID: "lse_2", Producer: "hartebeest",
+				ExpiresAt: "2026-12-18T05:52:52Z",
+			}},
+		},
+	}
+	var out strings.Builder
+	WriteLive(&out, Live{
+		Root: "/r", ReadAt: "now", Links: 1,
+		Instances: []Instance{{
+			Key: "job-1", Verdict: string(records.VerdictLeasePending),
+			Refusal: decide.LeasePendingText(lease), Lease: lease,
+		}},
+	})
+	text := out.String()
+	for _, want := range []string{"lease pending", "build:global", "hartebeest", "lse_2"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("live output lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestLeaseLinesDistinguishesNoLeaseFromNoRecord pins the difference the reader
+// must never collapse: an empty hold is a recorded row; a missing snapshot is
+// not a zero.
+func TestLeaseLinesDistinguishesNoLeaseFromNoRecord(t *testing.T) {
+	if got := strings.Join(LeaseLines(nil), "\n"); !strings.Contains(got, "not recorded") {
+		t.Fatalf("missing snapshot = %q, want not recorded", got)
+	}
+	if got := strings.Join(LeaseLines(&records.Lease{State: records.LeaseNone}), "\n"); !strings.Contains(got, "no lease held") {
+		t.Fatalf("empty hold = %q, want no lease held", got)
+	}
+}
+
+// An unreadable lease is reported as a refused lease, and the instance's
+// liveness verdict stands.
+func TestWriteLiveReportsAnUnreadableLease(t *testing.T) {
+	var out strings.Builder
+	WriteLive(&out, Live{
+		Root: "/r", ReadAt: "now", Links: 1,
+		Instances: []Instance{{
+			Key: "job-1", Verdict: string(records.VerdictWorking),
+			LeaseError: `decode lease: state "paused" is not recognized`,
+		}},
+	})
+	text := out.String()
+	if !strings.Contains(text, "working") {
+		t.Fatalf("the liveness verdict must stand:\n%s", text)
+	}
+	if !strings.Contains(text, "lease refused") || !strings.Contains(text, "not recognized") {
+		t.Fatalf("the lease refusal must be reported:\n%s", text)
 	}
 }

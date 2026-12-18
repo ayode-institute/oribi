@@ -58,7 +58,7 @@ two current-state snapshots live beside it under the storage root:
     ├── plans/<run-id>/             plan/session/route/handoff documents
     ├── evidence/<run-id>/          verdicts, validation logs, diffs, attachments
     └── state/                      ready/launch/config, liveness.json,
-                                    supervision.json, opencode.db
+                                    supervision.json, lease.json, opencode.db
 ```
 
 The registry leaf is addressed **by issue first**: one leaf per issue, holding
@@ -94,9 +94,10 @@ A leaf written before the v2 reset still carries `@liveness`, `@supervision`,
 legacy fallback, and `verify` accepts their collections rather than failing
 them; only a **new** leaf is required to keep the three-collection shape. The
 current liveness and supervision records are the local snapshots
-`state/liveness.json` and `state/supervision.json`; the last `@state` row is the
-current route state and result. That collection is history for the **issue**, not
-for one run: an issue can be re-run, and each run's rows chain only within that
+`state/liveness.json`, `state/supervision.json` and the route-level
+`state/lease.json`; the last `@state` row is the current route state and result.
+That collection is history for the **issue**, not for one run: an issue can be
+re-run, and each run's rows chain only within that
 run while `seq` stays monotonic across the leaf.
 
 For a leaf, the local state directory resolves from `@session.storage.stateDir`
@@ -141,8 +142,9 @@ leaf with no liveness record but a live process is **unmeasured**, not dead (see
 
 Storage v2 moved the current state out of Sassaby without rewriting the
 vocabulary: `state/liveness.json` and `state/supervision.json` carry the same
-row shapes the collections did, `@session` ready rows gained a `storage` object,
-and `@state` records route transitions. `@state.from` and `@state.to` are route
+row shapes the collections did, `state/lease.json` carries the route's lease
+(or a recorded `none`) without pretending to be a liveness verdict, `@session`
+ready rows gained a `storage` object, and `@state` records route transitions. `@state.from` and `@state.to` are route
 states; they are never the liveness `state` or `verdict`, and a reader that
 confused the two would report a route move as a change in working state. The
 legacy collections stay readable for the leaves that already carry them.
@@ -751,7 +753,7 @@ and nothing more:
 
 | Node | Source | Shows |
 |---|---|---|
-| Hartebeest | `@state`, the leaf's identity | the issue the job serves, the current route state and the result the last transition recorded |
+| Hartebeest | `@state`, `state/lease.json`, the leaf's identity | the issue the job serves, the current route state and the result the last transition recorded, and the lease the route holds or is waiting for |
 | Klipspringer | `state/supervision.json`, `state/liveness.json` (legacy: `@supervision`, `@liveness`) | the role and step, the process table — the one record a wedged agent cannot write for itself — the OpenCode session the gateway is speaking to, and the run's instance history |
 | Blesbok | `state/liveness.json`, `@session`, and on a legacy leaf `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
 
@@ -998,6 +1000,7 @@ writer's current record and wins over a legacy row when both exist.
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 | no liveness record, no supervision record | **Unmeasured.** A missing record is not a death, and the reader does not fall back to guessing. Exit code `5`. |
+| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. |
 | no liveness record, `supervision.alive:true` | **Unmeasured.** The instance is not dead, and nothing recorded whether it is working. Exit code `5`. |
 | no liveness record, `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 

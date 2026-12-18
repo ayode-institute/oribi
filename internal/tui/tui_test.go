@@ -1419,6 +1419,32 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 	}
 }
 
+// A lease-pending route is working, not parked: it stays in the live tally and
+// its status is labelled in the prose form the writer's vocabulary does not use.
+func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
+	model := treeModel()
+	model.Rows = append(model.Rows,
+		Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"})
+	tally := model.tally()
+	for _, want := range []string{"2 live", "1 lease pending"} {
+		if !strings.Contains(tally, want) {
+			t.Fatalf("tally = %q, want %q", tally, want)
+		}
+	}
+	if verdictLabel("lease-pending") != "lease pending" {
+		t.Fatalf("label = %q", verdictLabel("lease-pending"))
+	}
+	if verdictStyle("lease-pending") != cyanStyle {
+		t.Fatal("a pending lease must read as informational, not as a fault")
+	}
+	if statusGlyph("lease-pending") != "⏸" {
+		t.Fatalf("glyph = %q", statusGlyph("lease-pending"))
+	}
+	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
+		t.Fatalf("columns = %q", rendered)
+	}
+}
+
 // detailRecordCell is the record half of one details-pane row: the cell between
 // the pane divider and the description divider.
 func detailRecordCell(t *testing.T, row string) string {

@@ -199,7 +199,14 @@ func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error
 	if err != nil {
 		return decision, current, err
 	}
-	if decision.Verdict == records.VerdictWorking {
+	decision, err = decide.WithLease(decision, current.Lease)
+	if err != nil {
+		return decide.Decision{}, current, err
+	}
+	decision.LeaseError = current.LeaseError
+	if decision.Verdict == records.VerdictWorking || decision.Verdict == records.VerdictLeasePending {
+		// A pending lease is the writer's route status: the intervention record
+		// cannot change it, and reading it would be a second opinion.
 		return decision, current, nil
 	}
 	newest, recorded, err := leaf.LastIntervention()
@@ -207,7 +214,15 @@ func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error
 		return decide.Decision{}, current, err
 	}
 	decision, err = decide.Decide(current.Liveness, current.Supervision, decide.InterventionState{Recorded: recorded, Newest: newest})
-	return decision, current, err
+	if err != nil {
+		return decision, current, err
+	}
+	decision, err = decide.WithLease(decision, current.Lease)
+	if err != nil {
+		return decide.Decision{}, current, err
+	}
+	decision.LeaseError = current.LeaseError
+	return decision, current, nil
 }
 
 func instanceOf(key string, decision decide.Decision) render.Instance {
@@ -216,6 +231,8 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		InterventionVerdict: string(decision.InterventionVerdict),
 		Subject:             string(decision.Subject),
 		Intervention:        decision.Intervention,
+		Lease:               decision.Lease,
+		LeaseError:          decision.LeaseError,
 	}
 	if row := decision.Liveness; row != nil {
 		instance.Issue = row.Issue.String()
@@ -972,6 +989,13 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 			if route.Terminal {
 				lines = append(lines, "terminal  true")
 			}
+		}
+	}
+	if instance.LeaseError != "" {
+		lines = append(lines, "lease     refused: "+instance.LeaseError)
+	} else if instance.Lease != nil {
+		for _, line := range render.LeaseLines(instance.Lease) {
+			lines = append(lines, strings.Replace(line, "lease   ", "lease     ", 1))
 		}
 	}
 	if line := convergenceLine(leaf); line != "" {

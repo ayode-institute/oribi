@@ -61,6 +61,9 @@ const (
 	// ReasonUnmeasured is a leaf with no `@liveness` row whose supervisor reports
 	// the process alive. Nothing recorded progress, and nothing recorded a death.
 	ReasonUnmeasured Reason = "liveness-absent-supervisor-alive"
+	// ReasonLeasePending is the writer's recorded route state: acquisition is
+	// blocked by another holder. It is not a liveness measurement.
+	ReasonLeasePending Reason = "lease-pending-recorded"
 )
 
 // InterventionState is what a leaf's `@interventions` collection says about the
@@ -134,6 +137,77 @@ type Decision struct {
 	InterventionVerdict InterventionVerdict
 	// Subject says what a stalled refusal is about; empty for other verdicts.
 	Subject RefusalSubject
+	// Lease is the writer's route-level lease snapshot, when one was recorded.
+	// It is evidence, not a second liveness measurement.
+	Lease *records.Lease
+	// LeaseError is a snapshot that exists but cannot be read. It never changes
+	// the verdict: the liveness row is still the writer's answer.
+	LeaseError string
+}
+
+// WithLease applies the writer's lease snapshot to a liveness decision. A
+// pending acquisition is a recorded route status that outranks liveness: the
+// route is waiting for a resource and no step is running, so "unmeasured" or a
+// stale working verdict would misstate it. Every other lease state leaves the
+// liveness decision unchanged and only carries the snapshot for display.
+func WithLease(decision Decision, lease *records.Lease) (Decision, error) {
+	if lease == nil {
+		return decision, nil
+	}
+	if !lease.State.Known() {
+		return Decision{}, fmt.Errorf("lease: state %q is not recognized", lease.State)
+	}
+	decision.Lease = lease
+	if lease.State != records.LeasePending {
+		return decision, nil
+	}
+	decision.Verdict = records.VerdictLeasePending
+	decision.Reason = ReasonLeasePending
+	decision.Refusal = LeasePendingText(lease)
+	return decision, nil
+}
+
+// LeasePendingText states why a route is waiting, in the writer's own terms. A
+// missing key or holder is reported as missing; it is never filled from another
+// source or omitted.
+func LeasePendingText(lease *records.Lease) string {
+	if lease == nil || lease.Pending == nil {
+		return "lease pending: the writer recorded no pending detail"
+	}
+	pending := lease.Pending
+	lines := []string{}
+	if len(pending.Keys) == 0 {
+		lines = append(lines, "lease pending: the writer recorded no pending key")
+	} else {
+		lines = append(lines, "lease pending: "+strings.Join(pending.Keys, ", "))
+	}
+	if len(pending.Blockers) == 0 {
+		lines = append(lines, "held by another instance; the writer recorded no holder")
+	} else {
+		for _, blocker := range pending.Blockers {
+			who := blocker.Producer
+			if who == "" {
+				who = "another instance"
+			}
+			detail := fmt.Sprintf("%s held by %s", blocker.Resource, who)
+			if blocker.LeaseID != "" {
+				detail += " (lease " + blocker.LeaseID
+				if blocker.ExpiresAt != "" {
+					detail += ", expires " + blocker.ExpiresAt
+				}
+				detail += ")"
+			}
+			lines = append(lines, detail)
+		}
+	}
+	if pending.Attempt > 0 {
+		line := fmt.Sprintf("attempt %d", pending.Attempt)
+		if pending.Deadline != "" {
+			line += ", deadline " + pending.Deadline
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Decide applies the contract to one leaf's rows.

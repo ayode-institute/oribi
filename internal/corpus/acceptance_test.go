@@ -65,6 +65,10 @@ func conclude(t *testing.T, leaf *registry.Leaf) decide.Decision {
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
+	decision, err = decide.WithLease(decision, current.Lease)
+	if err != nil {
+		t.Fatalf("WithLease: %v", err)
+	}
 	return decision
 }
 
@@ -114,6 +118,86 @@ func TestEveryScenarioConcludesAsTheContractSays(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLeaseSnapshotsAreReadFromTheWriter pins the three writer-recorded lease
+// states: pending with a key and holder, held with its keys and expiry, and
+// pending with no key reported as a missing key rather than inferred.
+func TestLeaseSnapshotsAreReadFromTheWriter(t *testing.T) {
+	root := build(t)
+	pendingLeaf, found, err := root.Leaf(issue(t, corpus.Issues.LeasePending))
+	if err != nil || !found {
+		t.Fatalf("pending leaf: %v found=%v", err, found)
+	}
+	current, err := pendingLeaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Lease == nil || current.Lease.State != records.LeasePending {
+		t.Fatalf("pending lease = %+v", current.Lease)
+	}
+	if current.Lease.Pending == nil || len(current.Lease.Pending.Keys) != 2 ||
+		current.Lease.Pending.Keys[0] != "build:global" ||
+		current.Lease.Pending.Keys[1] != "stack:development/example/blue" {
+		t.Fatalf("pending detail = %+v", current.Lease.Pending)
+	}
+	if len(current.Lease.Pending.Blockers) != 2 ||
+		current.Lease.Pending.Blockers[0].LeaseID != "lse_other" ||
+		current.Lease.Pending.Blockers[1].LeaseID != "lse_stack" {
+		t.Fatalf("blockers = %+v", current.Lease.Pending.Blockers)
+	}
+	decision := conclude(t, pendingLeaf)
+	if decision.Verdict != records.VerdictLeasePending {
+		t.Fatalf("verdict = %s, want lease-pending", decision.Verdict)
+	}
+	for _, want := range []string{"build:global", "stack:development/example/blue", "hartebeest", "lse_other", "lse_stack"} {
+		if !strings.Contains(decision.Refusal, want) {
+			t.Errorf("refusal %q must contain %q", decision.Refusal, want)
+		}
+	}
+
+	heldLeaf, found, err := root.Leaf(issue(t, corpus.Issues.LeaseHeld))
+	if err != nil || !found {
+		t.Fatalf("held leaf: %v found=%v", err, found)
+	}
+	held, err := heldLeaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Lease == nil || held.Lease.State != records.LeaseHeld || held.Lease.LeaseID != "lse_ours" {
+		t.Fatalf("held lease = %+v", held.Lease)
+	}
+	if len(held.Lease.Keys) != 2 || held.Lease.ExpiresAt == "" {
+		t.Fatalf("held detail = %+v", held.Lease)
+	}
+	if got := conclude(t, heldLeaf).Verdict; got != records.VerdictWorking {
+		t.Fatalf("held route verdict = %s, want the liveness verdict unchanged", got)
+	}
+
+	noKeyLeaf, found, err := root.Leaf(issue(t, corpus.Issues.LeasePendingNoKey))
+	if err != nil || !found {
+		t.Fatalf("no-key leaf: %v found=%v", err, found)
+	}
+	noKey := conclude(t, noKeyLeaf)
+	if noKey.Verdict != records.VerdictLeasePending {
+		t.Fatalf("verdict = %s, want lease-pending", noKey.Verdict)
+	}
+	if !strings.Contains(noKey.Refusal, "no pending key") {
+		t.Fatalf("refusal %q must report the missing key", noKey.Refusal)
+	}
+
+	// An empty hold is a recorded row, not an absent one.
+	noneLeaf, found, err := root.Leaf(issue(t, corpus.Issues.NoLiveness))
+	if err != nil || !found {
+		t.Fatalf("no-liveness leaf: %v found=%v", err, found)
+	}
+	none, err := noneLeaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none.Lease == nil || none.Lease.State != records.LeaseNone {
+		t.Fatalf("empty hold = %+v, want the recorded none state", none.Lease)
 	}
 }
 
@@ -198,8 +282,8 @@ func TestLiveIsTheEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != 13 {
-		t.Fatalf("got %d links, want 13", len(links))
+	if len(links) != 16 {
+		t.Fatalf("got %d links, want 16", len(links))
 	}
 	for _, link := range links {
 		if link.Err != nil {
@@ -481,14 +565,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 23 {
-		t.Fatalf("got %d agent rows, want 23", len(agents))
+	if len(agents) != 26 {
+		t.Fatalf("got %d agent rows, want 26", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 23 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 26 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -509,8 +593,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 23 {
-		t.Fatalf("inspected %d leaves, want 23", report.Leaves)
+	if report.Leaves != 26 {
+		t.Fatalf("inspected %d leaves, want 26", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a

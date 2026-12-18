@@ -127,7 +127,92 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		lines = append(lines, plain(""), plain(fmt.Sprintf("usage     %s tokens · %s calls · %d agents · %s",
 			compactTokens(measured.InputTokens+measured.OutputTokens), thousands(measured.ToolCalls), measured.Agents, cost)))
 	}
+	lines = append(lines, plain(""), plain("LEASES"))
+	if instance.LeaseError != "" {
+		lines = append(lines, leaseAnalysisError(instance.LeaseError)...)
+	} else {
+		lines = append(lines, leaseAnalysis(instance.Lease)...)
+	}
 	return lines
+}
+
+// leaseAnalysis states the writer's lease snapshot. A missing record says so;
+// it is not "no lease held". A pending state names every key and blocker the
+// writer recorded, and reports a missing key rather than inferring one.
+func leaseAnalysisError(text string) []tui.AnalysisLine {
+	return []tui.AnalysisLine{adverse("refused: " + text)}
+}
+
+func leaseAnalysis(lease *records.Lease) []tui.AnalysisLine {
+	if lease == nil {
+		return []tui.AnalysisLine{plain("not recorded")}
+	}
+	switch lease.State {
+	case records.LeaseNone:
+		return []tui.AnalysisLine{plain("no lease held")}
+	case records.LeaseHeld:
+		head := "held"
+		if lease.LeaseID != "" {
+			head = lease.LeaseID + "   held"
+		}
+		lines := []tui.AnalysisLine{plain(head)}
+		for _, key := range lease.Keys {
+			lines = append(lines, plain("  "+key))
+		}
+		if lease.AcquiredAt != "" || lease.ExpiresAt != "" {
+			text := ""
+			if lease.AcquiredAt != "" {
+				text = "acquired " + lease.AcquiredAt
+			}
+			if lease.ExpiresAt != "" {
+				if text != "" {
+					text += " · "
+				}
+				text += "expires " + lease.ExpiresAt
+			}
+			lines = append(lines, plain("  "+text))
+		}
+		return lines
+	case records.LeasePending:
+		lines := []tui.AnalysisLine{plain("lease pending")}
+		if lease.Pending == nil {
+			return append(lines, adverse("  the writer recorded no pending detail"))
+		}
+		if len(lease.Pending.Keys) == 0 {
+			lines = append(lines, adverse("  no pending key recorded"))
+		}
+		for _, key := range lease.Pending.Keys {
+			lines = append(lines, plain("  "+key))
+		}
+		if len(lease.Pending.Blockers) == 0 {
+			lines = append(lines, plain("  held by another instance; no holder recorded"))
+		}
+		for _, blocker := range lease.Pending.Blockers {
+			who := blocker.Producer
+			if who == "" {
+				who = "another instance"
+			}
+			text := "  " + blocker.Resource + " held by " + who
+			if blocker.LeaseID != "" {
+				text += " (lease " + blocker.LeaseID
+				if blocker.ExpiresAt != "" {
+					text += ", expires " + blocker.ExpiresAt
+				}
+				text += ")"
+			}
+			lines = append(lines, plain(text))
+		}
+		if lease.Pending.Attempt > 0 {
+			text := fmt.Sprintf("  attempt %d", lease.Pending.Attempt)
+			if lease.Pending.Deadline != "" {
+				text += " · deadline " + lease.Pending.Deadline
+			}
+			lines = append(lines, plain(text))
+		}
+		return lines
+	default:
+		return []tui.AnalysisLine{adverse("  refused: state " + string(lease.State) + " is not recognized")}
+	}
 }
 
 // analyseRun reads one issue's run record and states what is true of it now. It
