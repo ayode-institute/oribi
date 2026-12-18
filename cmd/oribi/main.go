@@ -204,6 +204,11 @@ func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error
 		return decide.Decision{}, current, err
 	}
 	decision.LeaseError = current.LeaseError
+	decision.Workflow = current.Workflow
+	if decision.Workflow == nil {
+		decision.Workflow = records.WorkflowFromLease(current.Lease)
+	}
+	decision.WorkflowError = current.WorkflowError
 	if decision.Verdict == records.VerdictWorking || decision.Verdict == records.VerdictLeasePending {
 		// A pending lease is the writer's route status: the intervention record
 		// cannot change it, and reading it would be a second opinion.
@@ -222,6 +227,11 @@ func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error
 		return decide.Decision{}, current, err
 	}
 	decision.LeaseError = current.LeaseError
+	decision.Workflow = current.Workflow
+	if decision.Workflow == nil {
+		decision.Workflow = records.WorkflowFromLease(current.Lease)
+	}
+	decision.WorkflowError = current.WorkflowError
 	return decision, current, nil
 }
 
@@ -233,6 +243,15 @@ func instanceOf(key string, decision decide.Decision) render.Instance {
 		Intervention:        decision.Intervention,
 		Lease:               decision.Lease,
 		LeaseError:          decision.LeaseError,
+		Workflow:            decision.Workflow,
+		WorkflowError:       decision.WorkflowError,
+	}
+	if decision.Workflow != nil {
+		if decision.Workflow.LegacyState == "lease-pending" {
+			instance.WorkflowSource = "lease"
+		} else {
+			instance.WorkflowSource = "snapshot"
+		}
 	}
 	if row := decision.Liveness; row != nil {
 		instance.Issue = row.Issue.String()
@@ -286,6 +305,18 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 	if err != nil {
 		return render.Live{}, nil, err
 	}
+	waiting, err := root.WaitingLinks()
+	if err != nil {
+		return render.Live{}, nil, err
+	}
+	attention, err := root.AttentionLinks()
+	if err != nil {
+		return render.Live{}, nil, err
+	}
+	abandoned, err := root.AbandonedLinks()
+	if err != nil {
+		return render.Live{}, nil, err
+	}
 	suspended, err := root.SuspendedLinks()
 	if err != nil {
 		return render.Live{}, nil, err
@@ -314,7 +345,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			queueByIssue[entry.Issue] = entry
 		}
 	}
-	leaves := make(map[string]*registry.Leaf, len(links)+len(suspended)+len(succeeded))
+	leaves := make(map[string]*registry.Leaf, len(links)+len(waiting)+len(attention)+len(abandoned)+len(suspended)+len(succeeded))
 	for _, link := range links {
 		if link.Err != nil {
 			// A dangling link is a link: it is reported, and its instance is
@@ -333,6 +364,31 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			continue
 		}
 		document.Instances = append(document.Instances, instanceOf(link.Key, decision))
+	}
+	// The canonical buckets are writer-maintained indexes. They are enumerated
+	// exactly like _suspended; a leaf's own workflow snapshot outranks the bucket
+	// default, and the bucket only fills a state the writer did not record.
+	for _, bucket := range []struct {
+		links []registry.Live
+		state records.WorkflowState
+		count *int
+	}{
+		{waiting, records.WorkflowWaitingForLease, &document.Waiting},
+		{attention, records.WorkflowNeedsHuman, &document.Attention},
+		{abandoned, records.WorkflowAbandoned, &document.Abandoned},
+	} {
+		for _, link := range bucket.links {
+			if _, seen := leaves[link.Key]; seen || link.Err != nil || link.Leaf == nil {
+				continue
+			}
+			row, err := link.Leaf.LastRouteState()
+			if err != nil {
+				continue
+			}
+			document.Instances = append(document.Instances, bucketInstance(link.Key, row, link.Leaf, bucket.state))
+			*bucket.count++
+			leaves[link.Key] = link.Leaf
+		}
 	}
 	// The finished indexes are enumeration only: the leaf's newest route row
 	// decides, and a new run or resume clears the mark. A live claim always wins;
@@ -384,10 +440,9 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			copy := entry
 			instance.Queue = &copy
 			matched[instance.Issue] = true
-			if instance.Verdict == render.SuspendedVerdict && queueLeaseAwaiting(entry) {
-				instance.Verdict = render.BlockedVerdict
-				document.Suspended--
-				document.Blocked++
+			if instance.WorkflowSource != "snapshot" {
+				instance.Workflow = workflowFromPendingLease(entry)
+				instance.WorkflowSource = "queue"
 			}
 		}
 	}
@@ -398,15 +453,7 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		if matched[entry.Issue] || strings.TrimSpace(entry.Issue) == "" {
 			continue
 		}
-		verdict := ""
-		switch entry.State {
-		case records.PendingLeasePending, records.PendingLeaseStarting:
-			verdict = render.QueuedVerdict
-		case records.PendingLeaseLeasePending:
-			verdict = string(records.VerdictLeasePending)
-		case records.PendingLeaseFailed:
-			verdict = render.FailedVerdict
-		default:
+		if !entry.State.Active() {
 			continue
 		}
 		key := fmt.Sprintf("queue-%d", entry.Ticket)
@@ -418,13 +465,35 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		}
 		copy := entry
 		document.Instances = append(document.Instances, render.Instance{
-			Key: key, Issue: entry.Issue, Verdict: verdict,
+			Key: key, Issue: entry.Issue, Verdict: string(records.VerdictUnmeasured),
 			State: string(entry.State), Idle: "-",
-			Reason: fmt.Sprintf("queue ticket %d · %s", entry.Ticket, entry.State),
-			Queue:  &copy,
+			Reason:   fmt.Sprintf("queue ticket %d · %s", entry.Ticket, entry.State),
+			Queue:    &copy,
+			Workflow: workflowFromPendingLease(entry),
 		})
 	}
 	return document, leaves, nil
+}
+
+// bucketInstance renders a leaf from a canonical writer bucket. The leaf's own
+// workflow snapshot wins; the bucket only supplies a default when the writer
+// recorded no canonical state.
+func bucketInstance(key string, row *records.RouteState, leaf *registry.Leaf, state records.WorkflowState) render.Instance {
+	instance := finishedInstance(key, row, render.SuspendedVerdict, leaf)
+	if instance.Workflow != nil {
+		return instance
+	}
+	workflow := &records.Workflow{State: state}
+	if state == records.WorkflowNeedsHuman {
+		workflow.Question = "The route is parked for a decision: continue, revise, or abandon."
+		workflow.Finding = row.Reason
+	}
+	if state == records.WorkflowAbandoned {
+		workflow.AuthorityError = "abandoned without an authorized actor; the writer recorded no abandonedBy"
+	}
+	instance.Workflow = workflow
+	instance.WorkflowSource = "bucket"
+	return instance
 }
 
 // suspendedInstance renders a route that left the live set into the attention
@@ -434,17 +503,33 @@ func suspendedInstance(key string, row *records.RouteState, leaf *registry.Leaf)
 	if row == nil || (row.Outcome != records.RouteStopped && !row.Terminal) {
 		return render.Instance{}, false
 	}
-	verdict := render.SuspendedVerdict
-	if leaseBlocked(row, leaf) {
-		verdict = render.BlockedVerdict
+	instance := finishedInstance(key, row, render.SuspendedVerdict, leaf)
+	if instance.Workflow == nil {
+		instance.Workflow = workflowFromRouteState(row)
+		if instance.Workflow != nil {
+			instance.WorkflowSource = "route"
+		}
 	}
-	return finishedInstance(key, row, verdict, leaf), true
+	return instance, true
 }
 
-// queueLeaseAwaiting reports whether Eland's row says the queued launch is
-// waiting for a lease. Admission pending and starting are not lease waits.
-func queueLeaseAwaiting(entry records.PendingLease) bool {
-	return entry.State == records.PendingLeaseLeasePending
+// workflowFromPendingLease maps Eland's canonical queue row to the same
+// writer-read workflow record. The queue row is a writer record; it is not
+// inferred from the leaf or from Kudu.
+func workflowFromPendingLease(entry records.PendingLease) *records.Workflow {
+	state := records.WorkflowState(entry.State)
+	if !state.Known() {
+		return nil
+	}
+	return &records.Workflow{
+		State: state, LegacyState: entry.LegacyState, Phase: entry.Phase,
+		Gate: entry.Gate, GateResult: entry.GateResult, LastError: entry.LastError,
+		RetryCount: entry.RetryCount, PendingLease: entry.PendingLease,
+		HeldBy: entry.HeldBy, ExpiresAt: entry.ExpiresAt,
+		Question: entry.Question, Finding: entry.Finding,
+		AbandonedBy: entry.AbandonedBy, AbandonReason: entry.AbandonReason,
+		DecidedAt: entry.DecidedAt, AuthorityError: entry.AuthorityError,
+	}
 }
 
 // leaseBlocked reports whether the writer recorded that this parked route is
@@ -500,7 +585,14 @@ func succeededInstance(key string, row *records.RouteState, leaf *registry.Leaf)
 	if row == nil || !row.Terminal {
 		return render.Instance{}, false
 	}
-	return finishedInstance(key, row, render.SucceededVerdict, leaf), true
+	instance := finishedInstance(key, row, render.SucceededVerdict, leaf)
+	if instance.Workflow == nil {
+		instance.Workflow = &records.Workflow{State: records.WorkflowCompleted}
+		instance.WorkflowSource = "completed"
+	} else if instance.WorkflowSource == "" {
+		instance.WorkflowSource = "snapshot"
+	}
+	return instance, true
 }
 
 // finishedInstance is the board row for a route that left the live set. The
@@ -520,6 +612,13 @@ func finishedInstance(key string, row *records.RouteState, verdict string, leaf 
 			}
 			instance.Lease = current.Lease
 			instance.LeaseError = current.LeaseError
+			instance.Workflow = current.Workflow
+			if instance.Workflow != nil {
+				instance.WorkflowSource = "snapshot"
+			} else if instance.Workflow = records.WorkflowFromLease(current.Lease); instance.Workflow != nil {
+				instance.WorkflowSource = "lease"
+			}
+			instance.WorkflowError = current.WorkflowError
 		}
 	}
 	return instance
@@ -759,12 +858,20 @@ func blesbokLabel(instance render.Instance) string {
 // instance has spent without opening its record. The read is the same one the
 // history block uses; a row whose leaf or journal cannot be read shows dashes,
 // never zeros, because an unreadable log is not an idle one.
+func workflowText(instance render.Instance) string {
+	if instance.Workflow == nil {
+		return "not recorded"
+	}
+	return render.DisplayWorkflow(string(instance.Workflow.State))
+}
+
 func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
 	for _, instance := range s.document.Instances {
 		row := tui.Row{
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
-			Idle: instance.Idle, State: instance.State,
+			Workflow: workflowText(instance),
+			Idle:     instance.Idle, State: instance.State,
 			Agent: instance.Agent, Step: instance.Step, Instance: instance.Instance,
 			Children: jobTree(instance, s.leaves[instance.Key]),
 		}
@@ -991,6 +1098,10 @@ func (s liveState) recordsOf(key string) tui.Record {
 	// carries. A complete history can be long; the status the operator acts on
 	// must not be pushed off the pane by it.
 	whole := make([]string, 0, len(blesbok)+len(hartebeest)+len(klipspringer))
+	workflow := render.WorkflowLines(instance.Workflow)
+	if instance.WorkflowError != "" {
+		workflow = append(workflow, "workflow   refused: "+instance.WorkflowError)
+	}
 	whole = append(whole, blesbok...)
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
@@ -1003,7 +1114,8 @@ func (s liveState) recordsOf(key string) tui.Record {
 	}
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
 		Blesbok: blesbok, Collections: collections, HistoryLogs: historyLogs,
-		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension, Blocked: blocked}
+		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension, Blocked: blocked,
+		Workflow: workflow}
 }
 
 // blockedExplanation states why a parked route is waiting on a lease. The
@@ -1663,6 +1775,11 @@ func showCommand(args []string) error {
 		}
 		instance := instanceOf(leaf.Rel, decision)
 		document.Decision = &instance
+		document.Workflow = current.Workflow
+		if document.Workflow == nil {
+			document.Workflow = records.WorkflowFromLease(current.Lease)
+		}
+		document.WorkflowError = current.WorkflowError
 		document.StateDir = current.StateDir
 		document.LivenessSource = string(current.LivenessSource)
 		document.SupervisionSource = string(current.SupervisionSource)
@@ -1672,6 +1789,9 @@ func showCommand(args []string) error {
 		}
 		if len(document.State) > 0 {
 			document.Route = &document.State[0]
+			if document.Workflow == nil {
+				document.Workflow = workflowFromRouteState(document.Route)
+			}
 		}
 		if document.Session, err = leaf.Session(); err != nil {
 			return err
@@ -1960,6 +2080,62 @@ func join(values []string) string {
 	out := values[0]
 	for _, value := range values[1:] {
 		out += " " + value
+	}
+	return out
+}
+
+// workflowFromRouteState maps a legacy stopped or terminal route row to the
+// canonical workflow vocabulary. It reads only what the writer recorded: a stop
+// reason, a terminal, or an authorization gap. It never inspects a process or
+// Kudu.
+func workflowFromRouteState(row *records.RouteState) *records.Workflow {
+	if row == nil {
+		return nil
+	}
+	if row.Terminal {
+		if row.To == "abandoned" {
+			return &records.Workflow{
+				State:          records.WorkflowAbandoned,
+				AuthorityError: "abandoned without an authorized actor; the writer recorded no abandonedBy",
+			}
+		}
+		return &records.Workflow{State: records.WorkflowCompleted}
+	}
+	if row.Outcome != records.RouteStopped {
+		return nil
+	}
+	reason := row.Reason
+	lower := strings.ToLower(reason)
+	switch {
+	case strings.Contains(lower, "lease pending deadline expired"):
+		return &records.Workflow{State: records.WorkflowFailed, LastError: reason}
+	case strings.Contains(lower, "lease: acquire"), strings.Contains(lower, "lease pending"),
+		strings.Contains(lower, "resources are held"):
+		return &records.Workflow{
+			State: records.WorkflowWaitingForLease, LegacyState: "blocked",
+			PendingLease: leaseKeysFromReason(reason), LastError: reason,
+		}
+	default:
+		return &records.Workflow{
+			State:    records.WorkflowNeedsHuman,
+			Question: "The route stopped; decide whether to continue, revise the plan, or abandon.",
+			Finding:  reason,
+		}
+	}
+}
+
+func leaseKeysFromReason(reason string) []string {
+	open := strings.Index(reason, "[")
+	close := strings.Index(reason, "]")
+	if open < 0 || close <= open {
+		return nil
+	}
+	fields := strings.Fields(strings.ReplaceAll(reason[open+1:close], ",", " "))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if field != "" {
+			out = append(out, field)
+		}
 	}
 	return out
 }

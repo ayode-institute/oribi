@@ -70,6 +70,14 @@ type Instance struct {
 	// Queue is Eland's newest pending-launch row for the issue, when one was
 	// recorded. It is scheduling evidence, not a liveness verdict.
 	Queue *records.PendingLease `json:"pendingLease,omitempty"`
+	// Workflow is the writer-read canonical workflow state, separate from the
+	// liveness verdict.
+	Workflow *records.Workflow `json:"workflow,omitempty"`
+	// WorkflowSource names which writer record supplied it: snapshot, lease,
+	// route, queue or completed. A snapshot outranks every legacy mapping.
+	WorkflowSource string `json:"workflowSource,omitempty"`
+	// WorkflowError is a workflow snapshot that exists but cannot be read.
+	WorkflowError string `json:"workflowError,omitempty"`
 }
 
 // Process is what the process table says about one instance.
@@ -133,6 +141,9 @@ type Live struct {
 	Succeeded int        `json:"succeeded"`
 	Suspended int        `json:"suspended"`
 	Blocked   int        `json:"blocked"`
+	Waiting   int        `json:"waiting"`
+	Attention int        `json:"attention"`
+	Abandoned int        `json:"abandoned"`
 	Instances []Instance `json:"instances"`
 	// QueueError reports an unreadable _index/@pendingLeases collection. The
 	// live rows still stand; the queue question is refused, not omitted.
@@ -176,6 +187,10 @@ type Show struct {
 	Queue *records.PendingLease `json:"pendingLease,omitempty"`
 	// QueueError is an unreadable _index/@pendingLeases collection.
 	QueueError string `json:"queueError,omitempty"`
+	// Workflow is the writer-read canonical workflow state for this issue.
+	Workflow *records.Workflow `json:"workflow,omitempty"`
+	// WorkflowError is a workflow snapshot that exists but cannot be read.
+	WorkflowError string `json:"workflowError,omitempty"`
 	// LivenessSource and SupervisionSource say whether each current record came
 	// from the local file or from the legacy collection.
 	LivenessSource    string `json:"livenessSource,omitempty"`
@@ -225,6 +240,128 @@ type Verify struct {
 	Worst      string           `json:"worst"`
 	AnyFinding bool             `json:"anyFinding"`
 	Findings   []verify.Finding `json:"findings"`
+}
+
+// DisplayWorkflow renders the canonical workflow state for a reader. The
+// persisted vocabulary keeps hyphens; the display states the phrase.
+func DisplayWorkflow(state string) string {
+	switch state {
+	case string(records.WorkflowWaitingForLease):
+		return "waiting for lease"
+	case string(records.WorkflowNeedsHuman):
+		return "needs human"
+	}
+	if state == "" {
+		return "not recorded"
+	}
+	return state
+}
+
+// WorkflowLines renders the writer's canonical workflow record. A missing field
+// is stated as not recorded, never inferred from liveness or Kudu.
+func WorkflowLines(workflow *records.Workflow) []string {
+	if workflow == nil {
+		return []string{"workflow   not recorded"}
+	}
+	head := "workflow   " + DisplayWorkflow(string(workflow.State))
+	if workflow.LegacyState != "" {
+		head += " (legacy " + workflow.LegacyState + ")"
+	}
+	lines := []string{head}
+	if workflow.Phase != "" {
+		lines = append(lines, "           phase "+workflow.Phase)
+	}
+	if workflow.Gate != "" || workflow.GateResult != "" {
+		gate := workflowValue(workflow.Gate, "not recorded")
+		result := workflowValue(workflow.GateResult, "not recorded")
+		lines = append(lines, "           gate "+gate+" ("+result+")")
+	}
+	if workflow.State == records.WorkflowFailed {
+		lines = append(lines, "           last error "+workflowValue(workflow.LastError, "not recorded"))
+	} else if workflow.LastError != "" {
+		lines = append(lines, "           last error "+workflow.LastError)
+	}
+	if workflow.State == records.WorkflowWaitingForLease {
+		keys := "not recorded"
+		if len(workflow.PendingLease) > 0 {
+			keys = strings.Join(workflow.PendingLease, ", ")
+		}
+		lines = append(lines, "           pending lease "+keys)
+		lines = append(lines, "           held by "+workflowValue(workflow.HeldBy, "not recorded"))
+		lines = append(lines, "           expires "+workflowValue(workflow.ExpiresAt, "not recorded"))
+		lines = append(lines, fmt.Sprintf("           retry count %d", workflow.RetryCount))
+	}
+	if workflow.State == records.WorkflowNeedsHuman {
+		lines = append(lines, "           question "+workflowValue(workflow.Question, "not recorded"))
+		lines = append(lines, "           finding "+workflowValue(workflow.Finding, "not recorded"))
+	}
+	if workflow.State == records.WorkflowAbandoned {
+		lines = append(lines, "           abandoned by "+workflowValue(workflow.AbandonedBy, "not recorded"))
+		lines = append(lines, "           reason "+workflowValue(workflow.AbandonReason, "not recorded"))
+		lines = append(lines, "           decided at "+workflowValue(workflow.DecidedAt, "not recorded"))
+	}
+	if workflow.AuthorityError != "" {
+		lines = append(lines, "           authority "+workflow.AuthorityError)
+	}
+	return lines
+}
+
+// WorkflowState names the writer's canonical state, or "" when it recorded none.
+func WorkflowState(instance Instance) string {
+	if instance.Workflow == nil {
+		return ""
+	}
+	return string(instance.Workflow.State)
+}
+
+// WorkflowSummary is the one-line workflow statement used by the console view.
+func WorkflowSummary(workflow *records.Workflow) string {
+	if workflow == nil {
+		return "workflow not recorded"
+	}
+	parts := []string{DisplayWorkflow(string(workflow.State))}
+	if workflow.LegacyState != "" {
+		parts = append(parts, "legacy "+workflow.LegacyState)
+	}
+	if workflow.State == records.WorkflowWaitingForLease {
+		if len(workflow.PendingLease) > 0 {
+			parts = append(parts, "pending "+strings.Join(workflow.PendingLease, ", "))
+		}
+		if workflow.HeldBy != "" {
+			parts = append(parts, "held by "+workflow.HeldBy)
+		}
+		if workflow.ExpiresAt != "" {
+			parts = append(parts, "expires "+workflow.ExpiresAt)
+		}
+	}
+	if workflow.GateResult != "" {
+		parts = append(parts, "gate "+strings.TrimSpace(workflow.Gate+" "+workflow.GateResult))
+	}
+	if workflow.LastError != "" {
+		parts = append(parts, "last error "+workflow.LastError)
+	}
+	if workflow.State == records.WorkflowNeedsHuman && workflow.Question != "" {
+		parts = append(parts, "question "+workflow.Question)
+	}
+	if workflow.State == records.WorkflowAbandoned {
+		if workflow.AbandonedBy != "" {
+			parts = append(parts, "by "+workflow.AbandonedBy)
+		}
+		if workflow.AbandonReason != "" {
+			parts = append(parts, "reason "+workflow.AbandonReason)
+		}
+	}
+	if workflow.AuthorityError != "" {
+		parts = append(parts, "authority "+workflow.AuthorityError)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func workflowValue(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
 }
 
 // QueueSummary is the one-line queue statement used by the console view.
@@ -322,21 +459,31 @@ func WriteJSON(w io.Writer, document any) error {
 
 // WriteLive prints the default fleet view: one line per live instance.
 func WriteLive(w io.Writer, document Live) {
-	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended, %d blocked\n", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended, document.Blocked)
+	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended, %d blocked", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended, document.Blocked)
+	if document.Waiting > 0 {
+		fmt.Fprintf(w, ", %d waiting", document.Waiting)
+	}
+	if document.Attention > 0 {
+		fmt.Fprintf(w, ", %d attention", document.Attention)
+	}
+	if document.Abandoned > 0 {
+		fmt.Fprintf(w, ", %d abandoned", document.Abandoned)
+	}
+	fmt.Fprintln(w)
 	if len(document.Instances) == 0 {
 		fmt.Fprintln(w, "no live or finished instances")
 		return
 	}
-	fmt.Fprintf(w, "%-42s %-13s %-8s %-11s %s\n", "KEY", "VERDICT", "IDLE", "STATE", "AGENT/STEP")
+	fmt.Fprintf(w, "%-42s %-20s %-13s %-8s %-11s %s\n", "KEY", "WORKFLOW", "VERDICT", "IDLE", "STATE", "AGENT/STEP")
 	var refusals []string
 	for _, instance := range document.Instances {
 		if instance.Error != "" {
 			fmt.Fprintf(w, "%-42s %-9s %-8s %-11s %s\n", instance.Key, "?", "-", "-", instance.Error)
 			continue
 		}
-		fmt.Fprintf(w, "%-42s %-13s %-8s %-11s %s/%s\n",
-			instance.Key, DisplayVerdict(instance.Verdict), orDash(instance.Idle), orDash(instance.State),
-			orDash(instance.Agent), orDash(instance.Step))
+		fmt.Fprintf(w, "%-42s %-20s %-13s %-8s %-11s %s/%s\n",
+			instance.Key, DisplayWorkflow(WorkflowState(instance)), DisplayVerdict(instance.Verdict),
+			orDash(instance.Idle), orDash(instance.State), orDash(instance.Agent), orDash(instance.Step))
 		if instance.Refusal != "" {
 			refusals = append(refusals, instance.Key+": "+instance.Refusal)
 		}
@@ -353,6 +500,12 @@ func WriteLive(w io.Writer, document Live) {
 		}
 		if instance.Queue != nil {
 			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, QueueSummary(instance.Queue))
+		}
+		if instance.WorkflowError != "" {
+			fmt.Fprintf(w, "\n%s: workflow refused: %s\n", instance.Key, instance.WorkflowError)
+		}
+		if instance.Workflow != nil {
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, WorkflowSummary(instance.Workflow))
 		}
 	}
 	if document.QueueError != "" {
@@ -382,6 +535,12 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	if document.QueueError != "" {
 		fmt.Fprintf(w, "queue   refused: %s\n", document.QueueError)
+	}
+	if document.WorkflowError != "" {
+		fmt.Fprintf(w, "workflow refused: %s\n", document.WorkflowError)
+	}
+	for _, line := range WorkflowLines(document.Workflow) {
+		fmt.Fprintln(w, line)
 	}
 	if !document.Found {
 		fmt.Fprintf(w, "leaf  (no data for this issue)\n")

@@ -143,6 +143,11 @@ type Decision struct {
 	// LeaseError is a snapshot that exists but cannot be read. It never changes
 	// the verdict: the liveness row is still the writer's answer.
 	LeaseError string
+	// Workflow is the writer's canonical workflow snapshot, when the writer
+	// published one. It is separate from the liveness verdict.
+	Workflow *records.Workflow
+	// WorkflowError is a workflow snapshot that exists but cannot be read.
+	WorkflowError string
 }
 
 // WithLease applies the writer's lease snapshot to a liveness decision. A

@@ -238,6 +238,9 @@ type Record struct {
 	// the reason the writer recorded. It is kept apart from Suspension so the pane
 	// never calls a lease wait a suspension.
 	Blocked string
+	// Workflow is the writer-read canonical workflow state and its attributes.
+	// It is reference text for the selection pane, not a liveness verdict.
+	Workflow []string
 	// HistoryLogs are the per-instance logs the history rows can select, named
 	// history/<instance>.log, or history/<instance>.md for an archivist report.
 	// They are not strip entries: a history row chooses one, and the log pane's
@@ -265,13 +268,14 @@ type HistoryStat struct {
 
 // Row is one live instance: the job line the tree is rooted at.
 type Row struct {
-	Key     string
-	Issue   string
-	Verdict string
-	Idle    string
-	State   string
-	Agent   string
-	Step    string
+	Key      string
+	Issue    string
+	Verdict  string
+	Workflow string
+	Idle     string
+	State    string
+	Agent    string
+	Step     string
 	// Instance is the current agent instance of the job, so the history block
 	// can tell whether a selected history row is the one still running.
 	Instance string
@@ -641,7 +645,11 @@ func (m *Model) flatten(left int, now time.Time) []entry {
 			marker = foldMarker(m.nodeOpen(row.Key))
 		}
 		content := columns(row, left-statusWidth-markerWidth, now)
-		out = append(out, entry{id: row.Key, key: row.Key, status: statusGlyph(row.Verdict),
+		status := workflowGlyph(rowWorkflow(row))
+		if row.Workflow == "" {
+			status = statusGlyph(row.Verdict)
+		}
+		out = append(out, entry{id: row.Key, key: row.Key, status: status,
 			text: marker + content, content: content, job: true})
 		if !m.nodeOpen(row.Key) {
 			continue
@@ -1031,7 +1039,12 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 		label = m.detailLabel(details)
 		text = detailDescription(label)
 	}
-	lines := wrapWords(text, width)
+	lines := []string{}
+	if len(m.Records.Workflow) > 0 {
+		lines = append(lines, m.Records.Workflow...)
+		lines = append(lines, "")
+	}
+	lines = append(lines, wrapWords(text, width)...)
 	// A suspended job is parked until the operator acts on it. The reason belongs
 	// to the job, not to the line under the cursor, so the pane states it whichever
 	// line is selected.
@@ -2382,6 +2395,65 @@ func usageStyle(v *float64) string {
 	}
 }
 
+// rowWorkflow is the workflow string a row displays. A caller that has not set
+// one (a synthetic test row) falls back to its legacy verdict; a real board row
+// always carries the writer-read workflow state, including "not recorded".
+func rowWorkflow(row Row) string {
+	if strings.TrimSpace(row.Workflow) != "" {
+		return row.Workflow
+	}
+	return verdictLabel(row.Verdict)
+}
+
+// workflowLabel fits the canonical phrase into the fixed column.
+func workflowLabel(state string) string {
+	switch state {
+	case "waiting for lease":
+		return "waiting lease"
+	case "needs human":
+		return "needs human"
+	}
+	return state
+}
+
+// workflowStyle colours the workflow column. It is not a liveness colour: a
+// dead process can still have an active workflow record, and the details pane
+// states that separately.
+func workflowStyle(state string) string {
+	switch state {
+	case "queued", "waiting for lease", "not recorded":
+		return cyanStyle
+	case "active", "completed":
+		return greenStyle
+	case "needs human", "abandoned":
+		return yellowStyle
+	case "failed":
+		return redStyle
+	}
+	return ""
+}
+
+// workflowGlyph is the status cell for a workflow state.
+func workflowGlyph(state string) string {
+	switch state {
+	case "queued", "not recorded":
+		return "…"
+	case "active":
+		return "▶"
+	case "waiting for lease":
+		return "⏸"
+	case "needs human":
+		return "⚠"
+	case "failed":
+		return "✖"
+	case "completed":
+		return "✔"
+	case "abandoned":
+		return "⊘"
+	}
+	return "?"
+}
+
 // verdictStyle colours a row by the verdict it reports. Only a working verdict
 // is green; stalled is a measurement, not a fault, so it is yellow.
 func verdictStyle(verdict string) string {
@@ -2581,7 +2653,7 @@ func keyWidth(left int) int {
 
 // columnHeading is the tree's heading row, aligned with the body columns.
 func columnHeading(left int) string {
-	heading := line("VERDICT", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
+	heading := line("WORKFLOW", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
 		line("STATE", stateWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
 		line(textwidth.PadLeft("TOOL", toolWidth), toolWidth) + " " +
 		line(textwidth.PadLeft("COST", costWidth), costWidth) + " "
@@ -2599,7 +2671,7 @@ func columnHeading(left int) string {
 // measured-use cells are right aligned so a shorter count never shifts its
 // neighbours, and an unreadable log reads as a dash rather than a zero.
 func columns(row Row, left int, now time.Time) string {
-	return line(orDash(verdictLabel(row.Verdict)), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
+	return line(orDash(workflowLabel(rowWorkflow(row))), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
 		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left, now) + " " +
 		keyCell(row.Key, keyWidth(left))
 }

@@ -153,14 +153,47 @@ func queueAnalysis(entry *records.PendingLease) []tui.AnalysisLine {
 		return nil
 	}
 	lines := []tui.AnalysisLine{plain(fmt.Sprintf("ticket %d · %s", entry.Ticket, entry.State))}
+	if entry.LegacyState != "" {
+		lines = append(lines, plain("  legacy "+entry.LegacyState))
+	}
+	if entry.Phase != "" {
+		lines = append(lines, plain("  phase "+entry.Phase))
+	}
 	if len(entry.RequiredResources) > 0 {
 		lines = append(lines, plain("  resources "+strings.Join(entry.RequiredResources, ", ")))
+	}
+	if len(entry.PendingLease) > 0 {
+		lines = append(lines, plain("  pending lease "+strings.Join(entry.PendingLease, ", ")))
+	}
+	if entry.HeldBy != "" {
+		lines = append(lines, plain("  held by "+entry.HeldBy))
+	}
+	if entry.ExpiresAt != "" {
+		lines = append(lines, plain("  expires "+entry.ExpiresAt))
 	}
 	if len(entry.Blockers) > 0 {
 		lines = append(lines, adverse("  blocked by "+strings.Join(entry.Blockers, ", ")))
 	}
 	if entry.Attempts > 0 {
 		lines = append(lines, plain(fmt.Sprintf("  attempt %d", entry.Attempts)))
+	}
+	if entry.RetryCount > 0 {
+		lines = append(lines, plain(fmt.Sprintf("  retry count %d", entry.RetryCount)))
+	}
+	if entry.Question != "" {
+		lines = append(lines, adverse("  question "+entry.Question))
+	}
+	if entry.Finding != "" {
+		lines = append(lines, plain("  finding "+entry.Finding))
+	}
+	if entry.AbandonedBy != "" {
+		lines = append(lines, plain("  abandoned by "+entry.AbandonedBy))
+	}
+	if entry.AbandonReason != "" {
+		lines = append(lines, plain("  reason "+entry.AbandonReason))
+	}
+	if entry.AuthorityError != "" {
+		lines = append(lines, adverse("  authority "+entry.AuthorityError))
 	}
 	if entry.LastError != "" {
 		lines = append(lines, adverse("  error "+entry.LastError))

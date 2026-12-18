@@ -526,7 +526,8 @@ func TestScanLiveAddsQueuedIssuesWithoutALiveRow(t *testing.T) {
 		t.Fatalf("instances = %+v", document.Instances)
 	}
 	instance := document.Instances[0]
-	if instance.Key != "queue-9" || instance.Verdict != render.QueuedVerdict || instance.Queue == nil {
+	if instance.Key != "queue-9" || instance.Queue == nil || instance.Workflow == nil ||
+		instance.Workflow.State != records.WorkflowQueued || instance.Workflow.LegacyState != "pending" {
 		t.Fatalf("queued instance = %+v", instance)
 	}
 	if instance.Queue.Ticket != 9 || len(instance.Queue.Blockers) != 1 {
@@ -575,33 +576,33 @@ func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
 	}
 }
 
-// A parked route whose writer recorded a lease wait is blocked, not suspended.
-// The lease is normal serialization; a terminal route is not a blocked one, and
-// a Kudu error that is not a held lease is not a lease wait.
-func TestSuspendedInstanceLabelsLeaseWaitsAsBlocked(t *testing.T) {
+// A parked route whose writer recorded a lease wait carries the canonical
+// waiting-for-lease workflow state, while its liveness verdict remains separate.
+func TestSuspendedInstanceRecordsLeaseWorkflow(t *testing.T) {
 	row := &records.RouteState{
 		Common: records.Common{Issue: "proj#1", Step: "pull-request-1", Agent: "agent-delivery"},
 		From:   "pull-request", To: "pull-request", Outcome: records.RouteStopped,
 		Reason: "lease: acquire [build:global merge:development]: kudu: resources are held: build:global held by hartebeest (lease lse_398, expires 2026-12-18T18:00:20Z)",
 	}
 	instance, parked := suspendedInstance("proj-00000001", row, nil)
-	if !parked || instance.Verdict != render.BlockedVerdict {
-		t.Fatalf("instance = %+v parked=%t, want blocked", instance, parked)
+	if !parked || instance.Verdict != render.SuspendedVerdict ||
+		instance.Workflow == nil || instance.Workflow.State != records.WorkflowWaitingForLease {
+		t.Fatalf("instance = %+v parked=%t, want suspended + waiting-for-lease", instance, parked)
 	}
 	if instance.Reason != row.Reason {
-		t.Fatalf("blocked reason = %q, want the writer's reason", instance.Reason)
+		t.Fatalf("reason = %q, want the writer's reason", instance.Reason)
 	}
 
 	expired := *row
 	expired.Reason = "lease pending deadline expired after 30m0s: build:global held by hartebeest (lease lse_427)"
-	if instance, _ := suspendedInstance("proj-00000001", &expired, nil); instance.Verdict != render.BlockedVerdict {
-		t.Fatalf("expired pending = %+v, want blocked", instance)
+	if instance, _ := suspendedInstance("proj-00000001", &expired, nil); instance.Workflow == nil || instance.Workflow.State != records.WorkflowFailed {
+		t.Fatalf("expired pending = %+v, want failed workflow", instance)
 	}
 
 	terminal := *row
 	terminal.Terminal = true
-	if instance, _ := suspendedInstance("proj-00000001", &terminal, nil); instance.Verdict != render.SuspendedVerdict {
-		t.Fatalf("terminal route = %+v, want suspended", instance)
+	if instance, _ := suspendedInstance("proj-00000001", &terminal, nil); instance.Workflow == nil || instance.Workflow.State != records.WorkflowCompleted {
+		t.Fatalf("terminal route = %+v, want completed workflow", instance)
 	}
 
 	for _, reason := range []string{
@@ -655,11 +656,11 @@ func TestScanLiveCountsLeaseWaitsAsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Blocked != 1 || document.Suspended != 0 || len(document.Instances) != 1 {
+	if document.Suspended != 1 || document.Blocked != 0 || len(document.Instances) != 1 {
 		t.Fatalf("document = %+v", document)
 	}
-	if document.Instances[0].Verdict != render.BlockedVerdict {
-		t.Fatalf("instance = %+v, want blocked", document.Instances[0])
+	if document.Instances[0].Workflow == nil || document.Instances[0].Workflow.State != records.WorkflowWaitingForLease {
+		t.Fatalf("instance = %+v, want waiting-for-lease workflow", document.Instances[0])
 	}
 }
 
@@ -683,9 +684,9 @@ func TestLeaseMatchesRowRejectsAnEarlierStepsSnapshot(t *testing.T) {
 	}
 }
 
-// A suspended route stays on its own reason, but Eland's queue row can state
-// that the issue's next launch is now waiting for a lease; the issue is blocked.
-func TestScanLiveMarksASuspendedIssueBlockedWhenTheQueueWaitsForALease(t *testing.T) {
+// A suspended route keeps its liveness row, while Eland's queue row supplies the
+// canonical workflow state when the leaf has no writer workflow snapshot.
+func TestScanLiveAttachesTheQueueWorkflowToASuspendedIssue(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"_live", "_suspended", "_succeeded", "_index"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
@@ -711,10 +712,10 @@ func TestScanLiveMarksASuspendedIssueBlockedWhenTheQueueWaitsForALease(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Blocked != 1 || document.Suspended != 0 {
+	if document.Suspended != 1 || document.Blocked != 0 {
 		t.Fatalf("document = %+v", document)
 	}
-	if document.Instances[0].Verdict != render.BlockedVerdict {
-		t.Fatalf("instance = %+v, want blocked", document.Instances[0])
+	if document.Instances[0].Workflow == nil || document.Instances[0].Workflow.State != records.WorkflowWaitingForLease {
+		t.Fatalf("instance = %+v, want waiting-for-lease workflow", document.Instances[0])
 	}
 }

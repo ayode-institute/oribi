@@ -54,6 +54,9 @@ const (
 	indexDirectory      = "_index"
 	liveDirectory       = "_live"
 	suspensionDirectory = "_suspended"
+	waitingDirectory    = "_waiting"
+	attentionDirectory  = "_attention"
+	abandonedDirectory  = "_abandoned"
 	succeededDirectory  = "_succeeded"
 )
 
@@ -1221,6 +1224,21 @@ func (r *Root) LiveLinks() ([]Live, error) {
 // absence means the root is not a registry.
 func (r *Root) SuspendedLinks() ([]Live, error) {
 	return r.linksIn(suspensionDirectory, true)
+}
+
+// WaitingLinks enumerates `_waiting`, the canonical waiting-for-lease index.
+func (r *Root) WaitingLinks() ([]Live, error) {
+	return r.linksIn(waitingDirectory, true)
+}
+
+// AttentionLinks enumerates `_attention`, the needs-human/failed index.
+func (r *Root) AttentionLinks() ([]Live, error) {
+	return r.linksIn(attentionDirectory, true)
+}
+
+// AbandonedLinks enumerates `_abandoned`, the authorized negative-terminal index.
+func (r *Root) AbandonedLinks() ([]Live, error) {
+	return r.linksIn(abandonedDirectory, true)
 }
 
 // SucceededLinks enumerates `_succeeded`, the completed-route index the run

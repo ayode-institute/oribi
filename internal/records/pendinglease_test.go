@@ -16,7 +16,7 @@ func TestDecodePendingLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Ticket != 1842 || row.State != PendingLeasePending || len(row.Blockers) != 1 {
+	if row.Ticket != 1842 || row.State != PendingLeaseQueued || len(row.Blockers) != 1 {
 		t.Fatalf("row = %+v", row)
 	}
 	if !row.State.Active() {

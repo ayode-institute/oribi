@@ -47,7 +47,12 @@ type Current struct {
 	// LeaseError is a snapshot that exists but cannot be read. It is reported
 	// without changing the liveness verdict: an unreadable optional row must not
 	// turn a working instance into a dead one.
-	LeaseError        string
+	LeaseError string
+	// Workflow is the writer's canonical workflow snapshot. It is separate from
+	// the liveness verdict and from the lease state.
+	Workflow *records.Workflow
+	// WorkflowError is a workflow snapshot that exists but cannot be read.
+	WorkflowError     string
 	LivenessSource    Source
 	SupervisionSource Source
 	// StateDir is the directory the local files were expected under, whether or
@@ -191,6 +196,13 @@ func (l *Leaf) Current() (Current, error) {
 		case present:
 			current.Lease = lease
 		}
+		workflow, present, err := readWorkflowFile(filepath.Join(stateDir, "workflow.json"))
+		switch {
+		case err != nil:
+			current.WorkflowError = err.Error()
+		case present:
+			current.Workflow = workflow
+		}
 	}
 
 	if current.Liveness == nil {
@@ -247,6 +259,19 @@ func readLeaseFile(path string) (*records.Lease, bool, error) {
 		return nil, present, err
 	}
 	row, err := records.DecodeLease(body)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", path, err)
+	}
+	return &row, true, nil
+}
+
+// readWorkflowFile reads the writer's canonical workflow snapshot.
+func readWorkflowFile(path string) (*records.Workflow, bool, error) {
+	body, present, err := readSnapshot(path)
+	if err != nil || !present {
+		return nil, present, err
+	}
+	row, err := records.DecodeWorkflow(body)
 	if err != nil {
 		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}

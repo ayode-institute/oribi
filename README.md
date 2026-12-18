@@ -75,7 +75,10 @@ every agent that ever worked on it, regardless of host or date.
 <root>/_index/@runs       one row per run: run → the leaves it touched
 <root>/_index/@pendingLeases  Eland's append-only admission log: ticket, issue, resources, blockers, state
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
-<root>/_suspended/<key>   a relative symlink to a leaf whose route stopped or ended abandoned
+<root>/_waiting/<key>     canonical waiting-for-lease bucket
+<root>/_attention/<key>   canonical needs-human or failed bucket
+<root>/_abandoned/<key>   canonical authorized negative-terminal bucket
+<root>/_suspended/<key>   legacy parked-route bucket, classified by reason for one release
 <root>/_succeeded/<key>   a relative symlink to a leaf whose route reached a successful terminal
 ```
 
@@ -226,49 +229,58 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 `oribi live --mode=tui --root DIR` are the same command.
 
 ```
-root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 1 suspended, 1 blocked
-KEY                       VERDICT    IDLE   STATE       AGENT/STEP
-example-project-00004979  working    5s     tool_input  implementer/implemented-1
-example-project-00005002  stalled    20m0s  thinking    merge-reviewer/reviewed-1
-example-project-00004117  suspended  -      abandoned   archivist/abandoned-2
-example-project-00004118  blocked    -      pull-request agent-delivery/pull-request-1
-example-project-00005011  succeeded  -      delivered   deliverer/delivered-1
+root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 0 suspended, 0 blocked, 1 waiting, 1 attention, 1 abandoned
+KEY                       WORKFLOW            VERDICT    IDLE   STATE       AGENT/STEP
+example-project-00004979  active              working    5s     tool_input  implementer/implemented-1
+example-project-00005002  active              stalled    20m0s  thinking    merge-reviewer/reviewed-1
+example-project-00004117  abandoned           dead       -      abandoned   archivist/abandoned-2
+example-project-00004118  waiting for lease   dead       -      pull-request agent-delivery/pull-request-1
+example-project-00005011  completed           dead       -      delivered   deliverer/delivered-1
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
 ```
 
-The enumeration is `ls _live`, plus `ls _suspended` and `ls _succeeded` for
-routes that have left the live set: the links **are** the enumeration, so no
-index is read, no path is computed and no tree is walked. A refresh is one
-bounded read per listed leaf — `state/liveness.json` and
-`state/supervision.json` for a live instance, the newest `@state` row for a
-finished one — which is the cheapest read the state offers. Eland's active
-`_index/@pendingLeases` tickets are added as queued rows, so a launch waiting
-for a resource is visible before it ever appears in `_live`.
+The enumeration is `ls _live`, plus `_waiting`, `_attention`, `_abandoned`,
+`_suspended` and `_succeeded` for routes that have left the live set: the links
+**are** the enumeration, so no index is read, no path is computed and no tree is
+walked. A refresh is one bounded read per listed leaf — `state/liveness.json`,
+`state/supervision.json` and `state/workflow.json` for a live instance, the
+newest `@state` row for a finished one — which is the cheapest read the state
+offers. Eland's active `_index/@pendingLeases` tickets are added as queued rows,
+so a launch waiting for a resource is visible before it ever appears in `_live`.
 
 **A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
-with no live or finished row is drawn as `queued` (or `lease pending`, or
-`failed`) and carries its ticket, resources and blockers. It is a route status,
-not a liveness verdict; a live claim for the same issue wins and the queue row
-is attached to it instead of creating a second row.
+with no live or finished row is drawn with its canonical workflow state
+(`queued`, `active`, `waiting-for-lease`, `needs-human`, `failed`) and carries
+its ticket, resources and attributes. It is a workflow state, not a liveness
+verdict; a live claim for the same issue wins and the queue row is attached to
+it instead of creating a second row.
 
-**No issue drops off the board.** A leaf that leaves `_live` is moved to exactly
-one finished index by the run writer: a stop, or the machine's negative terminal
-`abandoned`, goes to `_suspended` (attention); every other terminal goes to
-`_succeeded` (a completion awaiting acknowledgement). The index says which
-bucket, and the leaf's newest `@state` row supplies the route state, agent and
-reason; a live claim for the same leaf always wins. A resume or a new run clears
-both marks — the operator acting on the issue is the acknowledgement — and
-removing the link acknowledges a finished route without starting new work.
+**Workflow state and liveness are separate columns.** The canonical workflow
+state is read from the writer's `state/workflow.json`; the liveness verdict
+(`working`, `stalled`, `dead`, `unmeasured`) is read from the liveness and
+supervision rows. Neither is inferred from the other, from Kudu, or from a
+missing field. A writer that recorded no workflow state is shown as
+`not recorded`.
 
-**A lease wait is blocked, not suspended.** When the newest route row is a
-non-terminal stop whose reason names a lease wait — an acquisition denied by a
-held resource, or a pending wait that expired — the row is drawn as **blocked**.
-The current `state/lease.json` or Eland's queue row saying `lease-pending` has
-the same effect. The `_suspended` link is the writer's index and stays where it
-is; `blocked` is the board's reading of the reason. A terminal route is never
-relabelled, and a stop for any other reason stays `suspended`.
+**No issue drops off the board.** The writer's canonical buckets are `_waiting`
+(waiting-for-lease), `_attention` (needs-human or failed), `_abandoned` (an
+authorized negative terminal), and `_succeeded` (a positive terminal awaiting
+acknowledgement). `_suspended` remains readable for one release: its newest
+route reason classifies it as `waiting-for-lease` for a lease stop,
+`needs-human` for any other stop, or `abandoned` for the negative terminal,
+with an authority warning when the old row named no actor. A live claim for the
+same leaf always wins. A resume or a new run clears the marks — the operator
+acting on the issue is the acknowledgement.
+
+Legacy tokens are accepted at the read boundary: `pending` -> `queued`,
+`starting`/`running` -> `active` (with `phase`), `lease-pending`/`lease pending`
+-> `waiting-for-lease`, `done` -> `completed`, `cancelled` -> `abandoned`.
+`blocked` is refused as ambiguous and must be classified as `needs-human` or
+`waiting-for-lease` by its recorded reason; `gate-failed` is not a state, and a
+failed gate is `gateResult=failed` on `active` or `needs-human`. The legacy
+token that was mapped is shown as `legacy <token>`.
 
 A refusal is printed in full, never folded into a column.
 
@@ -426,36 +438,36 @@ left, the selected instance's records over its chosen log in the centre, and a
 details column on the right that follows the centre cursor.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
+ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC
 CPU     [warming up                                                  ] | /       [ 39.4% ████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
 Memory  [ 24.8% █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /home   [ 62.2% ████████████████████████████████████████████░░░░░░░░░░░░|░░░░░░|░░░░░░]
 Swap    [ 62.6% █████████████████████████████████░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 54.8% ██████████████████████████████████████░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
 Processes 358/1000 (5s)   [·········································▃] | Disk    [Unavailable                                                                  ]
 Load 4.1/3.7/3.3 /16 (5s) [·········································▂] | Disk unavailable          [···························································]
-Net KB/s unavailable      [··········································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured                                
-ST  VERDICT     IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTED DETAILS                           | SELECTION DETAILS                         
-▶[▾ working     5s      tool_input       0     0        - …ok-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
-    ▾ Hartebeest  ayode-institute/blesbok#2                            | verdict   working (verdict-working)      █ | focused, Left and Right choose the        
-      ▾ Klipspringer  implementer · step-2                             | state     tool_input · idle 5s           █ | collection the log pane below shows; the  
-          Blesbok  tool_input · working · idle 5s                      | model     openrouter/openai/gpt-6-luna ef█ | chosen one is marked.                     
-▶ ▾ stalled     20m0s   thinking         0     0        - …ok-00000003 | fort=high                                █ |                                           
-    ▾ Hartebeest  ayode-institute/blesbok#3                            | progress  reasoning=10963 content=0 toolA│ |                                           
-      ▾ Klipspringer  implementer · step-3                             | rgs=5579 endedToolCalls=6 turns=0 frames=│ |                                           
-          Blesbok  thinking · stalled · idle 20m0s                     | 0 seq=412                                │ |                                           
-▶ ▾ dead        0s      thinking         0     0        - …ok-00000006 | message   turns=1 bytes=1000 parts{reason│ |                                           
-    ▾ Hartebeest  ayode-institute/blesbok#6                            | ing=1}                                   │ |                                           
-      ▾ Klipspringer  implementer · step-6                             | session   ready                          │ |                                           
-          Blesbok  thinking · dead · idle 0s                           | tools     bash phase=input callId=call_co│ |                                           
-▶ ▾ working     1s      thinking         0     0        - …ok-00000007 | rpus inputCharsSoFar=2216                │ |                                           
-    ▾ Hartebeest  ayode-institute/blesbok#7                            | ── LOGS · @liveness ────────────────────── |                                           
-      ▾ Klipspringer  implementer · step-7                             | 00:00:00 liveness tool_input verdict=work… |                                           
-          Blesbok  thinking · working · idle 1s                        |                                            |                                           
-▶ ▾ unmeasured  -       -                0     0        - …ok-00000008 |                                            |                                           
-    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                 |                                            |                                           
-      ▾ Klipspringer  (no session recorded)                            |                                            |                                           
-          Blesbok  - · unmeasured · idle -                             |                                            |                                           
-▶ ▾ dead        1h0m0s  idle             0     0        - …ok-00000011 |                                            |                                           
-·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit                                          
+Net KB/s unavailable      [··········································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured
+ST  WORKFLOW    IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTED DETAILS                           | SELECTION DETAILS
+▶[▾ active      5s      tool_input       0     0        - …ok-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane
+    ▾ Hartebeest  ayode-institute/blesbok#2                            | verdict   working (verdict-working)      █ | focused, Left and Right choose the
+      ▾ Klipspringer  implementer · step-2                             | state     tool_input · idle 5s           █ | collection the log pane below shows; the
+          Blesbok  tool_input · working · idle 5s                      | model     openrouter/openai/gpt-6-luna ef█ | chosen one is marked.
+▶ ▾ active      20m0s   thinking         0     0        - …ok-00000003 | fort=high                                █ |
+    ▾ Hartebeest  ayode-institute/blesbok#3                            | progress  reasoning=10963 content=0 toolA│ |
+      ▾ Klipspringer  implementer · step-3                             | rgs=5579 endedToolCalls=6 turns=0 frames=│ |
+          Blesbok  thinking · stalled · idle 20m0s                     | 0 seq=412                                │ |
+▶ ▾ failed      0s      thinking         0     0        - …ok-00000006 | message   turns=1 bytes=1000 parts{reason│ |
+    ▾ Hartebeest  ayode-institute/blesbok#6                            | ing=1}                                   │ |
+      ▾ Klipspringer  implementer · step-6                             | session   ready                          │ |
+          Blesbok  thinking · dead · idle 0s                           | tools     bash phase=input callId=call_co│ |
+▶ ▾ active      1s      thinking         0     0        - …ok-00000007 | rpus inputCharsSoFar=2216                │ |
+    ▾ Hartebeest  ayode-institute/blesbok#7                            | ── LOGS · @liveness ────────────────────── |
+      ▾ Klipspringer  implementer · step-7                             | 00:00:00 liveness tool_input verdict=work… |
+          Blesbok  thinking · working · idle 1s                        |                                            |
+▶ ▾ not recorded -      -                0     0        - …ok-00000008 |                                            |
+    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                 |                                            |
+      ▾ Klipspringer  (no session recorded)                            |                                            |
+          Blesbok  - · unmeasured · idle -                             |                                            |
+▶ ▾ failed      1h0m0s  idle             0     0        - …ok-00000011 |                                            |
+·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit
 ```
 
 | Row | Left column | Centre column | Right column |
@@ -565,12 +577,12 @@ renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
 
-The left pane's first column is the high-level status: `▶` for a live instance,
-`✔` in green for a route that finished successfully, and `⚠` in yellow for one
-that stopped or ended abandoned and needs the operator. Producer lines leave the
-column blank, so the tree stays aligned. A finished route leaves the board only
-when the operator acknowledges it — a resume or a new run clears the mark, as
-does removing the link.
+The left pane's first column is workflow status: `…` queued, `▶` active, `⏸`
+waiting for lease, `⚠` needs-human, `✖` failed, `✔` completed, `⊘` abandoned,
+and `…` for a leaf whose writer recorded no workflow state. Producer lines leave
+the column blank, so the tree stays aligned. A finished route leaves the board
+only when the operator acknowledges it — a resume or a new run clears the mark,
+as does removing the link.
 
 After `STATE` the job line carries the job's measured use, summed over **every
 agent log** the leaf records — every session that has worked the issue, across
@@ -635,10 +647,15 @@ named instead, together with the archivist's evidence path when the row names
 one. The note ends with how the job is acknowledged: a new run, or removing the
 `_suspended` link.
 
-A **blocked** job is a parked route whose writer recorded a lease wait. It
-carries `Why this job is blocked:` with the step, agent and held resource
-instead; the suspension paragraph is not shown, and the route is counted apart
-from the suspended rows.
+The first column is the **workflow** state, read from `state/workflow.json`;
+the liveness verdict is stated separately in the gateway record (`verdict
+working`, `verdict stalled`, `verdict dead`, `verdict unmeasured`). A leaf whose
+writer recorded no workflow state says `not recorded`. The waiting-for-lease
+record names `pendingLease`, `heldBy`, `expiresAt` and `retryCount`; a
+needs-human record names its question and finding; an abandoned record names
+`abandonedBy`, `abandonReason` and `decidedAt`, and flags a missing authorized
+actor. A gate failure is `gateResult=failed` on `active` or `needs-human`,
+never a `gate-failed` state.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
