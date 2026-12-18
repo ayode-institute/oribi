@@ -726,7 +726,7 @@ func TestCorpusHeldLeaseAppearsInSelectionDetails(t *testing.T) {
 	for _, line := range lines {
 		text += line.Text + "\n"
 	}
-	for _, want := range []string{"LEASES", "lse_ours", "build:global", "expires 2026-12-05T00:30:00Z"} {
+	for _, want := range []string{"LEASES", "lse_ours", "build:global", "acquired 2026-12-05T00:00:00Z", "expires 2026-12-05T00:30:00Z"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("selection details lack %q:\n%s", want, text)
 		}

@@ -17,11 +17,11 @@ func pendingLease() *records.Lease {
 	return &records.Lease{
 		V: 1, State: records.LeasePending, Run: "r",
 		Pending: &records.LeasePendingDetail{
-			Keys: []string{"build:global"},
-			Blockers: []records.LeaseBlocker{{
-				Resource: "build:global", LeaseID: "lse_2", Producer: "hartebeest",
-				ExpiresAt: "2026-12-18T05:52:52Z",
-			}},
+			Keys: []string{"build:global", "stack:development/example/blue"},
+			Blockers: []records.LeaseBlocker{
+				{Resource: "build:global", LeaseID: "lse_2", Producer: "hartebeest", ExpiresAt: "2026-12-18T05:52:52Z"},
+				{Resource: "stack:development/example/blue", LeaseID: "lse_3", Producer: "hartebeest", ExpiresAt: "2026-12-18T05:52:52Z"},
+			},
 			Attempt: 2, Deadline: "2026-12-18T06:00:00Z",
 		},
 	}
@@ -46,7 +46,7 @@ func TestLeasePendingOutranksLiveness(t *testing.T) {
 			if got.Reason != ReasonLeasePending {
 				t.Fatalf("reason = %s, want %s", got.Reason, ReasonLeasePending)
 			}
-			for _, want := range []string{"build:global", "hartebeest", "lse_2", "attempt 2"} {
+			for _, want := range []string{"build:global", "stack:development/example/blue", "hartebeest", "lse_2", "lse_3", "attempt 2"} {
 				if !strings.Contains(got.Refusal, want) {
 					t.Errorf("refusal %q must contain %q", got.Refusal, want)
 				}

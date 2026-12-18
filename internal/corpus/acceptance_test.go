@@ -137,17 +137,21 @@ func TestLeaseSnapshotsAreReadFromTheWriter(t *testing.T) {
 	if current.Lease == nil || current.Lease.State != records.LeasePending {
 		t.Fatalf("pending lease = %+v", current.Lease)
 	}
-	if current.Lease.Pending == nil || len(current.Lease.Pending.Keys) != 1 || current.Lease.Pending.Keys[0] != "build:global" {
+	if current.Lease.Pending == nil || len(current.Lease.Pending.Keys) != 2 ||
+		current.Lease.Pending.Keys[0] != "build:global" ||
+		current.Lease.Pending.Keys[1] != "stack:development/example/blue" {
 		t.Fatalf("pending detail = %+v", current.Lease.Pending)
 	}
-	if len(current.Lease.Pending.Blockers) != 1 || current.Lease.Pending.Blockers[0].LeaseID != "lse_other" {
+	if len(current.Lease.Pending.Blockers) != 2 ||
+		current.Lease.Pending.Blockers[0].LeaseID != "lse_other" ||
+		current.Lease.Pending.Blockers[1].LeaseID != "lse_stack" {
 		t.Fatalf("blockers = %+v", current.Lease.Pending.Blockers)
 	}
 	decision := conclude(t, pendingLeaf)
 	if decision.Verdict != records.VerdictLeasePending {
 		t.Fatalf("verdict = %s, want lease-pending", decision.Verdict)
 	}
-	for _, want := range []string{"build:global", "hartebeest", "lse_other"} {
+	for _, want := range []string{"build:global", "stack:development/example/blue", "hartebeest", "lse_other", "lse_stack"} {
 		if !strings.Contains(decision.Refusal, want) {
 			t.Errorf("refusal %q must contain %q", decision.Refusal, want)
 		}

@@ -727,12 +727,19 @@ func Write(dir string) error {
 		lease: &leaseRow{
 			state: "lease-pending",
 			pending: &leasePendingRow{
-				keys: []string{"build:global"},
-				blockers: []leaseBlockerRow{{
-					resource: "build:global", leaseID: "lse_other", producer: "hartebeest",
-					subject: "example-org/example-project#9", run: "run-other",
-					expiresAt: stamp(1800), fence: 20,
-				}},
+				keys: []string{"build:global", "stack:development/example/blue"},
+				blockers: []leaseBlockerRow{
+					{
+						resource: "build:global", leaseID: "lse_other", producer: "hartebeest",
+						subject: "example-org/example-project#9", run: "run-other",
+						expiresAt: stamp(1800), fence: 20,
+					},
+					{
+						resource: "stack:development/example/blue", leaseID: "lse_stack", producer: "hartebeest",
+						subject: "example-org/example-project#9", run: "run-other",
+						expiresAt: stamp(1800), fence: 21,
+					},
+				},
 				attempt: 3, since: stamp(0), deadline: stamp(1800),
 			},
 		},
