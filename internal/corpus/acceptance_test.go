@@ -182,6 +182,19 @@ func TestLeaseSnapshotsAreReadFromTheWriter(t *testing.T) {
 	if !strings.Contains(noKey.Refusal, "no pending key") {
 		t.Fatalf("refusal %q must report the missing key", noKey.Refusal)
 	}
+
+	// An empty hold is a recorded row, not an absent one.
+	noneLeaf, found, err := root.Leaf(issue(t, corpus.Issues.NoLiveness))
+	if err != nil || !found {
+		t.Fatalf("no-liveness leaf: %v found=%v", err, found)
+	}
+	none, err := noneLeaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none.Lease == nil || none.Lease.State != records.LeaseNone {
+		t.Fatalf("empty hold = %+v, want the recorded none state", none.Lease)
+	}
 }
 
 // TestRefusalThatMustNotHappen pins the measured regression: 5,579 characters of

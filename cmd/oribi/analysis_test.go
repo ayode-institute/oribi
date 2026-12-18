@@ -7,6 +7,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/address"
+	"github.com/ayode-institute/oribi/internal/corpus"
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
@@ -690,6 +692,43 @@ func TestAnalyseIssueCarriesTheLeaseSection(t *testing.T) {
 	for _, want := range []string{"LEASES", "lse_1   held", "build:global", "expires 05:37:52Z"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("analysis lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// The corpus's held-lease fixture reaches the selection pane through the same
+// reader path the fleet uses: fixture -> Current -> analysis, with no Kudu read.
+func TestCorpusHeldLeaseAppearsInSelectionDetails(t *testing.T) {
+	dir := t.TempDir()
+	if err := corpus.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(corpus.RegistryRoot(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := address.Parse(fmt.Sprintf("ayode-institute/%s#%d", corpus.Project, corpus.Issues.LeaseHeld))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, found, err := root.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	current, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := analyseIssue(leaf, "job-1", current.Lease.Issue, render.Instance{
+		Issue: current.Lease.Issue, Lease: current.Lease,
+	})
+	text := ""
+	for _, line := range lines {
+		text += line.Text + "\n"
+	}
+	for _, want := range []string{"LEASES", "lse_ours", "build:global", "expires 2026-12-05T00:30:00Z"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("selection details lack %q:\n%s", want, text)
 		}
 	}
 }

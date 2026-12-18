@@ -394,6 +394,7 @@ func Write(dir string) error {
 
 	t.leaf(Issues.NoLiveness, leaf{
 		session: &sessionRow{kind: "ready"},
+		lease:   &leaseRow{state: "none"},
 	})
 
 	t.leaf(Issues.PointerChainMid, leaf{})
