@@ -75,7 +75,7 @@ every agent that ever worked on it, regardless of host or date.
 <root>/_index/@runs       one row per run: run → the leaves it touched
 <root>/_index/@pendingLeases  Eland's append-only admission log: ticket, issue, resources, blockers, state
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
-<root>/_waiting/<key>     canonical waiting-for-lease bucket
+<root>/_waiting/<key>     canonical waiting-for-lease and waiting-for-dependency bucket
 <root>/_attention/<key>   canonical needs-human or failed bucket
 <root>/_abandoned/<key>   canonical authorized negative-terminal bucket
 <root>/_suspended/<key>   legacy parked-route bucket, classified by reason for one release
@@ -252,10 +252,10 @@ so a launch waiting for a resource is visible before it ever appears in `_live`.
 
 **A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
 with no live or finished row is drawn with its canonical workflow state
-(`queued`, `active`, `waiting-for-lease`, `needs-human`, `failed`) and carries
-its ticket, resources and attributes. It is a workflow state, not a liveness
-verdict; a live claim for the same issue wins and the queue row is attached to
-it instead of creating a second row.
+(`queued`, `active`, `waiting-for-lease`, `waiting-for-dependency`,
+`needs-human`, `failed`) and carries its ticket, resources and attributes. It is
+a workflow state, not a liveness verdict; a live claim for the same issue wins
+and the queue row is attached to it instead of creating a second row.
 
 **Workflow state and liveness are separate columns.** The canonical workflow
 state is read from the writer's `state/workflow.json`; the liveness verdict
@@ -265,22 +265,23 @@ missing field. A writer that recorded no workflow state is shown as
 `not recorded`.
 
 **No issue drops off the board.** The writer's canonical buckets are `_waiting`
-(waiting-for-lease), `_attention` (needs-human or failed), `_abandoned` (an
-authorized negative terminal), and `_succeeded` (a positive terminal awaiting
-acknowledgement). `_suspended` remains readable for one release: its newest
-route reason classifies it as `waiting-for-lease` for a lease stop,
-`needs-human` for any other stop, or `abandoned` for the negative terminal,
-with an authority warning when the old row named no actor. A live claim for the
-same leaf always wins. A resume or a new run clears the marks — the operator
-acting on the issue is the acknowledgement.
+(waiting-for-lease or waiting-for-dependency), `_attention` (needs-human or
+failed), `_abandoned` (an authorized negative terminal), and `_succeeded` (a
+positive terminal awaiting acknowledgement). `_suspended` remains readable for
+one release: its newest route reason classifies it as `waiting-for-lease` for a
+lease stop, `needs-human` for any other stop, or `abandoned` for the negative
+terminal, with an authority warning when the old row named no actor. A live
+claim for the same leaf always wins. A resume or a new run clears the marks —
+the operator acting on the issue is the acknowledgement.
 
 Legacy tokens are accepted at the read boundary: `pending` -> `queued`,
 `starting`/`running` -> `active` (with `phase`), `lease-pending`/`lease pending`
 -> `waiting-for-lease`, `done` -> `completed`, `cancelled` -> `abandoned`.
-`blocked` is refused as ambiguous and must be classified as `needs-human` or
-`waiting-for-lease` by its recorded reason; `gate-failed` is not a state, and a
-failed gate is `gateResult=failed` on `active` or `needs-human`. The legacy
-token that was mapped is shown as `legacy <token>`.
+`blocked` is refused as ambiguous and must be classified as `needs-human` (a
+review or external block), `waiting-for-dependency` (another issue or route) or
+`waiting-for-lease` (a lease hold) by its recorded reason; `gate-failed` is not a
+state, and a failed gate is `gateResult=failed` on `active` or `needs-human`.
+The legacy token that was mapped is shown as `legacy <token>`.
 
 A refusal is printed in full, never folded into a column.
 
@@ -578,11 +579,11 @@ than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
 
 The left pane's first column is workflow status: `…` queued, `▶` active, `⏸`
-waiting for lease, `⚠` needs-human, `✖` failed, `✔` completed, `⊘` abandoned,
-and `…` for a leaf whose writer recorded no workflow state. Producer lines leave
-the column blank, so the tree stays aligned. A finished route leaves the board
-only when the operator acknowledges it — a resume or a new run clears the mark,
-as does removing the link.
+waiting for lease or a dependency, `⚠` needs-human, `✖` failed, `✔` completed,
+`⊘` abandoned, and `…` for a leaf whose writer recorded no workflow state.
+Producer lines leave the column blank, so the tree stays aligned. A finished
+route leaves the board only when the operator acknowledges it — a resume or a
+new run clears the mark, as does removing the link.
 
 After `STATE` the job line carries the job's measured use, summed over **every
 agent log** the leaf records — every session that has worked the issue, across
@@ -652,10 +653,12 @@ the liveness verdict is stated separately in the gateway record (`verdict
 working`, `verdict stalled`, `verdict dead`, `verdict unmeasured`). A leaf whose
 writer recorded no workflow state says `not recorded`. The waiting-for-lease
 record names `pendingLease`, `heldBy`, `expiresAt` and `retryCount`; a
-needs-human record names its question and finding; an abandoned record names
-`abandonedBy`, `abandonReason` and `decidedAt`, and flags a missing authorized
-actor. A gate failure is `gateResult=failed` on `active` or `needs-human`,
-never a `gate-failed` state.
+waiting-for-dependency record is shown as `parked on <dependsOn>` and names
+`wakeWhen` and `parkedAt`; a needs-human record names its question and finding;
+an abandoned record names `abandonedBy`, `abandonReason` and `decidedAt`, and
+flags a missing authorized actor. A field the writer did not record is printed as
+`not recorded`, never inferred. A gate failure is `gateResult=failed` on `active`
+or `needs-human`, never a `gate-failed` state.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower

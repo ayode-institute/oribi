@@ -2410,6 +2410,8 @@ func workflowLabel(state string) string {
 	switch state {
 	case "waiting for lease":
 		return "waiting lease"
+	case "waiting for dependency":
+		return "waiting dep"
 	case "needs human":
 		return "needs human"
 	}
@@ -2441,6 +2443,8 @@ func workflowGlyph(state string) string {
 	case "active":
 		return "▶"
 	case "waiting for lease":
+		return "⏸"
+	case "waiting for dependency":
 		return "⏸"
 	case "needs human":
 		return "⚠"

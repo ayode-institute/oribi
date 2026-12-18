@@ -13,13 +13,14 @@ import "fmt"
 type PendingLeaseState string
 
 const (
-	PendingLeaseQueued          PendingLeaseState = PendingLeaseState(WorkflowQueued)
-	PendingLeaseActive          PendingLeaseState = PendingLeaseState(WorkflowActive)
-	PendingLeaseWaitingForLease PendingLeaseState = PendingLeaseState(WorkflowWaitingForLease)
-	PendingLeaseNeedsHuman      PendingLeaseState = PendingLeaseState(WorkflowNeedsHuman)
-	PendingLeaseFailed          PendingLeaseState = PendingLeaseState(WorkflowFailed)
-	PendingLeaseCompleted       PendingLeaseState = PendingLeaseState(WorkflowCompleted)
-	PendingLeaseAbandoned       PendingLeaseState = PendingLeaseState(WorkflowAbandoned)
+	PendingLeaseQueued               PendingLeaseState = PendingLeaseState(WorkflowQueued)
+	PendingLeaseActive               PendingLeaseState = PendingLeaseState(WorkflowActive)
+	PendingLeaseWaitingForLease      PendingLeaseState = PendingLeaseState(WorkflowWaitingForLease)
+	PendingLeaseWaitingForDependency PendingLeaseState = PendingLeaseState(WorkflowWaitingForDependency)
+	PendingLeaseNeedsHuman           PendingLeaseState = PendingLeaseState(WorkflowNeedsHuman)
+	PendingLeaseFailed               PendingLeaseState = PendingLeaseState(WorkflowFailed)
+	PendingLeaseCompleted            PendingLeaseState = PendingLeaseState(WorkflowCompleted)
+	PendingLeaseAbandoned            PendingLeaseState = PendingLeaseState(WorkflowAbandoned)
 )
 
 // CanonicalPendingLeaseState maps a persisted queue token to the canonical
@@ -28,8 +29,8 @@ const (
 func CanonicalPendingLeaseState(raw string) (state PendingLeaseState, legacy bool, phase string, err error) {
 	switch raw {
 	case string(PendingLeaseQueued), string(PendingLeaseActive), string(PendingLeaseWaitingForLease),
-		string(PendingLeaseNeedsHuman), string(PendingLeaseFailed), string(PendingLeaseCompleted),
-		string(PendingLeaseAbandoned):
+		string(PendingLeaseWaitingForDependency), string(PendingLeaseNeedsHuman),
+		string(PendingLeaseFailed), string(PendingLeaseCompleted), string(PendingLeaseAbandoned):
 		return PendingLeaseState(raw), false, "", nil
 	case "pending":
 		return PendingLeaseQueued, true, "", nil
@@ -37,7 +38,7 @@ func CanonicalPendingLeaseState(raw string) (state PendingLeaseState, legacy boo
 		return PendingLeaseActive, true, "starting", nil
 	case "running":
 		return PendingLeaseActive, true, "running", nil
-	case "lease-pending":
+	case "lease-pending", "lease pending":
 		return PendingLeaseWaitingForLease, true, "", nil
 	case "done":
 		return PendingLeaseCompleted, true, "", nil
@@ -51,7 +52,8 @@ func CanonicalPendingLeaseState(raw string) (state PendingLeaseState, legacy boo
 func (s PendingLeaseState) Known() bool {
 	switch s {
 	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
-		PendingLeaseNeedsHuman, PendingLeaseFailed, PendingLeaseCompleted, PendingLeaseAbandoned:
+		PendingLeaseWaitingForDependency, PendingLeaseNeedsHuman,
+		PendingLeaseFailed, PendingLeaseCompleted, PendingLeaseAbandoned:
 		return true
 	}
 	return false
@@ -62,7 +64,7 @@ func (s PendingLeaseState) Known() bool {
 func (s PendingLeaseState) Active() bool {
 	switch s {
 	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
-		PendingLeaseNeedsHuman, PendingLeaseFailed:
+		PendingLeaseWaitingForDependency, PendingLeaseNeedsHuman, PendingLeaseFailed:
 		return true
 	}
 	return false
@@ -99,6 +101,9 @@ type PendingLease struct {
 	PendingLease      []string          `json:"pendingLease,omitempty"`
 	HeldBy            string            `json:"heldBy,omitempty"`
 	ExpiresAt         string            `json:"expiresAt,omitempty"`
+	DependsOn         string            `json:"dependsOn,omitempty"`
+	WakeWhen          string            `json:"wakeWhen,omitempty"`
+	ParkedAt          string            `json:"parkedAt,omitempty"`
 	RetryCount        int               `json:"retryCount,omitempty"`
 	AbandonedBy       string            `json:"abandonedBy,omitempty"`
 	AbandonReason     string            `json:"abandonReason,omitempty"`

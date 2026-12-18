@@ -172,3 +172,49 @@ func TestWriteLivePrintsBlockedRoutes(t *testing.T) {
 		}
 	}
 }
+
+// A dependency wait is displayed as "parked on <dependsOn>" with its wake
+// condition; a field the writer did not record is stated, never inferred.
+func TestWorkflowLinesShowAParkedDependency(t *testing.T) {
+	workflow := &records.Workflow{
+		State: records.WorkflowWaitingForDependency, DependsOn: "owner/project#42",
+		WakeWhen: "completed", ParkedAt: "2026-12-18T20:00:00Z",
+	}
+	lines := strings.Join(WorkflowLines(workflow), "\n")
+	for _, want := range []string{
+		"parked on owner/project#42", "wake when completed", "parked at 2026-12-18T20:00:00Z",
+	} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("lines = %q, want %q", lines, want)
+		}
+	}
+	summary := WorkflowSummary(workflow)
+	for _, want := range []string{"waiting for dependency", "parked on owner/project#42", "wake when completed"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary = %q, want %q", summary, want)
+		}
+	}
+	partial := strings.Join(WorkflowLines(&records.Workflow{State: records.WorkflowWaitingForDependency}), "\n")
+	if !strings.Contains(partial, "parked on not recorded") || !strings.Contains(partial, "wake when not recorded") {
+		t.Fatalf("partial lines = %q, want not recorded", partial)
+	}
+}
+
+// The queue's dependency wait states the same attributes as the workflow row.
+func TestQueueLinesShowAParkedDependency(t *testing.T) {
+	entry := &records.PendingLease{
+		Ticket: 7, State: records.PendingLeaseWaitingForDependency,
+		DependsOn: "owner/project#42", WakeWhen: "completed", ParkedAt: "2026-12-18T20:00:00Z",
+	}
+	lines := strings.Join(QueueLines(entry), "\n")
+	for _, want := range []string{
+		"parked on owner/project#42", "wake when completed", "parked at 2026-12-18T20:00:00Z",
+	} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("lines = %q, want %q", lines, want)
+		}
+	}
+	if summary := QueueSummary(entry); !strings.Contains(summary, "parked on owner/project#42") {
+		t.Fatalf("summary = %q", summary)
+	}
+}

@@ -14,7 +14,8 @@ import (
 func TestDecodeWorkflowEveryCanonicalState(t *testing.T) {
 	for _, state := range []WorkflowState{
 		WorkflowQueued, WorkflowActive, WorkflowWaitingForLease,
-		WorkflowNeedsHuman, WorkflowFailed, WorkflowCompleted,
+		WorkflowWaitingForDependency, WorkflowNeedsHuman, WorkflowFailed,
+		WorkflowCompleted,
 	} {
 		raw := []byte(`{"v":1,"ts":"2026-12-18T20:00:00Z","run":"r","state":"` + string(state) + `"}`)
 		row, err := DecodeWorkflow(raw)
