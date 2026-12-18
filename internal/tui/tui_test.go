@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -741,7 +742,10 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"q", "q", "quit"},
 		{"j", "j", "down"},
 		{"k", "k", "up"},
-		{"r", "r", "refresh"},
+		{"r", "r", "remove"},
+		{"R", "R", "refresh"},
+		{"y", "y", "yes"},
+		{"n", "n", "no"},
 		{"arrow up", "\x1b[A", "up"},
 		{"arrow down", "\x1b[B", "down"},
 		{"arrow right", "\x1b[C", "right"},
@@ -3284,5 +3288,94 @@ func TestFollowTakesANewActivityRowBelowTheBanner(t *testing.T) {
 	}
 	if got := model.Log[model.logDataIndex()]; !strings.Contains(got, "20:13:09") {
 		t.Fatalf("cursor is on %q, want the new activity row", got)
+	}
+}
+
+// Remove is offered only on the top-level line of a succeeded issue, and only
+// while the tree holds the cursor.
+func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
+	model := treeModel()
+	model.Rows[0].Verdict = "succeeded"
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !model.CanRemove() {
+		t.Fatal("a succeeded job line does not offer remove")
+	}
+	if hint := model.hintBar(); !strings.Contains(hint, "r)emove") || !strings.Contains(hint, "R refresh") {
+		t.Fatalf("hint = %q, want the remove and refresh bindings", hint)
+	}
+
+	// A producer line is not the issue line.
+	model.Selected = 1
+	if model.CanRemove() {
+		t.Fatal("a producer line offered remove")
+	}
+
+	model.Selected = 0
+	model.Focus = FocusLogs
+	if model.CanRemove() {
+		t.Fatal("another pane offered remove")
+	}
+	model.Focus = FocusTree
+	model.Rows[0].Verdict = "working"
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if model.CanRemove() {
+		t.Fatal("a working issue offered remove")
+	}
+	if hint := model.hintBar(); !strings.Contains(hint, "r refresh") || strings.Contains(hint, "r)emove") {
+		t.Fatalf("hint = %q, want plain refresh on a working issue", hint)
+	}
+}
+
+// Removing requires the y/n confirmation; declining leaves the callback
+// untouched, and a failure is reported rather than counted as a removal.
+func TestRemoveRequiresConfirmation(t *testing.T) {
+	model := treeModel()
+	model.Rows[0].Verdict = "succeeded"
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	called := ""
+	model.Remove = func(key string) error {
+		called = key
+		return nil
+	}
+	if !model.key("remove") {
+		t.Fatal("remove ended the loop")
+	}
+	if model.RemovePrompt != "job-1" {
+		t.Fatalf("prompt = %q, want job-1", model.RemovePrompt)
+	}
+	if hint := model.hintBar(); !strings.Contains(hint, "remove _succeeded/job-1? y/n") {
+		t.Fatalf("hint = %q, want the confirmation prompt", hint)
+	}
+	if !model.key("no") {
+		t.Fatal("declining ended the loop")
+	}
+	if called != "" || model.RemovePrompt != "" {
+		t.Fatalf("declining removed %q with prompt %q", called, model.RemovePrompt)
+	}
+
+	model.key("remove")
+	model.Remove = func(key string) error {
+		called = key
+		return errors.New("index unavailable")
+	}
+	model.key("yes")
+	if called != "job-1" || !strings.Contains(model.RemoveNotice, "remove failed") {
+		t.Fatalf("failure = called %q notice %q", called, model.RemoveNotice)
+	}
+	if model.RemoveRequested {
+		t.Fatal("a failed removal requested a refresh")
+	}
+
+	model.Remove = func(key string) error {
+		called = key
+		return nil
+	}
+	model.key("remove")
+	model.key("yes")
+	if called != "job-1" || !model.RemoveRequested || model.RemovePrompt != "" {
+		t.Fatalf("confirmation = called %q requested %v prompt %q", called, model.RemoveRequested, model.RemovePrompt)
+	}
+	if !strings.Contains(model.RemoveNotice, "removed _succeeded/job-1") {
+		t.Fatalf("notice = %q", model.RemoveNotice)
 	}
 }

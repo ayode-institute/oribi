@@ -480,6 +480,17 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	}
 	store := transitionStorePath(root)
 	transitions := loadTransitions(store, transitionWindow, time.Now().UTC())
+	// A removed succeeded link is an acknowledgement, not a disappearing live
+	// step: drop the transition memory too so the row does not come back as
+	// "transitioning" for the rest of the window.
+	model.Remove = func(key string) error {
+		if err := root.RemoveSucceeded(key); err != nil {
+			return err
+		}
+		delete(transitions.last, key)
+		transitions.save(store)
+		return nil
+	}
 	refresh := func() ([]tui.Row, time.Time, string) {
 		current = transitions.apply(readLive(root), time.Now().UTC())
 		transitions.save(store)
