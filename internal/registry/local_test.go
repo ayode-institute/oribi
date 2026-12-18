@@ -102,6 +102,44 @@ func TestCurrentPrefersTheLocalSnapshot(t *testing.T) {
 	}
 }
 
+// TestCurrentReadsTheWriterLeaseSnapshot pins the reader half of the lease
+// contract: state/lease.json is a local snapshot beside liveness and
+// supervision, and its absence is not "no lease held".
+func TestCurrentReadsTheWriterLeaseSnapshot(t *testing.T) {
+	storage, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	stateDir := filepath.Join(issueDir(storage, "1"), "state")
+	write(t, filepath.Join(leafDir, "@session"),
+		`{"v":1,"ts":"2026-12-18T05:00:00Z","kind":"ready","issue":"o/proj#1"}`)
+	writePlain(t, filepath.Join(stateDir, "lease.json"),
+		`{"v":1,"ts":"2026-12-18T05:22:52Z","issue":"o/proj#1","run":"r","state":"lease-pending",`+
+			`"pending":{"keys":["build:global"],"attempt":2,"blockers":[{"resource":"build:global","leaseId":"lse_2","producer":"hartebeest","expiresAt":"2026-12-18T05:52:52Z"}]}}`)
+
+	leaf := openIssue(t, registryRoot, 1)
+	current, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Lease == nil || current.Lease.State != records.LeasePending {
+		t.Fatalf("lease = %+v", current.Lease)
+	}
+	if current.Lease.Pending == nil || len(current.Lease.Pending.Blockers) != 1 {
+		t.Fatalf("pending = %+v", current.Lease.Pending)
+	}
+
+	// Removing the snapshot makes it absent, not a zero.
+	if err := os.Remove(filepath.Join(stateDir, "lease.json")); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := leaf.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Lease != nil {
+		t.Fatalf("lease = %+v, want absent when the writer recorded nothing", missing.Lease)
+	}
+}
+
 // TestCurrentFallsBackToLegacyWhenTheLocalFileIsAbsent pins the migration case:
 // one half local and one half legacy is read as the union, never as a death.
 func TestCurrentFallsBackToLegacyWhenTheLocalFileIsAbsent(t *testing.T) {

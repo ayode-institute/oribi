@@ -54,7 +54,7 @@ const (
 	WarnPercent  = 80.0
 	AlertPercent = 90.0
 
-	verdictWidth = 11
+	verdictWidth = 13
 	idleWidth    = 7
 	stateWidth   = 11
 	// The measured-use columns sit between STATE and KEY. They are right aligned
@@ -1390,6 +1390,7 @@ var detailDescriptions = map[string]string{
 	"session":     "The session row: its kind, the collections and issues it covers, and the live key it published.",
 	"ended":       "How the session ended: reason, exit code, wall time, tree kill and lost writes.",
 	"tools":       "The tool call the telemetry recorded, with its phase and input size.",
+	"lease":       "The route's lease: held, pending behind another holder, none, or not recorded by the writer.",
 	"turn":        "The turn classification and the basis the reader derived it from.",
 	"summary":     "The telemetry summary counters for the instance's turns and calls.",
 	"telemetry":   "A failure reading the leaf's telemetry; the reason follows the field.",
@@ -2377,9 +2378,22 @@ func verdictStyle(verdict string) string {
 		return redStyle
 	case "unmeasured":
 		return cyanStyle
+	case "lease-pending":
+		// A pending lease is healthy serialization, not a fault: it is
+		// informational, like an unmeasured row, and never red.
+		return cyanStyle
 	default:
 		return ""
 	}
+}
+
+// verdictLabel renders a verdict or route status for the column. The writer's
+// vocabulary is `lease-pending`; the display states `lease pending`.
+func verdictLabel(verdict string) string {
+	if verdict == "lease-pending" {
+		return "lease pending"
+	}
+	return verdict
 }
 
 // statusGlyph is the high-level status of a root line: live, finished well, or
@@ -2391,6 +2405,8 @@ func statusGlyph(verdict string) string {
 		return "⚠"
 	case "succeeded":
 		return "✔"
+	case "lease-pending":
+		return "⏸"
 	default:
 		return "▶"
 	}
@@ -2402,6 +2418,8 @@ func statusStyle(status string) string {
 	switch status {
 	case "⚠":
 		return yellowStyle
+	case "⏸":
+		return cyanStyle
 	case "✔":
 		return greenStyle
 	default:
@@ -2493,9 +2511,9 @@ func (m *Model) tally() string {
 	if counts["suspended"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d suspended", counts["suspended"]))
 	}
-	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured"} {
+	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured", "lease-pending"} {
 		if counts[verdict] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdict))
+			parts = append(parts, fmt.Sprintf("%d %s", counts[verdict], verdictLabel(verdict)))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -2542,7 +2560,7 @@ func columnHeading(left int) string {
 // measured-use cells are right aligned so a shorter count never shifts its
 // neighbours, and an unreadable log reads as a dash rather than a zero.
 func columns(row Row, left int, now time.Time) string {
-	return line(orDash(row.Verdict), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
+	return line(orDash(verdictLabel(row.Verdict)), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
 		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left, now) + " " +
 		keyCell(row.Key, keyWidth(left))
 }

@@ -61,6 +61,9 @@ type Instance struct {
 	// Process is the supervisor's view of the instance, when one published it.
 	// It is the only record a wedged agent cannot write for itself.
 	Process *Process `json:"process,omitempty"`
+	// Lease is the writer's route-level lease snapshot, when one was recorded.
+	// It is absent when the writer recorded nothing, which is not "no lease held".
+	Lease *records.Lease `json:"lease,omitempty"`
 }
 
 // Process is what the process table says about one instance.
@@ -92,6 +95,16 @@ const SuspendedVerdict = "suspended"
 // not fail into. Like SuspendedVerdict it is the finished index's status, not a
 // liveness verdict; the terminal state itself is in the row's state field.
 const SucceededVerdict = "succeeded"
+
+// DisplayVerdict renders a verdict or route status for a human reader. The JSON
+// vocabulary stays the writer's (`lease-pending`); only the display carries the
+// space the prose states.
+func DisplayVerdict(verdict string) string {
+	if verdict == string(records.VerdictLeasePending) {
+		return "lease pending"
+	}
+	return verdict
+}
 
 // Live is the document `oribi live` prints.
 type Live struct {
@@ -186,6 +199,44 @@ type Verify struct {
 	Findings   []verify.Finding `json:"findings"`
 }
 
+// LeaseLines renders the writer's lease snapshot in the reader's terms. A
+// pending state names its keys and blockers; a held state names its id, keys and
+// expiry; a none state says no lease is held. The reader adds no value the row
+// did not carry.
+func LeaseLines(lease *records.Lease) []string {
+	if lease == nil {
+		return []string{"lease   not recorded"}
+	}
+	switch lease.State {
+	case records.LeaseNone:
+		return []string{"lease   no lease held"}
+	case records.LeaseHeld:
+		line := "lease   held"
+		if lease.LeaseID != "" {
+			line += " id=" + lease.LeaseID
+		}
+		if len(lease.Keys) > 0 {
+			line += " keys=" + strings.Join(lease.Keys, ",")
+		}
+		if lease.AcquiredAt != "" {
+			line += " acquired=" + lease.AcquiredAt
+		}
+		if lease.ExpiresAt != "" {
+			line += " expires=" + lease.ExpiresAt
+		}
+		return []string{line}
+	case records.LeasePending:
+		text := strings.Split(decide.LeasePendingText(lease), "\n")
+		lines := []string{"lease   " + text[0]}
+		for _, line := range text[1:] {
+			lines = append(lines, "        "+line)
+		}
+		return lines
+	default:
+		return []string{"lease   refused: state " + string(lease.State) + " is not recognized"}
+	}
+}
+
 // WriteJSON encodes a document.
 func WriteJSON(w io.Writer, document any) error {
 	encoder := json.NewEncoder(w)
@@ -200,15 +251,15 @@ func WriteLive(w io.Writer, document Live) {
 		fmt.Fprintln(w, "no live or finished instances")
 		return
 	}
-	fmt.Fprintf(w, "%-42s %-9s %-8s %-11s %s\n", "KEY", "VERDICT", "IDLE", "STATE", "AGENT/STEP")
+	fmt.Fprintf(w, "%-42s %-13s %-8s %-11s %s\n", "KEY", "VERDICT", "IDLE", "STATE", "AGENT/STEP")
 	var refusals []string
 	for _, instance := range document.Instances {
 		if instance.Error != "" {
 			fmt.Fprintf(w, "%-42s %-9s %-8s %-11s %s\n", instance.Key, "?", "-", "-", instance.Error)
 			continue
 		}
-		fmt.Fprintf(w, "%-42s %-9s %-8s %-11s %s/%s\n",
-			instance.Key, instance.Verdict, orDash(instance.Idle), orDash(instance.State),
+		fmt.Fprintf(w, "%-42s %-13s %-8s %-11s %s/%s\n",
+			instance.Key, DisplayVerdict(instance.Verdict), orDash(instance.Idle), orDash(instance.State),
 			orDash(instance.Agent), orDash(instance.Step))
 		if instance.Refusal != "" {
 			refusals = append(refusals, instance.Key+": "+instance.Refusal)
@@ -244,12 +295,17 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "via   @pointer %s → %s (umbrella %s)\n", document.Via.Issue, document.Via.Leaf, document.Via.Umbrella)
 	}
 	if decision := document.Decision; decision != nil {
-		fmt.Fprintf(w, "verdict %s (%s)\n", decision.Verdict, decision.Reason)
+		fmt.Fprintf(w, "verdict %s (%s)\n", DisplayVerdict(string(decision.Verdict)), decision.Reason)
 		if decision.Error != "" {
 			fmt.Fprintf(w, "error   %s\n", decision.Error)
 		}
 		if decision.Refusal != "" {
 			fmt.Fprintf(w, "        %s\n", decision.Refusal)
+		}
+		if decision.Lease != nil {
+			for _, line := range LeaseLines(decision.Lease) {
+				fmt.Fprintln(w, line)
+			}
 		}
 	}
 	if document.StateDir != "" {

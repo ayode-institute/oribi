@@ -226,6 +226,13 @@ const (
 	// a writer that emitted it would be inventing a conclusion, and DecodeLiveness
 	// refuses such a row.
 	VerdictUnmeasured Verdict = "unmeasured"
+
+	// VerdictLeasePending is NOT a liveness verdict. It is the board status of a
+	// route whose writer recorded a blocked lease acquisition: the route is
+	// healthy and serialized behind another holder. Like SuspendedVerdict it is a
+	// status the reader reports from a writer's row, not a value a @liveness row
+	// may carry, so Known excludes it.
+	VerdictLeasePending Verdict = "lease-pending"
 )
 
 // Known reports whether v is a verdict a WRITER may emit. An unrecognized

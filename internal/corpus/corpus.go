@@ -54,53 +54,59 @@ const StalledIdleMs = 20 * 60 * 1000
 
 // Issues names the corpus leaves. Each one is a scenario.
 var Issues = struct {
-	Umbrella         int64
-	Covered          int64
-	ToolArgsTurn     int64
-	SilentTurn       int64
-	UpstreamError    int64
-	CallerCancel     int64
-	SupervisorGone   int64
-	NoLiveness       int64
-	PointerChainHead int64
-	PointerChainMid  int64
-	StaleLiveClaim   int64
-	Healthy          int64
-	NudgeDelivered   int64
-	NudgeRefused     int64
-	NeverHelped      int64
-	BlesbokShape     int64
-	SupervisorOnly   int64
-	LegacyShape      int64
-	StoppedLeaf      int64
-	RouteHistory     int64
-	ActionHelp       int64
-	ActionOnly       int64
-	RerunHistory     int64
+	Umbrella          int64
+	Covered           int64
+	ToolArgsTurn      int64
+	SilentTurn        int64
+	UpstreamError     int64
+	CallerCancel      int64
+	SupervisorGone    int64
+	NoLiveness        int64
+	PointerChainHead  int64
+	PointerChainMid   int64
+	StaleLiveClaim    int64
+	Healthy           int64
+	NudgeDelivered    int64
+	NudgeRefused      int64
+	NeverHelped       int64
+	BlesbokShape      int64
+	SupervisorOnly    int64
+	LegacyShape       int64
+	StoppedLeaf       int64
+	RouteHistory      int64
+	ActionHelp        int64
+	ActionOnly        int64
+	RerunHistory      int64
+	LeasePending      int64
+	LeaseHeld         int64
+	LeasePendingNoKey int64
 }{
-	Umbrella:         7,
-	Covered:          1,
-	ToolArgsTurn:     2,
-	SilentTurn:       3,
-	UpstreamError:    4,
-	CallerCancel:     5,
-	SupervisorGone:   6,
-	NoLiveness:       8,
-	PointerChainHead: 9,
-	PointerChainMid:  10,
-	StaleLiveClaim:   11,
-	Healthy:          12,
-	NudgeDelivered:   13,
-	NudgeRefused:     14,
-	NeverHelped:      15,
-	BlesbokShape:     16,
-	SupervisorOnly:   17,
-	LegacyShape:      18,
-	StoppedLeaf:      19,
-	RouteHistory:     20,
-	ActionHelp:       21,
-	ActionOnly:       22,
-	RerunHistory:     23,
+	Umbrella:          7,
+	Covered:           1,
+	ToolArgsTurn:      2,
+	SilentTurn:        3,
+	UpstreamError:     4,
+	CallerCancel:      5,
+	SupervisorGone:    6,
+	NoLiveness:        8,
+	PointerChainHead:  9,
+	PointerChainMid:   10,
+	StaleLiveClaim:    11,
+	Healthy:           12,
+	NudgeDelivered:    13,
+	NudgeRefused:      14,
+	NeverHelped:       15,
+	BlesbokShape:      16,
+	SupervisorOnly:    17,
+	LegacyShape:       18,
+	StoppedLeaf:       19,
+	RouteHistory:      20,
+	ActionHelp:        21,
+	ActionOnly:        22,
+	RerunHistory:      23,
+	LeasePending:      24,
+	LeaseHeld:         25,
+	LeasePendingNoKey: 26,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -116,6 +122,9 @@ const (
 	ExpectDead Expectation = "dead"
 	// ExpectUnmeasured is an instance nothing measured, whose process is alive.
 	ExpectUnmeasured Expectation = "unmeasured"
+	// ExpectLeasePending is a route whose writer recorded a blocked lease
+	// acquisition. It is a route status, not a liveness verdict.
+	ExpectLeasePending Expectation = "lease-pending"
 )
 
 // Case is one corpus scenario and the conclusion it demands.
@@ -267,6 +276,22 @@ func Cases() []Case {
 			Issue:       Issues.RerunHistory,
 			Expect:      ExpectWorking,
 			Reason:      "verdict-working",
+		},
+		{
+			Name:          "lease-pending",
+			Description:   "a route waiting for a held lease states the pending key and holder, not dead or suspended",
+			Issue:         Issues.LeasePending,
+			Expect:        ExpectLeasePending,
+			Reason:        "lease-pending-recorded",
+			RefusalQuotes: "build:global",
+		},
+		{
+			Name:          "lease-pending-without-key",
+			Description:   "a pending lease with no key reports the missing key rather than a blank or an inferred value",
+			Issue:         Issues.LeasePendingNoKey,
+			Expect:        ExpectLeasePending,
+			Reason:        "lease-pending-recorded",
+			RefusalQuotes: "no pending key",
 		},
 	}
 }
@@ -693,6 +718,47 @@ func Write(dir string) error {
 		},
 	})
 
+	// A route waiting for a held lease. There is no running instance, so the
+	// liveness decision is unmeasured; the writer's lease row is what makes the
+	// route's own status readable.
+	t.leaf(Issues.LeasePending, leaf{
+		session: &sessionRow{kind: "ready"},
+		lease: &leaseRow{
+			state: "lease-pending",
+			pending: &leasePendingRow{
+				keys: []string{"build:global"},
+				blockers: []leaseBlockerRow{{
+					resource: "build:global", leaseID: "lse_other", producer: "hartebeest",
+					subject: "example-org/example-project#9", run: "run-other",
+					expiresAt: stamp(1800), fence: 20,
+				}},
+				attempt: 3, since: stamp(0), deadline: stamp(1800),
+			},
+		},
+	})
+	t.leaf(Issues.LeaseHeld, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 12, idleMs: 500,
+			sinceStart: map[string]int64{"reasoningChars": 1200, "contentChars": 0, "endedToolCalls": 1, "turns": 0},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready"},
+		lease: &leaseRow{
+			state: "held", leaseID: "lse_ours",
+			keys:       []string{"build:global", "stack:development/example/blue"},
+			acquiredAt: stamp(0), expiresAt: stamp(1800),
+		},
+	})
+	t.leaf(Issues.LeasePendingNoKey, leaf{
+		session: &sessionRow{kind: "ready"},
+		lease: &leaseRow{
+			state: "lease-pending",
+			pending: &leasePendingRow{
+				attempt: 1, since: stamp(0), deadline: stamp(1800),
+			},
+		},
+	})
+
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
@@ -700,6 +766,7 @@ func Write(dir string) error {
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
 		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
 		Issues.RouteHistory, Issues.ActionHelp, Issues.ActionOnly, Issues.RerunHistory,
+		Issues.LeasePending, Issues.LeaseHeld, Issues.LeasePendingNoKey,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -726,6 +793,9 @@ func Write(dir string) error {
 	t.live(Issues.BlesbokShape, true)
 	t.live(Issues.SupervisorOnly, true)
 	t.live(Issues.LegacyShape, true)
+	t.live(Issues.LeasePending, true)
+	t.live(Issues.LeaseHeld, true)
+	t.live(Issues.LeasePendingNoKey, true)
 
 	return t.flush(registryDir, dir)
 }
@@ -741,6 +811,7 @@ func allLeafRels() []string {
 		leafRel(Issues.BlesbokShape), leafRel(Issues.SupervisorOnly),
 		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf), leafRel(Issues.RouteHistory),
 		leafRel(Issues.ActionHelp), leafRel(Issues.ActionOnly), leafRel(Issues.RerunHistory),
+		leafRel(Issues.LeasePending), leafRel(Issues.LeaseHeld), leafRel(Issues.LeasePendingNoKey),
 	}
 }
 
@@ -788,6 +859,7 @@ type routeRow struct {
 type leaf struct {
 	liveness    *livenessRow
 	session     *sessionRow
+	lease       *leaseRow
 	tools       *toolsRow
 	supervision *supervisionRow
 	summary     *summaryRow
@@ -804,6 +876,35 @@ type leaf struct {
 	// history is the number of preceding `@liveness` rows to write, ten seconds
 	// apart, so the cadence rule is exercised rather than assumed.
 	history int
+}
+
+// leaseRow is the writer's route-level lease snapshot for a corpus leaf.
+type leaseRow struct {
+	state      string
+	leaseID    string
+	keys       []string
+	acquiredAt string
+	expiresAt  string
+	pending    *leasePendingRow
+}
+
+type leasePendingRow struct {
+	keys     []string
+	blockers []leaseBlockerRow
+	attempt  int
+	since    string
+	deadline string
+}
+
+type leaseBlockerRow struct {
+	resource  string
+	leaseID   string
+	producer  string
+	subject   string
+	run       string
+	instance  string
+	expiresAt string
+	fence     uint64
 }
 
 // interventionRow is one attempt to correct a running step, in either the
@@ -1042,6 +1143,62 @@ func (t *tree) leaf(number int64, rows leaf) {
 		} else {
 			t.raw(filepath.Join(rel, "@supervision"), supervisionObject(alive))
 		}
+	}
+	if rows.lease != nil && newContract {
+		record := map[string]any{
+			"v": 1, "ts": stamp(0), "issue": issueString(number), "run": Run,
+			"step": step, "instance": fmt.Sprintf("063005s000000Z-%d", 500000+number),
+			"state": rows.lease.state,
+		}
+		if rows.lease.leaseID != "" {
+			record["leaseId"] = rows.lease.leaseID
+		}
+		if len(rows.lease.keys) > 0 {
+			record["keys"] = rows.lease.keys
+		}
+		if rows.lease.acquiredAt != "" {
+			record["acquiredAt"] = rows.lease.acquiredAt
+		}
+		if rows.lease.expiresAt != "" {
+			record["expiresAt"] = rows.lease.expiresAt
+		}
+		if rows.lease.pending != nil {
+			pending := map[string]any{
+				"keys":    rows.lease.pending.keys,
+				"attempt": rows.lease.pending.attempt,
+			}
+			if rows.lease.pending.since != "" {
+				pending["since"] = rows.lease.pending.since
+			}
+			if rows.lease.pending.deadline != "" {
+				pending["deadline"] = rows.lease.pending.deadline
+			}
+			if len(rows.lease.pending.blockers) > 0 {
+				blockers := make([]map[string]any, 0, len(rows.lease.pending.blockers))
+				for _, blocker := range rows.lease.pending.blockers {
+					entry := map[string]any{
+						"resource": blocker.resource, "leaseId": blocker.leaseID,
+						"producer": blocker.producer, "expiresAt": blocker.expiresAt,
+					}
+					if blocker.subject != "" {
+						entry["subject"] = blocker.subject
+					}
+					if blocker.run != "" {
+						entry["run"] = blocker.run
+					}
+					if blocker.instance != "" {
+						entry["instance"] = blocker.instance
+					}
+					if blocker.fence != 0 {
+						entry["fence"] = blocker.fence
+					}
+					blockers = append(blockers, entry)
+				}
+				pending["blockers"] = blockers
+			}
+			record["pending"] = pending
+		}
+		t.plain(filepath.Join(stateDirRel(number), "lease.json"), record)
 	}
 	if rows.summary != nil {
 		t.add(filepath.Join(rel, "@summary"), merge(common(step), map[string]any{

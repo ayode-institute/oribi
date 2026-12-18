@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/records"
+	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/tui"
 )
@@ -594,5 +596,100 @@ func TestProcessUsageMeasuresMovement(t *testing.T) {
 	}
 	if stats.CPUNow == 0 && stats.Calls == 0 {
 		t.Fatalf("a busy process was reported motionless: %+v", stats)
+	}
+}
+
+// leaseAnalysis states the writer's snapshot, including the three distinct
+// absences: held keys, no lease, and no record at all.
+func TestLeaseAnalysisStatesTheWriterSnapshot(t *testing.T) {
+	text := func(lines []tui.AnalysisLine) string {
+		parts := make([]string, len(lines))
+		for index, line := range lines {
+			parts[index] = line.Text
+		}
+		return strings.Join(parts, "\n")
+	}
+	if got := text(leaseAnalysis(nil)); got != "not recorded" {
+		t.Fatalf("no record = %q, want not recorded", got)
+	}
+	if got := text(leaseAnalysis(&records.Lease{State: records.LeaseNone})); got != "no lease held" {
+		t.Fatalf("none = %q, want no lease held", got)
+	}
+	held := &records.Lease{
+		State: records.LeaseHeld, LeaseID: "lse_1",
+		Keys: []string{"build:global"}, AcquiredAt: "05:22:52Z", ExpiresAt: "05:37:52Z",
+	}
+	got := text(leaseAnalysis(held))
+	for _, want := range []string{"lse_1   held", "build:global", "acquired 05:22:52Z", "expires 05:37:52Z"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("held analysis lacks %q:\n%s", want, got)
+		}
+	}
+	pending := &records.Lease{
+		State: records.LeasePending,
+		Pending: &records.LeasePendingDetail{
+			Keys: []string{"build:global"},
+			Blockers: []records.LeaseBlocker{{
+				Resource: "build:global", LeaseID: "lse_2", Producer: "hartebeest",
+				ExpiresAt: "05:52:52Z",
+			}},
+			Attempt: 3, Deadline: "06:00:00Z",
+		},
+	}
+	got = text(leaseAnalysis(pending))
+	for _, want := range []string{"lease pending", "build:global held by hartebeest", "lse_2", "attempt 3", "deadline 06:00:00Z"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("pending analysis lacks %q:\n%s", want, got)
+		}
+	}
+	noKey := text(leaseAnalysis(&records.Lease{State: records.LeasePending, Pending: &records.LeasePendingDetail{Attempt: 1}}))
+	if !strings.Contains(noKey, "no pending key recorded") {
+		t.Fatalf("a pending row without a key must say so, got %q", noKey)
+	}
+}
+
+// A Hartebeest job's analysis carries the LEASES section the selection pane
+// shows, read from the writer's snapshot rather than from Kudu.
+func TestAnalyseIssueCarriesTheLeaseSection(t *testing.T) {
+	storage := t.TempDir()
+	registryRoot := filepath.Join(storage, "registry")
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leafDir, "@liveness"),
+		[]byte(`{"v":1,"ts":"2026-12-18T05:00:00Z","state":"thinking","verdict":"working","idleMs":1}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, found, err := root.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	lines := analyseIssue(leaf, "job-1", "o/proj#1", render.Instance{
+		Issue: "o/proj#1",
+		Lease: &records.Lease{
+			State: records.LeaseHeld, LeaseID: "lse_1",
+			Keys: []string{"build:global"}, ExpiresAt: "05:37:52Z",
+		},
+	})
+	text := ""
+	for _, line := range lines {
+		text += line.Text + "\n"
+	}
+	for _, want := range []string{"LEASES", "lse_1   held", "build:global", "expires 05:37:52Z"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("analysis lacks %q:\n%s", want, text)
+		}
 	}
 }

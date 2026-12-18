@@ -38,8 +38,12 @@ const (
 // empty when neither record exists, which is the caller's cue to report the
 // instance as unmeasured rather than dead.
 type Current struct {
-	Liveness          *records.Liveness
-	Supervision       *records.Supervision
+	Liveness    *records.Liveness
+	Supervision *records.Supervision
+	// Lease is the writer's route-level lease snapshot, absent when no
+	// `state/lease.json` was recorded. A missing snapshot is not "no lease
+	// held": that is a recorded row with state "none".
+	Lease             *records.Lease
 	LivenessSource    Source
 	SupervisionSource Source
 	// StateDir is the directory the local files were expected under, whether or
@@ -173,6 +177,13 @@ func (l *Leaf) Current() (Current, error) {
 		if present {
 			current.Supervision, current.SupervisionSource = supervision, SourceLocal
 		}
+		lease, present, err := readLeaseFile(filepath.Join(stateDir, "lease.json"))
+		if err != nil {
+			return current, err
+		}
+		if present {
+			current.Lease = lease
+		}
 	}
 
 	if current.Liveness == nil {
@@ -216,6 +227,19 @@ func readSupervisionFile(path string) (*records.Supervision, bool, error) {
 		return nil, present, err
 	}
 	row, err := records.DecodeSupervision(body)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s: %w", path, err)
+	}
+	return &row, true, nil
+}
+
+// readLeaseFile reads the writer's route-level lease snapshot.
+func readLeaseFile(path string) (*records.Lease, bool, error) {
+	body, present, err := readSnapshot(path)
+	if err != nil || !present {
+		return nil, present, err
+	}
+	row, err := records.DecodeLease(body)
 	if err != nil {
 		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}
