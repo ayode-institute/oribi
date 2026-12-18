@@ -203,7 +203,9 @@ func concludeLeaf(leaf *registry.Leaf) (decide.Decision, registry.Current, error
 	if err != nil {
 		return decide.Decision{}, current, err
 	}
-	if decision.Verdict == records.VerdictWorking {
+	if decision.Verdict == records.VerdictWorking || decision.Verdict == records.VerdictLeasePending {
+		// A pending lease is the writer's route status: the intervention record
+		// cannot change it, and reading it would be a second opinion.
 		return decision, current, nil
 	}
 	newest, recorded, err := leaf.LastIntervention()
