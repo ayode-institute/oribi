@@ -39,12 +39,6 @@ func (s WorkflowState) Known() bool {
 	return false
 }
 
-// Terminal reports whether the canonical state is an end state. failed is not
-// terminal: it is resumable after repair.
-func (s WorkflowState) Terminal() bool {
-	return s == WorkflowCompleted || s == WorkflowAbandoned
-}
-
 // CanonicalWorkflowState maps a persisted or legacy token. Ambiguous values are
 // refused with the reason the caller must address; a reader never guesses.
 func CanonicalWorkflowState(raw string) (state WorkflowState, legacy bool, err error) {
