@@ -84,7 +84,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	// for it, which is exactly what navigation feels like when it is wrong.
 	snapshots := make(chan snapshotMsg, 1)
 	records := make(chan recordMsg, 1)
-	fetching, wanted := false, ""
+	fetching, refreshAgain, wanted := false, false, ""
 	// Records already read, so returning to a job paints immediately instead of
 	// blanking the pane for the length of a read.
 	cached := map[string]Record{}
@@ -106,6 +106,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 
 	request := func() {
 		if fetching {
+			// A mutation such as removing a succeeded link arrives while a read is
+			// in flight; that read may predate it. Re-read once it lands.
+			refreshAgain = true
 			return
 		}
 		fetching = true
@@ -268,6 +271,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 			wantRecord()
 			wantLog()
+			if refreshAgain {
+				refreshAgain = false
+				request()
+			}
 		case msg := <-logReads:
 			logCached[msg.id] = msg.lines
 			if msg.id == logWanted {
@@ -350,6 +357,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
+			// `r` is contextual: it asks to remove a succeeded issue when the
+			// option is available, and otherwise keeps its old meaning. `R` is
+			// always refresh, so a reader can still re-read from a succeeded row.
+			if key == "remove" && !model.CanRemove() {
+				key = "refresh"
+			}
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			if !model.key(key) {
 				return nil
@@ -362,8 +375,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if instance := model.selectedHistoryInstance(); instance != "" {
 				wantStat(instance)
 			}
+			if model.RemoveRequested {
+				model.RemoveRequested = false
+				request()
+			}
 			switch {
-			case key == "refresh":
+			case key == "refresh" && model.RemovePrompt == "":
 				request()
 			case model.SelectedKey() != wasKey:
 				// Another job is another set of rows, so the log cursor and scroll
@@ -434,6 +451,32 @@ const cpuPrimeDelay = 200 * time.Millisecond
 
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {
+	if m.RemovePrompt != "" {
+		switch pressed {
+		case "quit":
+			return false
+		case "yes":
+			key := m.RemovePrompt
+			m.RemovePrompt = ""
+			if m.Remove == nil {
+				m.RemoveNotice = "remove unavailable"
+				break
+			}
+			if err := m.Remove(key); err != nil {
+				m.RemoveNotice = "remove failed: " + err.Error()
+				break
+			}
+			m.RemoveNotice = "removed _succeeded/" + key
+			m.RemoveRequested = true
+		case "no":
+			m.RemovePrompt = ""
+			m.RemoveNotice = "remove cancelled"
+		}
+		return true
+	}
+	if m.RemoveNotice != "" && pressed != "refresh" {
+		m.RemoveNotice = ""
+	}
 	before := m.selectionIdentity()
 	// Follow's cancel rule is "moved off the line", not "is not on the line": a
 	// cursor that was already away from the newest line has not moved off it, and
@@ -444,6 +487,10 @@ func (m *Model) key(pressed string) bool {
 	case "quit":
 		return false
 	case "refresh":
+	case "remove":
+		if m.CanRemove() {
+			m.RemovePrompt = m.SelectedKey()
+		}
 	case "tab", "focus":
 		m.setFocus((m.Focus + 1) % 4)
 	case "back-tab":
@@ -679,8 +726,14 @@ func readKeys(input io.Reader, output chan<- string) {
 			output <- "up"
 		case 'j':
 			output <- "down"
-		case 'r', 'R':
+		case 'r':
+			output <- "remove"
+		case 'R':
 			output <- "refresh"
+		case 'y', 'Y':
+			output <- "yes"
+		case 'n', 'N':
+			output <- "no"
 		case '\t':
 			output <- "tab"
 		case ' ':

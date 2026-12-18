@@ -9,7 +9,9 @@ https://ayode.institute
 # oribi contributor instructions
 
 Read `README.md`. This is a public MIT project. It reads a registry and reports
-what it says; it writes nothing.
+what it says. It writes nothing except the operator-confirmed removal of one
+`_succeeded` index link (`r` in the TUI): that unlinks exactly the named entry
+and alters nothing else.
 
 ## A reader never forms a second opinion
 

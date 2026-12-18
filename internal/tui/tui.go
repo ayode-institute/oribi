@@ -358,6 +358,18 @@ type Model struct {
 	// a history row records. The caller reads the run's route; the board only
 	// renders it.
 	MCPFor func(key, step string) []string
+	// Remove unlinks one issue's _succeeded entry. The caller owns the registry
+	// and performs the mutation; the board only asks after a y/n confirmation.
+	Remove func(key string) error
+	// RemovePrompt names the succeeded issue awaiting a y/n confirmation. It is
+	// empty when no prompt is open, and while it is set every other key except
+	// quit and the confirmation is ignored.
+	RemovePrompt string
+	// RemoveNotice is the outcome of the last removal, shown until the next key.
+	RemoveNotice string
+	// RemoveRequested is set after a successful removal so the runner re-reads
+	// the registry and the removed row leaves the board.
+	RemoveRequested bool
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
 	// lands on a top-level node and the records have been read again, so it is
@@ -3028,7 +3040,19 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // records pane's first row does. The two legends are not keys, so they stay
 // wherever the cursor is.
 func (m *Model) hintBar() string {
+	if m.RemovePrompt != "" {
+		return "remove _succeeded/" + m.RemovePrompt + "? y/n · q quit"
+	}
 	const legends = "·=no sample · [brackets]=selection"
+	// `r` is remove only where the option is offered; `R` is always refresh.
+	refresh := " · r refresh · q quit"
+	if m.CanRemove() {
+		refresh = " · r)emove · R refresh · q quit"
+	}
+	notice := ""
+	if m.RemoveNotice != "" {
+		notice = " · " + m.RemoveNotice
+	}
 	// Follow is named only where it works: the newest line of the pane holding the
 	// cursor. A key that would do nothing is not offered, so its absence is the
 	// signal that the cursor is not on the newest entry.
@@ -3047,13 +3071,13 @@ func (m *Model) hintBar() string {
 	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection" + refresh + notice
 	case FocusLogs:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details" + refresh + notice
 	case FocusSelection:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details · r refresh · q quit"
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details" + refresh + notice
 	}
-	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit"
+	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs" + refresh + notice
 }
 
 // selectedBlock finds the job line that owns the selected entry and the last
@@ -3174,6 +3198,26 @@ func (m *Model) reconcile(rows int) {
 
 // SelectedKey returns the live instance the selected line belongs to, or "".
 func (m *Model) SelectedKey() string { return m.selectedKey() }
+
+// CanRemove reports whether the tree cursor is on a successfully completed job
+// line. Removal is an acknowledgement of a completed issue, so it is offered
+// nowhere else: not on a producer line, not in another pane, and not on a live
+// or parked issue.
+func (m *Model) CanRemove() bool {
+	if m.Focus != FocusTree || m.Selected < 0 || m.Selected >= len(m.entries) {
+		return false
+	}
+	entry := m.entries[m.Selected]
+	if !entry.job {
+		return false
+	}
+	for _, row := range m.Rows {
+		if row.Key == entry.key {
+			return row.Verdict == "succeeded"
+		}
+	}
+	return false
+}
 
 // selectedKey resolves the selection against the last frame's tree, falling back
 // to the first row when there is no tree yet.

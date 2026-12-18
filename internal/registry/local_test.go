@@ -293,3 +293,72 @@ func TestArchivistReportIsNotALocalStripLog(t *testing.T) {
 		}
 	}
 }
+
+// Removing a succeeded entry unlinks exactly that index entry. The leaf and the
+// other indexes stay in place: acknowledging a completion is not deleting work.
+func TestRemoveSucceededUnlinksOnlyTheIndexEntry(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(leafDir, "@state"),
+		`{"v":1,"seq":1,"ts":"2026-12-08T00:00:00Z","issue":"o/proj#1","run":"r","host":"h","step":"delivered","agent":"router","instance":"i","from":"implemented","to":"delivered","outcome":"completed","terminal":true}`)
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_succeeded"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	livePath := filepath.Join(registryRoot, "_live", "proj-00000001")
+	succeededPath := filepath.Join(registryRoot, "_succeeded", "proj-00000001")
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", livePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", succeededPath); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.RemoveSucceeded("proj-00000001"); err != nil {
+		t.Fatalf("RemoveSucceeded: %v", err)
+	}
+	if _, err := os.Lstat(succeededPath); !os.IsNotExist(err) {
+		t.Fatalf("the succeeded link survived: %v", err)
+	}
+	if _, err := os.Stat(leafDir); err != nil {
+		t.Fatalf("the leaf was removed: %v", err)
+	}
+	if _, err := os.Lstat(livePath); err != nil {
+		t.Fatalf("the live link was removed: %v", err)
+	}
+}
+
+// A key is a link name, not a path. A traversal attempt is refused and changes
+// nothing; a non-symlink in the index is refused rather than deleted.
+func TestRemoveSucceededRefusesAPathAndANonLink(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_succeeded"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.RemoveSucceeded("../proj/00/00/00/01/proj-00000001"); err == nil {
+		t.Fatal("a path traversal was accepted")
+	}
+	file := filepath.Join(registryRoot, "_succeeded", "plain")
+	if err := os.WriteFile(file, []byte("not a link\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.RemoveSucceeded("plain"); err == nil {
+		t.Fatal("a regular file was removed")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the regular file was altered: %v", err)
+	}
+}

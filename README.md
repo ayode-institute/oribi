@@ -19,9 +19,10 @@ oribi is a small, shy antelope of African grassland, and the species uses high
 ground to watch the grassland without walking it. Photograph: Bernard DUPONT,
 CC BY-SA 2.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg).*
 
-Oribi is a reader. It writes nothing, derives nothing and repairs nothing. Every
-conclusion it prints is a conclusion a writer already recorded, cited to the row
-that recorded it.
+Oribi is a reader. It derives nothing and repairs nothing. Every conclusion it
+prints is a conclusion a writer already recorded, cited to the row that recorded
+it. Its one mutation is the operator-confirmed removal of a single `_succeeded`
+index link; it unlinks exactly that entry and writes nothing else.
 
 ## Contents
 
@@ -252,6 +253,14 @@ both marks — the operator acting on the issue is the acknowledgement — and
 removing the link acknowledges a finished route without starting new work.
 
 A refusal is printed in full, never folded into a column.
+
+The reader offers one mutation: with the tree cursor on a **successfully
+completed** job line, `r` asks `remove _succeeded/<key>? y/n`. `y` unlinks
+exactly that entry from `_succeeded`; `n` cancels. Nothing else is touched — the
+leaf, `_live`, `_suspended` and every other index entry stay where they are. The
+option is not offered on a producer line, in another pane, or on a live,
+stalled, suspended or unfinished issue; there `r` keeps its usual refresh
+meaning, and `R` always refreshes.
 
 ### `oribi show` — one issue's leaf
 
@@ -642,7 +651,9 @@ reads `Unavailable`, never `0%`.
 | `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
-| `r` | re-read the registry now |
+| `r` | on the tree's successfully completed job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
+| `R` | re-read the registry now, including from a succeeded job line |
+| `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 
 Navigation never waits for the registry. Both reads run off the event loop: the
@@ -1167,9 +1178,11 @@ change.
 
 ## Rules this reader keeps
 
-1. **Read-only.** Oribi never writes to the registry, never repairs a stale
-   `_live` link and never replays a journal. Link repair belongs to the next
-   launch on that issue.
+1. **Read-only, with one confirmed exception.** Oribi never writes to a leaf,
+   never repairs a stale `_live` link and never replays a journal. Link repair
+   belongs to the next launch on that issue. The one mutation is the operator's
+   confirmed removal of one `_succeeded` index link (`r` in the TUI): it unlinks
+   exactly that entry and alters nothing else.
 2. **No second opinion.** Verdicts, counters and classifications are read, not
    recomputed.
 3. **No silent absence.** A dangling link is reported as a link; an unreadable
