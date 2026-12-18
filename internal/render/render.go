@@ -110,6 +110,11 @@ const QueuedVerdict = "queued"
 // liveness verdict "dead": the queue could not start the route.
 const FailedVerdict = "failed"
 
+// BlockedVerdict is a parked route whose writer recorded a lease wait. The
+// distinction matters to an operator: the route could not proceed for lack of a
+// lease, rather than stopping for some other reason.
+const BlockedVerdict = "blocked"
+
 // DisplayVerdict renders a verdict or route status for a human reader. The JSON
 // vocabulary stays the writer's (`lease-pending`); only the display carries the
 // space the prose states.
@@ -127,6 +132,7 @@ type Live struct {
 	Links     int        `json:"links"`
 	Succeeded int        `json:"succeeded"`
 	Suspended int        `json:"suspended"`
+	Blocked   int        `json:"blocked"`
 	Instances []Instance `json:"instances"`
 	// QueueError reports an unreadable _index/@pendingLeases collection. The
 	// live rows still stand; the queue question is refused, not omitted.
@@ -316,7 +322,7 @@ func WriteJSON(w io.Writer, document any) error {
 
 // WriteLive prints the default fleet view: one line per live instance.
 func WriteLive(w io.Writer, document Live) {
-	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended\n", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended)
+	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended, %d blocked\n", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended, document.Blocked)
 	if len(document.Instances) == 0 {
 		fmt.Fprintln(w, "no live or finished instances")
 		return

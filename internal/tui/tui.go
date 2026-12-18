@@ -234,6 +234,10 @@ type Record struct {
 	// route reached the negative terminal. It belongs to the job, so the pane shows
 	// it whichever line is selected. Empty for a route that is not suspended.
 	Suspension string
+	// Blocked is why a parked route is waiting on a lease: the step, the agent and
+	// the reason the writer recorded. It is kept apart from Suspension so the pane
+	// never calls a lease wait a suspension.
+	Blocked string
 	// HistoryLogs are the per-instance logs the history rows can select, named
 	// history/<instance>.log, or history/<instance>.md for an archivist report.
 	// They are not strip entries: a history row chooses one, and the log pane's
@@ -1034,6 +1038,10 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 	if note := strings.TrimSpace(m.Records.Suspension); note != "" {
 		lines = append(lines, "")
 		lines = append(lines, wrapWords("Why this job is suspended: "+note, width)...)
+	}
+	if note := strings.TrimSpace(m.Records.Blocked); note != "" {
+		lines = append(lines, "")
+		lines = append(lines, wrapWords("Why this job is blocked: "+note, width)...)
 	}
 	// A selected history row carries the instance's measured metrics. The
 	// block is keyed by instance, so moving to another line cannot attribute
@@ -2384,6 +2392,8 @@ func verdictStyle(verdict string) string {
 		return yellowStyle
 	case "suspended":
 		return yellowStyle
+	case "blocked":
+		return cyanStyle
 	case "succeeded":
 		return greenStyle
 	case "queued":
@@ -2419,6 +2429,8 @@ func statusGlyph(verdict string) string {
 	switch verdict {
 	case "suspended":
 		return "⚠"
+	case "blocked":
+		return "⏸"
 	case "succeeded":
 		return "✔"
 	case "lease-pending":
@@ -2525,15 +2537,18 @@ func (m *Model) tally() string {
 	for _, row := range m.Rows {
 		counts[row.Verdict]++
 	}
-	// A finished route — succeeded or suspended — is not live; it stays on the
-	// board until the operator acknowledges it.
-	live := len(m.Rows) - counts["suspended"] - counts["succeeded"] - counts["queued"] - counts["failed"]
+	// A finished or parked route — succeeded, suspended or blocked — is not live;
+	// it stays on the board until the operator acknowledges it.
+	live := len(m.Rows) - counts["suspended"] - counts["blocked"] - counts["succeeded"] - counts["queued"] - counts["failed"]
 	parts := []string{fmt.Sprintf("%d live", live)}
 	if counts["succeeded"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d succeeded", counts["succeeded"]))
 	}
 	if counts["suspended"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d suspended", counts["suspended"]))
+	}
+	if counts["blocked"] > 0 {
+		parts = append(parts, fmt.Sprintf("%d blocked", counts["blocked"]))
 	}
 	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured", "lease-pending", "queued", "failed"} {
 		if counts[verdict] > 0 {
