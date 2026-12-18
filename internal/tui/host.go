@@ -39,6 +39,13 @@ const historyStart = 26
 // sample, so the rate is not dominated by a single burst.
 const networkInterval = 10 * time.Second
 
+// cpuMinimumInterval is the shortest interval two CPU readings may span before
+// their tick delta is a measurement. Two tickers can fire together, and a
+// millisecond-wide window turns a handful of ticks into a confident percentage;
+// below this floor the previous value is retained and the baseline is left
+// where it was, so the next sample still covers the whole interval.
+const cpuMinimumInterval = 100 * time.Millisecond
+
 // networkCeilingKB is the byte chart's fixed scale in KB/s: the whole bar spans
 // zero to four megabytes a second, and a busier interval clips at the top.
 const networkCeilingKB = 4000
@@ -83,6 +90,9 @@ type hostSampler struct {
 	lastTotal uint64
 	lastIdle  uint64
 	haveCPU   bool
+	cpuAt     time.Time
+	cpuValue  float64
+	cpuKnown  bool
 	processes []historySample
 	loads     []historySample
 	disks     []historySample
@@ -137,18 +147,35 @@ func (s *hostSampler) sample() hostStats {
 
 	if data, err := os.ReadFile(filepath.Join(root, "stat")); err == nil {
 		if total, idle, ok := parseHostCPU(string(data)); ok {
-			if s.haveCPU && total > s.lastTotal && idle >= s.lastIdle && idle-s.lastIdle <= total-s.lastTotal {
+			now := s.clock()
+			switch {
+			case !s.haveCPU || total <= s.lastTotal || idle < s.lastIdle || idle-s.lastIdle > total-s.lastTotal:
+				// No interval to measure: the first reading, or counters that
+				// went backwards. This reading is the new baseline.
+				out.CPUWarming = true
+				s.lastTotal, s.lastIdle, s.haveCPU = total, idle, true
+				s.cpuAt, s.cpuKnown = now, false
+			case now.Sub(s.cpuAt) < cpuMinimumInterval:
+				// Two ticks landed together. Keep the last measurement and leave
+				// the baseline alone, so the next sample still covers a real
+				// interval instead of dividing by this window.
+				if s.cpuKnown {
+					value := s.cpuValue
+					out.CPU = &value
+				} else {
+					out.CPUWarming = true
+				}
+			default:
 				value := 100 * float64((total-s.lastTotal)-(idle-s.lastIdle)) / float64(total-s.lastTotal)
 				out.CPU = &value
-			} else {
-				out.CPUWarming = true
+				s.lastTotal, s.lastIdle = total, idle
+				s.cpuAt, s.cpuValue, s.cpuKnown = now, value, true
 			}
-			s.lastTotal, s.lastIdle, s.haveCPU = total, idle, true
 		} else {
-			s.haveCPU = false
+			s.haveCPU, s.cpuKnown = false, false
 		}
 	} else {
-		s.haveCPU = false
+		s.haveCPU, s.cpuKnown = false, false
 	}
 
 	if data, err := os.ReadFile(filepath.Join(root, "meminfo")); err == nil {
