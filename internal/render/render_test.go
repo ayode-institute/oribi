@@ -111,3 +111,23 @@ func TestLeaseLinesDistinguishesNoLeaseFromNoRecord(t *testing.T) {
 		t.Fatalf("empty hold = %q, want no lease held", got)
 	}
 }
+
+// An unreadable lease is reported as a refused lease, and the instance's
+// liveness verdict stands.
+func TestWriteLiveReportsAnUnreadableLease(t *testing.T) {
+	var out strings.Builder
+	WriteLive(&out, Live{
+		Root: "/r", ReadAt: "now", Links: 1,
+		Instances: []Instance{{
+			Key: "job-1", Verdict: string(records.VerdictWorking),
+			LeaseError: `decode lease: state "paused" is not recognized`,
+		}},
+	})
+	text := out.String()
+	if !strings.Contains(text, "working") {
+		t.Fatalf("the liveness verdict must stand:\n%s", text)
+	}
+	if !strings.Contains(text, "lease refused") || !strings.Contains(text, "not recognized") {
+		t.Fatalf("the lease refusal must be reported:\n%s", text)
+	}
+}

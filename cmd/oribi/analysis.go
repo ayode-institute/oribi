@@ -128,13 +128,21 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 			compactTokens(measured.InputTokens+measured.OutputTokens), thousands(measured.ToolCalls), measured.Agents, cost)))
 	}
 	lines = append(lines, plain(""), plain("LEASES"))
-	lines = append(lines, leaseAnalysis(instance.Lease)...)
+	if instance.LeaseError != "" {
+		lines = append(lines, leaseAnalysisError(instance.LeaseError)...)
+	} else {
+		lines = append(lines, leaseAnalysis(instance.Lease)...)
+	}
 	return lines
 }
 
 // leaseAnalysis states the writer's lease snapshot. A missing record says so;
 // it is not "no lease held". A pending state names every key and blocker the
 // writer recorded, and reports a missing key rather than inferring one.
+func leaseAnalysisError(text string) []tui.AnalysisLine {
+	return []tui.AnalysisLine{adverse("refused: " + text)}
+}
+
 func leaseAnalysis(lease *records.Lease) []tui.AnalysisLine {
 	if lease == nil {
 		return []tui.AnalysisLine{plain("not recorded")}

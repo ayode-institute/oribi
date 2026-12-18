@@ -138,6 +138,20 @@ func TestCurrentReadsTheWriterLeaseSnapshot(t *testing.T) {
 	if missing.Lease != nil {
 		t.Fatalf("lease = %+v, want absent when the writer recorded nothing", missing.Lease)
 	}
+
+	// A snapshot that exists but cannot be read is a refused lease, not a failed
+	// leaf: its liveness record still stands.
+	writePlain(t, filepath.Join(stateDir, "lease.json"), `{"v":1,"state":"paused"}`)
+	refused, err := leaf.Current()
+	if err != nil {
+		t.Fatalf("an unreadable lease must not fail the leaf: %v", err)
+	}
+	if refused.Lease != nil {
+		t.Fatalf("lease = %+v, want no decoded row", refused.Lease)
+	}
+	if !strings.Contains(refused.LeaseError, "not recognized") {
+		t.Fatalf("LeaseError = %q, want the refused state", refused.LeaseError)
+	}
 }
 
 // TestCurrentFallsBackToLegacyWhenTheLocalFileIsAbsent pins the migration case:

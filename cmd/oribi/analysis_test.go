@@ -732,3 +732,64 @@ func TestCorpusHeldLeaseAppearsInSelectionDetails(t *testing.T) {
 		}
 	}
 }
+
+// An unreadable lease snapshot is a refused lease, not a dead instance. The
+// liveness row stays the answer, and the lease question is reported beside it.
+func TestAnUnreadableLeaseDoesNotMakeAWorkingInstanceDead(t *testing.T) {
+	storage := t.TempDir()
+	registryRoot := filepath.Join(storage, "registry")
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCollection(t, leafDir, "@session",
+		`{"v":1,"ts":"2026-12-18T05:00:00Z","kind":"ready","issue":"o/proj#1"}`)
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(storage, "proj", "1", "state")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "liveness.json"),
+		[]byte(`{"v":1,"ts":"2026-12-18T05:00:00Z","state":"thinking","verdict":"working","idleMs":1}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "lease.json"), []byte(`{"v":1,"state":"paused"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, found, err := root.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	decision, _, err := concludeLeaf(leaf)
+	if err != nil {
+		t.Fatalf("concludeLeaf: %v", err)
+	}
+	if decision.Verdict != records.VerdictWorking {
+		t.Fatalf("verdict = %s, want the liveness answer to stand", decision.Verdict)
+	}
+	if !strings.Contains(decision.LeaseError, "not recognized") {
+		t.Fatalf("LeaseError = %q, want the refused state", decision.LeaseError)
+	}
+}
+
+// An unreadable lease is shown as refused in the selection pane; the liveness
+// analysis above it is untouched.
+func TestLeaseAnalysisReportsAnUnreadableSnapshot(t *testing.T) {
+	text := ""
+	for _, line := range leaseAnalysisError(`decode lease: state "paused" is not recognized`) {
+		text += line.Text + "\n"
+	}
+	if !strings.Contains(text, "refused") || !strings.Contains(text, "not recognized") {
+		t.Fatalf("analysis = %q, want the refused lease", text)
+	}
+}

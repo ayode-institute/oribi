@@ -140,6 +140,9 @@ type Decision struct {
 	// Lease is the writer's route-level lease snapshot, when one was recorded.
 	// It is evidence, not a second liveness measurement.
 	Lease *records.Lease
+	// LeaseError is a snapshot that exists but cannot be read. It never changes
+	// the verdict: the liveness row is still the writer's answer.
+	LeaseError string
 }
 
 // WithLease applies the writer's lease snapshot to a liveness decision. A

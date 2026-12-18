@@ -64,6 +64,9 @@ type Instance struct {
 	// Lease is the writer's route-level lease snapshot, when one was recorded.
 	// It is absent when the writer recorded nothing, which is not "no lease held".
 	Lease *records.Lease `json:"lease,omitempty"`
+	// LeaseError is a snapshot that exists but cannot be read. The liveness
+	// verdict is unaffected; the lease question is reported as refused.
+	LeaseError string `json:"leaseError,omitempty"`
 }
 
 // Process is what the process table says about one instance.
@@ -269,6 +272,13 @@ func WriteLive(w io.Writer, document Live) {
 	for _, refusal := range refusals {
 		fmt.Fprintf(w, "\n%s\n", refusal)
 	}
+	// A lease row that exists but cannot be read is its own refusal. It does not
+	// change the instance's verdict: the liveness row is still the writer's answer.
+	for _, instance := range document.Instances {
+		if instance.LeaseError != "" {
+			fmt.Fprintf(w, "\n%s: lease refused: %s\n", instance.Key, instance.LeaseError)
+		}
+	}
 	// An instance that could not keep its own writes is reported separately: its
 	// record is incomplete, so every verdict about it is provisional.
 	var lost []string
@@ -306,6 +316,9 @@ func WriteShow(w io.Writer, document Show) {
 			for _, line := range LeaseLines(decision.Lease) {
 				fmt.Fprintln(w, line)
 			}
+		}
+		if decision.LeaseError != "" {
+			fmt.Fprintf(w, "        lease refused: %s\n", decision.LeaseError)
 		}
 	}
 	if document.StateDir != "" {
