@@ -3400,3 +3400,41 @@ func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 		t.Fatalf("queue glyphs = %q/%q", statusGlyph("queued"), statusGlyph("failed"))
 	}
 }
+
+// A blocked route is parked on a lease, not live. It has its own informational
+// status and is not counted as a live instance.
+func TestBlockedIsAParkedStatusNotLive(t *testing.T) {
+	model := treeModel()
+	model.Rows = append(model.Rows,
+		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", State: "pull-request"})
+	tally := model.tally()
+	for _, want := range []string{"1 live", "1 blocked"} {
+		if !strings.Contains(tally, want) {
+			t.Fatalf("tally = %q, want %q", tally, want)
+		}
+	}
+	if verdictStyle("blocked") != cyanStyle {
+		t.Fatal("a blocked lease wait must read as informational, not as a fault")
+	}
+	if statusGlyph("blocked") != "⏸" {
+		t.Fatalf("glyph = %q", statusGlyph("blocked"))
+	}
+}
+
+// A blocked job says why it is blocked; it must never be described as suspended.
+func TestDescriptionExplainsWhyABlockedJobIsParked(t *testing.T) {
+	model := treeModel()
+	model.Records = Record{
+		Whole:   []string{"verdict   blocked (lease: acquire [build:global])", "leaf      proj/00/00/00/01/proj-00000001"},
+		Blocked: "The route stopped at pull-request-1 (agent-delivery) waiting for a lease: build:global held by hartebeest.",
+	}
+	model.Focus = FocusDetails
+	model.DetailCursor = 1
+	got := model.Render(200, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(got, "Why this job is blocked") || !strings.Contains(got, "pull-request-1") {
+		t.Fatalf("blocked reason missing: %q", got)
+	}
+	if strings.Contains(got, "Why this job is suspended") {
+		t.Fatalf("a blocked job was described as suspended: %q", got)
+	}
+}

@@ -574,3 +574,147 @@ func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
 		t.Fatalf("live instance = %+v", document.Instances[0])
 	}
 }
+
+// A parked route whose writer recorded a lease wait is blocked, not suspended.
+// The lease is normal serialization; a terminal route is not a blocked one, and
+// a Kudu error that is not a held lease is not a lease wait.
+func TestSuspendedInstanceLabelsLeaseWaitsAsBlocked(t *testing.T) {
+	row := &records.RouteState{
+		Common: records.Common{Issue: "proj#1", Step: "pull-request-1", Agent: "agent-delivery"},
+		From:   "pull-request", To: "pull-request", Outcome: records.RouteStopped,
+		Reason: "lease: acquire [build:global merge:development]: kudu: resources are held: build:global held by hartebeest (lease lse_398, expires 2026-12-18T18:00:20Z)",
+	}
+	instance, parked := suspendedInstance("proj-00000001", row, nil)
+	if !parked || instance.Verdict != render.BlockedVerdict {
+		t.Fatalf("instance = %+v parked=%t, want blocked", instance, parked)
+	}
+	if instance.Reason != row.Reason {
+		t.Fatalf("blocked reason = %q, want the writer's reason", instance.Reason)
+	}
+
+	expired := *row
+	expired.Reason = "lease pending deadline expired after 30m0s: build:global held by hartebeest (lease lse_427)"
+	if instance, _ := suspendedInstance("proj-00000001", &expired, nil); instance.Verdict != render.BlockedVerdict {
+		t.Fatalf("expired pending = %+v, want blocked", instance)
+	}
+
+	terminal := *row
+	terminal.Terminal = true
+	if instance, _ := suspendedInstance("proj-00000001", &terminal, nil); instance.Verdict != render.SuspendedVerdict {
+		t.Fatalf("terminal route = %+v, want suspended", instance)
+	}
+
+	for _, reason := range []string{
+		"routing refused: no edge out of feature-reviewed is satisfied",
+		"kudu: connection refused",
+		"lease: acquire [build:global]: kudu: invalid request",
+	} {
+		if leaseBlockReason(reason) {
+			t.Errorf("reason %q was treated as a lease wait", reason)
+		}
+	}
+}
+
+// The blocked note says what the writer recorded and does not call the route
+// suspended.
+func TestBlockedExplanationStatesTheLeaseWait(t *testing.T) {
+	got := blockedExplanation(render.Instance{
+		Step: "pull-request-1", Agent: "agent-delivery",
+		Reason: "lease: acquire [build:global]: kudu: resources are held: build:global held by hartebeest",
+	})
+	for _, want := range []string{"pull-request-1", "agent-delivery", "waiting for a lease", "held by hartebeest", "acknowledges it"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("explanation = %q, want %q", got, want)
+		}
+	}
+	if strings.Contains(got, "job is suspended") {
+		t.Fatalf("blocked explanation calls the route suspended: %q", got)
+	}
+}
+
+// A parked lease wait is counted in the blocked bucket and keeps its writer row
+// on the board.
+func TestScanLiveCountsLeaseWaitsAsBlocked(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"_live", "_suspended", "_succeeded"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leafDir := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
+	writeState(t, leafDir,
+		`{"v":1,"seq":7,"ts":"2026-12-18T17:49:44Z","issue":"proj#1","run":"r","host":"h","step":"pull-request-1","agent":"agent-delivery","instance":"inst-1","from":"pull-request","to":"pull-request","outcome":"stopped","reason":"lease: acquire [build:global]: kudu: resources are held: build:global held by hartebeest","terminal":false}`)
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := registry.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Blocked != 1 || document.Suspended != 0 || len(document.Instances) != 1 {
+		t.Fatalf("document = %+v", document)
+	}
+	if document.Instances[0].Verdict != render.BlockedVerdict {
+		t.Fatalf("instance = %+v, want blocked", document.Instances[0])
+	}
+}
+
+// A pending lease snapshot is evidence only for the step it was written for.
+func TestLeaseMatchesRowRejectsAnEarlierStepsSnapshot(t *testing.T) {
+	row := &records.RouteState{
+		Common: records.Common{Run: "run-1", Instance: "inst-2"},
+		From:   "feature-reviewed",
+	}
+	if !leaseMatchesRow(row, &records.Lease{Run: "run-1", Step: "feature-reviewed", Instance: "inst-2"}) {
+		t.Fatal("the same step's pending snapshot was rejected")
+	}
+	for name, lease := range map[string]*records.Lease{
+		"another run":  {Run: "run-2", Step: "feature-reviewed", Instance: "inst-2"},
+		"another step": {Run: "run-1", Step: "implemented", Instance: "inst-2"},
+		"another inst": {Run: "run-1", Step: "feature-reviewed", Instance: "inst-1"},
+	} {
+		if leaseMatchesRow(row, lease) {
+			t.Errorf("%s: a stale pending snapshot was accepted", name)
+		}
+	}
+}
+
+// A suspended route stays on its own reason, but Eland's queue row can state
+// that the issue's next launch is now waiting for a lease; the issue is blocked.
+func TestScanLiveMarksASuspendedIssueBlockedWhenTheQueueWaitsForALease(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"_live", "_suspended", "_succeeded", "_index"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leafDir := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
+	writeState(t, leafDir,
+		`{"v":1,"seq":7,"ts":"2026-12-18T17:49:44Z","issue":"proj#1","run":"r","host":"h","step":"feature-reviewed-1","agent":"reviewer","instance":"inst-1","from":"feature-reviewed","to":"feature-reviewed","outcome":"stopped","reason":"routing refused: no edge out of feature-reviewed is satisfied","terminal":false}`)
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	queue := `{"version":1,"ticket":9,"issue":"proj#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" + meta
+	if err := os.WriteFile(filepath.Join(root, "_index", "@pendingLeases"), []byte(queue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := registry.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Blocked != 1 || document.Suspended != 0 {
+		t.Fatalf("document = %+v", document)
+	}
+	if document.Instances[0].Verdict != render.BlockedVerdict {
+		t.Fatalf("instance = %+v, want blocked", document.Instances[0])
+	}
+}

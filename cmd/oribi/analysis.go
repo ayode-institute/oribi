@@ -102,7 +102,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 				head = head[:cut]
 			}
 			head += " · " + instance.Verdict
-			lines[at] = marked(head, instance.Verdict != "working")
+			lines[at] = marked(head, instance.Verdict != "working" && instance.Verdict != render.BlockedVerdict)
 		}
 		at := 2
 		if at > len(lines) {
@@ -466,7 +466,7 @@ func liveLines(instance render.Instance) []tui.AnalysisLine {
 	if strings.TrimSpace(instance.Verdict) == "" {
 		return nil
 	}
-	bad := instance.Verdict != "working"
+	bad := instance.Verdict != "working" && instance.Verdict != render.BlockedVerdict
 	parts := make([]string, 0, 2)
 	if state := strings.TrimSpace(instance.State); state != "" && state != "idle" {
 		parts = append(parts, state)

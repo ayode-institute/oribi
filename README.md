@@ -226,11 +226,12 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 `oribi live --mode=tui --root DIR` are the same command.
 
 ```
-root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 1 suspended
+root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 1 suspended, 1 blocked
 KEY                       VERDICT    IDLE   STATE       AGENT/STEP
 example-project-00004979  working    5s     tool_input  implementer/implemented-1
 example-project-00005002  stalled    20m0s  thinking    merge-reviewer/reviewed-1
 example-project-00004117  suspended  -      abandoned   archivist/abandoned-2
+example-project-00004118  blocked    -      pull-request agent-delivery/pull-request-1
 example-project-00005011  succeeded  -      delivered   deliverer/delivered-1
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
@@ -260,6 +261,14 @@ bucket, and the leaf's newest `@state` row supplies the route state, agent and
 reason; a live claim for the same leaf always wins. A resume or a new run clears
 both marks — the operator acting on the issue is the acknowledgement — and
 removing the link acknowledges a finished route without starting new work.
+
+**A lease wait is blocked, not suspended.** When the newest route row is a
+non-terminal stop whose reason names a lease wait — an acquisition denied by a
+held resource, or a pending wait that expired — the row is drawn as **blocked**.
+The current `state/lease.json` or Eland's queue row saying `lease-pending` has
+the same effect. The `_suspended` link is the writer's index and stays where it
+is; `blocked` is the board's reading of the reason. A terminal route is never
+relabelled, and a stop for any other reason stays `suspended`.
 
 A refusal is printed in full, never folded into a column.
 
@@ -625,6 +634,11 @@ writes only `state is terminal` as its reason, so the stop that led into it is
 named instead, together with the archivist's evidence path when the row names
 one. The note ends with how the job is acknowledged: a new run, or removing the
 `_suspended` link.
+
+A **blocked** job is a parked route whose writer recorded a lease wait. It
+carries `Why this job is blocked:` with the step, agent and held resource
+instead; the suspension paragraph is not shown, and the route is counted apart
+from the suspended rows.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
@@ -1029,7 +1043,7 @@ writer's current record and wins over a legacy row when both exist.
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 | no liveness record, no supervision record | **Unmeasured.** A missing record is not a death, and the reader does not fall back to guessing. Exit code `5`. |
-| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. |
+| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. A parked route whose newest stop row records a lease wait is shown as **blocked**, not `suspended`. |
 | no liveness record, `supervision.alive:true` | **Unmeasured.** The instance is not dead, and nothing recorded whether it is working. Exit code `5`. |
 | no liveness record, `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 

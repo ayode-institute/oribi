@@ -350,7 +350,11 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			continue
 		}
 		document.Instances = append(document.Instances, instance)
-		document.Suspended++
+		if instance.Verdict == render.BlockedVerdict {
+			document.Blocked++
+		} else {
+			document.Suspended++
+		}
 		leaves[link.Key] = link.Leaf
 	}
 	for _, link := range succeeded {
@@ -380,6 +384,11 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			copy := entry
 			instance.Queue = &copy
 			matched[instance.Issue] = true
+			if instance.Verdict == render.SuspendedVerdict && queueLeaseAwaiting(entry) {
+				instance.Verdict = render.BlockedVerdict
+				document.Suspended--
+				document.Blocked++
+			}
 		}
 	}
 	// A queued issue with no live or finished row still belongs on the board: it
@@ -425,7 +434,64 @@ func suspendedInstance(key string, row *records.RouteState, leaf *registry.Leaf)
 	if row == nil || (row.Outcome != records.RouteStopped && !row.Terminal) {
 		return render.Instance{}, false
 	}
-	return finishedInstance(key, row, render.SuspendedVerdict, leaf), true
+	verdict := render.SuspendedVerdict
+	if leaseBlocked(row, leaf) {
+		verdict = render.BlockedVerdict
+	}
+	return finishedInstance(key, row, verdict, leaf), true
+}
+
+// queueLeaseAwaiting reports whether Eland's row says the queued launch is
+// waiting for a lease. Admission pending and starting are not lease waits.
+func queueLeaseAwaiting(entry records.PendingLease) bool {
+	return entry.State == records.PendingLeaseLeasePending
+}
+
+// leaseBlocked reports whether the writer recorded that this parked route is
+// waiting for a lease. It reads the stopped row's reason and the current lease
+// snapshot; it does not infer from idleness or process state. A terminal row is
+// a finished route, not a blocked one.
+func leaseBlocked(row *records.RouteState, leaf *registry.Leaf) bool {
+	if row == nil || row.Terminal || row.Outcome != records.RouteStopped {
+		return false
+	}
+	if leaseBlockReason(row.Reason) {
+		return true
+	}
+	if leaf == nil {
+		return false
+	}
+	current, err := leaf.Current()
+	if err != nil || current.Lease == nil || current.Lease.State != records.LeasePending {
+		return false
+	}
+	return leaseMatchesRow(row, current.Lease)
+}
+
+// leaseMatchesRow reports whether the pending snapshot belongs to the stopped
+// step. A pending snapshot from an earlier step is not evidence about this stop.
+func leaseMatchesRow(row *records.RouteState, lease *records.Lease) bool {
+	if lease.Run != "" && row.Run != "" && lease.Run != row.Run {
+		return false
+	}
+	if lease.Step != "" && row.From != "" && lease.Step != row.From {
+		return false
+	}
+	if lease.Instance != "" && row.Instance != "" && lease.Instance != row.Instance {
+		return false
+	}
+	return true
+}
+
+// leaseBlockReason recognizes the reasons Hartebeest writes when an acquisition
+// is denied or a pending wait expires. A reason that merely mentions Kudu is
+// not a lease wait: it must say the route was waiting on a held resource.
+func leaseBlockReason(reason string) bool {
+	reason = strings.ToLower(strings.TrimSpace(reason))
+	if !strings.HasPrefix(reason, "lease") {
+		return false
+	}
+	return strings.Contains(reason, "held") || strings.Contains(reason, "pending")
 }
 
 // succeededInstance renders a route that reached a terminal into the completed
@@ -448,8 +514,12 @@ func finishedInstance(key string, row *records.RouteState, verdict string, leaf 
 		Instance: row.Instance, Idle: "-", LastProgress: row.Timestamp(),
 	}
 	if leaf != nil {
-		if current, err := leaf.Current(); err == nil && current.Supervision != nil {
-			instance.Process = processOf(current.Supervision)
+		if current, err := leaf.Current(); err == nil {
+			if current.Supervision != nil {
+				instance.Process = processOf(current.Supervision)
+			}
+			instance.Lease = current.Lease
+			instance.LeaseError = current.LeaseError
 		}
 	}
 	return instance
@@ -924,13 +994,29 @@ func (s liveState) recordsOf(key string) tui.Record {
 	whole = append(whole, blesbok...)
 	whole = append(whole, hartebeest...)
 	whole = append(whole, klipspringer...)
-	suspension := ""
-	if instance.Verdict == render.SuspendedVerdict {
+	suspension, blocked := "", ""
+	switch instance.Verdict {
+	case render.SuspendedVerdict:
 		suspension = suspensionExplanation(leaf, instance)
+	case render.BlockedVerdict:
+		blocked = blockedExplanation(instance)
 	}
 	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
 		Blesbok: blesbok, Collections: collections, HistoryLogs: historyLogs,
-		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension}
+		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension, Blocked: blocked}
+}
+
+// blockedExplanation states why a parked route is waiting on a lease. The
+// reason already names the held resource, so it is quoted rather than
+// paraphrased; the acknowledgement is the same as any parked route's.
+func blockedExplanation(instance render.Instance) string {
+	if strings.TrimSpace(instance.Reason) == "" {
+		return ""
+	}
+	note := fmt.Sprintf("The route stopped at %s (%s) waiting for a lease: %s.",
+		valueOr(instance.Step), valueOr(instance.Agent), instance.Reason)
+	note += " A new run, or removing the _suspended link, acknowledges it."
+	return note
 }
 
 // suspensionExplanation states why a parked route left the live set: the run,
@@ -1367,7 +1453,8 @@ func spanFields(span registry.SessionSpan, current render.Instance, now time.Tim
 	// The current instance is only "running" while its route is live. A finished
 	// route's last instance completed without a stop row, and labelling it running
 	// would contradict the status above it.
-	finished := current.Verdict == render.SuspendedVerdict || current.Verdict == render.SucceededVerdict
+	finished := current.Verdict == render.SuspendedVerdict ||
+		current.Verdict == render.BlockedVerdict || current.Verdict == render.SucceededVerdict
 	switch {
 	case span.Instance != "" && span.Instance == current.Instance && !finished && !span.Stopped:
 		row.status = "running"

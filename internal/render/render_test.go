@@ -154,3 +154,20 @@ func TestWriteLivePrintsThePendingLease(t *testing.T) {
 		}
 	}
 }
+
+// A blocked route is a parked route with a lease reason, and the console states
+// the count apart from suspensions.
+func TestWriteLivePrintsBlockedRoutes(t *testing.T) {
+	var out strings.Builder
+	WriteLive(&out, Live{
+		Root: "/r", ReadAt: "now", Links: 0, Blocked: 1,
+		Instances: []Instance{{Key: "proj-00000001", Verdict: BlockedVerdict,
+			Reason: "lease: acquire [build:global]"}},
+	})
+	text := out.String()
+	for _, want := range []string{"0 suspended, 1 blocked", "blocked"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("live output lacks %q:\n%s", want, text)
+		}
+	}
+}
