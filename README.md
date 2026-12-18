@@ -73,6 +73,7 @@ every agent that ever worked on it, regardless of host or date.
         @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
+<root>/_index/@pendingLeases  Eland's append-only admission log: ticket, issue, resources, blockers, state
 <root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
 <root>/_suspended/<key>   a relative symlink to a leaf whose route stopped or ended abandoned
 <root>/_succeeded/<key>   a relative symlink to a leaf whose route reached a successful terminal
@@ -241,7 +242,15 @@ routes that have left the live set: the links **are** the enumeration, so no
 index is read, no path is computed and no tree is walked. A refresh is one
 bounded read per listed leaf — `state/liveness.json` and
 `state/supervision.json` for a live instance, the newest `@state` row for a
-finished one — which is the cheapest read the state offers.
+finished one — which is the cheapest read the state offers. Eland's active
+`_index/@pendingLeases` tickets are added as queued rows, so a launch waiting
+for a resource is visible before it ever appears in `_live`.
+
+**A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
+with no live or finished row is drawn as `queued` (or `lease pending`, or
+`failed`) and carries its ticket, resources and blockers. It is a route status,
+not a liveness verdict; a live claim for the same issue wins and the queue row
+is attached to it instead of creating a second row.
 
 **No issue drops off the board.** A leaf that leaves `_live` is moved to exactly
 one finished index by the run writer: a stop, or the machine's negative terminal
@@ -290,6 +299,10 @@ and process state, from the record the launcher wrote beside the declaration.
 The umbrella relation reads from either end: a covered issue answers from the
 umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
 pointer to a pointer is a defect and is refused — one hop only.
+
+When Eland has an active ticket for the issue, `show` also prints its queue row:
+ticket, state, required resources, blockers and attempts. The row is read from
+`_index/@pendingLeases`; Oribi never queries Eland or Kudu for it.
 
 ### `oribi check` — the liveness decision, as an exit code
 
@@ -767,6 +780,11 @@ and nothing more:
 | Hartebeest | `@state`, `state/lease.json`, the leaf's identity | the issue the job serves, the current route state and the result the last transition recorded, and the lease the route holds or is waiting for |
 | Klipspringer | `state/supervision.json`, `state/liveness.json` (legacy: `@supervision`, `@liveness`) | the role and step, the process table — the one record a wedged agent cannot write for itself — the OpenCode session the gateway is speaking to, and the run's instance history |
 | Blesbok | `state/liveness.json`, `@session`, and on a legacy leaf `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
+
+Eland's `_index/@pendingLeases` row is shown beside the producers when the issue
+has an active ticket: `queue ticket <n> <state>`, the required resources, the
+blockers and the attempt count. A missing collection is not an empty queue; a
+row that cannot be decoded is refused with its reason.
 
 The Klipspringer fold is the job's **history**, not only its present. A leaf is
 per issue, so every instance that ever worked it appended its own `ready` row, and

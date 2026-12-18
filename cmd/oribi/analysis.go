@@ -74,10 +74,16 @@ type reviewRecord struct {
 // Nothing here is inferred, and nothing that is over is reported.
 func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instance) []tui.AnalysisLine {
 	if leaf == nil {
+		if instance.Queue != nil {
+			return append([]tui.AnalysisLine{plain("QUEUE")}, queueAnalysis(instance.Queue)...)
+		}
 		return nil
 	}
 	issueDir, ok := leaf.DerivedIssueDir()
 	if !ok {
+		if instance.Queue != nil {
+			return append([]tui.AnalysisLine{plain("QUEUE")}, queueAnalysis(instance.Queue)...)
+		}
 		return nil
 	}
 	lines, runDir := analyseRunIn(issueDir, issue)
@@ -132,6 +138,32 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		lines = append(lines, leaseAnalysisError(instance.LeaseError)...)
 	} else {
 		lines = append(lines, leaseAnalysis(instance.Lease)...)
+	}
+	if instance.Queue != nil {
+		lines = append(lines, plain(""), plain("QUEUE"))
+		lines = append(lines, queueAnalysis(instance.Queue)...)
+	}
+	return lines
+}
+
+// queueAnalysis states Eland's recorded admission row: ticket, state, resources
+// and blockers. It never computes a position the writer did not record.
+func queueAnalysis(entry *records.PendingLease) []tui.AnalysisLine {
+	if entry == nil {
+		return nil
+	}
+	lines := []tui.AnalysisLine{plain(fmt.Sprintf("ticket %d · %s", entry.Ticket, entry.State))}
+	if len(entry.RequiredResources) > 0 {
+		lines = append(lines, plain("  resources "+strings.Join(entry.RequiredResources, ", ")))
+	}
+	if len(entry.Blockers) > 0 {
+		lines = append(lines, adverse("  blocked by "+strings.Join(entry.Blockers, ", ")))
+	}
+	if entry.Attempts > 0 {
+		lines = append(lines, plain(fmt.Sprintf("  attempt %d", entry.Attempts)))
+	}
+	if entry.LastError != "" {
+		lines = append(lines, adverse("  error "+entry.LastError))
 	}
 	return lines
 }

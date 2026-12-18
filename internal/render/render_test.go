@@ -131,3 +131,26 @@ func TestWriteLiveReportsAnUnreadableLease(t *testing.T) {
 		t.Fatalf("the lease refusal must be reported:\n%s", text)
 	}
 }
+
+// A queued row states Eland's ticket, resources and blockers without claiming a
+// liveness verdict.
+func TestWriteLivePrintsThePendingLease(t *testing.T) {
+	var out strings.Builder
+	WriteLive(&out, Live{
+		Root: "/r", ReadAt: "now", Links: 0,
+		Instances: []Instance{{
+			Key: "queue-9", Verdict: QueuedVerdict,
+			Queue: &records.PendingLease{
+				Ticket: 9, State: records.PendingLeasePending,
+				RequiredResources: []string{"build:global"},
+				Blockers:          []string{"build:global"},
+			},
+		}},
+	})
+	text := out.String()
+	for _, want := range []string{"queued", "ticket 9 pending", "build:global"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("live output lacks %q:\n%s", want, text)
+		}
+	}
+}

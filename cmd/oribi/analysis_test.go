@@ -793,3 +793,22 @@ func TestLeaseAnalysisReportsAnUnreadableSnapshot(t *testing.T) {
 		t.Fatalf("analysis = %q, want the refused lease", text)
 	}
 }
+
+// Queue analysis cites Eland's ticket, resources and blockers, and never invents
+// a position the writer did not record.
+func TestQueueAnalysisStatesTheTicketAndBlockers(t *testing.T) {
+	text := ""
+	for _, line := range queueAnalysis(&records.PendingLease{
+		Ticket: 9, State: records.PendingLeasePending,
+		RequiredResources: []string{"build:global"},
+		Blockers:          []string{"build:global"},
+		Attempts:          2, LastError: "held",
+	}) {
+		text += line.Text + "\n"
+	}
+	for _, want := range []string{"ticket 9 · pending", "build:global", "blocked by", "attempt 2", "held"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("queue analysis lacks %q:\n%s", want, text)
+		}
+	}
+}
