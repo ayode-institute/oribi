@@ -35,9 +35,9 @@ func testModel() *Model {
 		Root:   "/srv/registry",
 		ReadAt: time.Date(2026, 12, 7, 21, 50, 12, 0, time.UTC),
 		Rows: []Row{
-			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", State: "tool_input"},
-			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking"},
-			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", State: "-"},
+			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", Step: "api-checked-1"},
+			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", Step: "api-checked-2"},
+			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", Step: "-"},
 		},
 		Records: Record{Whole: []string{"issue     ayode-institute/blesbok#2"}},
 	}
@@ -263,7 +263,7 @@ func jobModel() *Model {
 		Root:   "/srv/registry",
 		ReadAt: time.Date(2026, 12, 8, 0, 3, 15, 0, time.UTC),
 		Rows: []Row{{
-			Key: "job-1", Verdict: "working", Idle: "1s", State: "thinking",
+			Key: "job-1", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		}},
 	}
 }
@@ -274,7 +274,7 @@ func jobModel() *Model {
 func TestBoardShowsOneLinePerJob(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows, Row{
-		Key: "job-2", Verdict: "succeeded", Idle: "-", State: "archived",
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
 	})
 	model.Records = Record{Whole: []string{
 		"verdict   working (verdict-working)",
@@ -330,7 +330,7 @@ func TestMovedLineIsStillMarkedByItsJob(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	model := jobModel()
 	model.Rows = append(model.Rows, Row{
-		Key: "job-2", Verdict: "succeeded", Idle: "-", State: "archived",
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
 	})
 	model.ReadAt, model.RecordAt = base, base
 	render := func() []string {
@@ -338,7 +338,7 @@ func TestMovedLineIsStillMarkedByItsJob(t *testing.T) {
 	}
 	render()
 	model.Selected = 1 // the cursor is not on the job that changes
-	model.Rows[0].State = "tool_input"
+	model.Rows[0].Step = "api-checked-1"
 	model.ReadAt = base.Add(time.Second)
 	rows := render()
 	if !strings.Contains(rows[8], boldStyle) {
@@ -930,7 +930,7 @@ func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	model := jobModel()
 	model.Rows = append(model.Rows, Row{
-		Key: "job-2", Verdict: "succeeded", Idle: "-", State: "archived",
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
 	})
 	model.ReadAt, model.RecordAt = base, base
 	render := func() []string {
@@ -1395,7 +1395,7 @@ func TestLogPaneSaysWhenACollectionIsEmpty(t *testing.T) {
 }
 
 func TestColumnsFitThePane(t *testing.T) {
-	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
+	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", Step: "api-checked-1"}
 	rendered := columns(row, 70, time.Now())
 	if got := displayWidth(rendered); got != 70 {
 		t.Fatalf("columns width = %d, want 70 (%q)", got, rendered)
@@ -1410,8 +1410,8 @@ func TestColumnsFitThePane(t *testing.T) {
 func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", State: "plan-reviewed"},
-		Row{Key: "done-00000001", Verdict: "succeeded", Idle: "-", State: "delivered"})
+		Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", Step: "plan-reviewed-2"},
+		Row{Key: "done-00000001", Verdict: "succeeded", Idle: "-", Step: "deployed-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 succeeded", "1 suspended"} {
 		if !strings.Contains(tally, want) {
@@ -1431,7 +1431,7 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"})
+		Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"})
 	tally := model.tally()
 	for _, want := range []string{"2 live", "1 lease pending"} {
 		if !strings.Contains(tally, want) {
@@ -1447,7 +1447,7 @@ func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
 	if statusGlyph("lease-pending") != "⏸" {
 		t.Fatalf("glyph = %q", statusGlyph("lease-pending"))
 	}
-	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
+	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
 		t.Fatalf("columns = %q", rendered)
 	}
 }
@@ -1737,6 +1737,28 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 	}
 }
 
+// TestColumnsShowTheStep pins the STEP column: it is the step the newest
+// instance served, keeps its tail when elided, and replaces the old gateway
+// STATE column.
+func TestColumnsShowTheStep(t *testing.T) {
+	const left = 66 // the columns area at the 160-column layout
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s", Step: "api-checked-1"}, left, time.Now())
+	if !strings.Contains(body, "api-checked-1") {
+		t.Fatalf("columns = %q, want the step", body)
+	}
+	if heading := columnHeading(left); !strings.Contains(heading, "STEP") || strings.Contains(heading, "STATE") {
+		t.Fatalf("heading = %q, want STEP and no STATE", heading)
+	}
+	long := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s", Step: "feature-reviewed-12"}, left, time.Now())
+	if !strings.Contains(long, "…-reviewed-12") {
+		t.Fatalf("columns = %q, want the step's distinguishing tail kept", long)
+	}
+	absent := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s"}, left, time.Now())
+	if got := absent[verdictWidth+1+idleWidth+1:][:stepWidth]; strings.TrimSpace(got) != "-" {
+		t.Fatalf("step cell = %q, want a dash for an absent step", got)
+	}
+}
+
 // The board states what each instance has used without opening it: total
 // tokens, tool calls and cost, the cost starred when any attempt had to be
 // priced from the catalog. Each value is right aligned in the cell its heading
@@ -1763,7 +1785,7 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 		t.Fatalf("heading %q does not order TTOK TOOL COST before KEY", heading)
 	}
 	cost := 0.28
-	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		Usage: &JobUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left, time.Now())
 	cells := map[string]string{
 		"TTOK": body[positions["TTOK"] : positions["TTOK"]+ttokWidth],
@@ -1773,11 +1795,11 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 	if cells["TTOK"] != "  4.9M" || cells["TOOL"] != "   98" || cells["COST"] != "  $0.28*" {
 		t.Fatalf("cells = %#v in %q", cells, body)
 	}
-	if key := body[positions["KEY"]:]; !strings.HasPrefix(key, "…") || !strings.Contains(key, "00004117") {
+	if key := body[positions["KEY"]:]; !strings.HasPrefix(key, "…") || !strings.Contains(key, "0004117") {
 		t.Fatalf("key cell = %q, want the issue number kept and the head elided", key)
 	}
 
-	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking"}, left, time.Now())
+	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2"}, left, time.Now())
 	for label, width := range map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth} {
 		if got := unknown[positions[label] : positions[label]+width]; strings.TrimSpace(got) != "-" {
 			t.Fatalf("%s cell without a readable log = %q, want a dash", label, got)
@@ -1829,7 +1851,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 	if strings.Contains(narrow, "AGENTS") || strings.Contains(narrow, "WALL") {
 		t.Fatalf("the 160-column layout grew columns it cannot fit: %q", narrow)
 	}
-	const left = 84
+	const left = 86
 	heading := columnHeading(left)
 	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth, "AGENTS": agentsWidth, "WALL": wallWidth}
 	positions := map[string]int{}
@@ -1846,7 +1868,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 	}
 	cost := 0.26
 	wall := 9*time.Hour + 12*time.Minute
-	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		Usage: &JobUsage{TotalTokens: 1_100_000, ToolCalls: 20, Agents: 34, Wall: wall, CostUSD: &cost}}, left, time.Now())
 	for label, want := range map[string]string{"AGENTS": "    34", "WALL": " 9h12m00s"} {
 		width := widths[label]
@@ -1859,7 +1881,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 // The left WALL and the right history wall advance while the instance is
 // running, without waiting for a registry refresh.
 func TestRunningWallsTickWithTheClock(t *testing.T) {
-	const left = 84
+	const left = 86
 	base := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
 	usage := &JobUsage{
 		TotalTokens: 1_100_000, ToolCalls: 20, Agents: 69,
@@ -1868,7 +1890,7 @@ func TestRunningWallsTickWithTheClock(t *testing.T) {
 	heading := columnHeading(left)
 	wallAt := strings.Index(heading, "WALL") - (wallWidth - len("WALL"))
 	cell := func(now time.Time) string {
-		body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking", Usage: usage}, left, now)
+		body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2", Usage: usage}, left, now)
 		return body[wallAt : wallAt+wallWidth]
 	}
 	if got := cell(base); got != "   49m33s" {
@@ -2094,7 +2116,7 @@ func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
 		if !strings.Contains(row, "00004117") {
 			continue
 		}
-		if !strings.Contains(row, "-00004117]|") {
+		if !strings.Contains(row, "…00004117]|") {
 			t.Fatalf("row = %q, want the full key tail followed by the closing bracket", row)
 		}
 		if got := displayWidth(row); got != 220 {
@@ -2293,7 +2315,7 @@ func TestWindowKeepsTheSelectedJobVisible(t *testing.T) {
 	model := &Model{}
 	for index := 0; index < 40; index++ {
 		key := fmt.Sprintf("job-%02d", index)
-		model.Rows = append(model.Rows, Row{Key: key, Verdict: "working", Idle: "1s", State: "thinking"})
+		model.Rows = append(model.Rows, Row{Key: key, Verdict: "working", Idle: "1s", Step: "api-checked-2"})
 	}
 	model.Selected, model.ListOffset = 30, 0
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -2913,7 +2935,7 @@ func TestANewJobAboveTheSelectionLeavesTheJobCursorOnItsKey(t *testing.T) {
 	want := model.entries[0].key
 	model.Selected = 0
 	model.Rows = append([]Row{{
-		Key: "job-0", Verdict: "working", Idle: "0s", State: "thinking",
+		Key: "job-0", Verdict: "working", Idle: "0s", Step: "api-checked-2",
 	}}, model.Rows...)
 	render()
 	if model.Selected < 0 || model.Selected >= len(model.entries) {
@@ -3290,8 +3312,8 @@ func TestRemoveRequiresConfirmation(t *testing.T) {
 func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "queue-1", Verdict: "queued", Idle: "-", State: "pending"},
-		Row{Key: "queue-2", Verdict: "failed", Idle: "-", State: "failed"})
+		Row{Key: "queue-1", Verdict: "queued", Idle: "-", Step: "queued-1"},
+		Row{Key: "queue-2", Verdict: "failed", Idle: "-", Step: "failed-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 queued", "1 failed"} {
 		if !strings.Contains(tally, want) {
@@ -3311,7 +3333,7 @@ func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 func TestBlockedIsAParkedStatusNotLive(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", State: "pull-request"})
+		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", Step: "pull-request-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 blocked"} {
 		if !strings.Contains(tally, want) {

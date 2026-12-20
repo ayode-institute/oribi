@@ -58,7 +58,7 @@ const (
 
 	verdictWidth = 13
 	idleWidth    = 7
-	stateWidth   = 11
+	stepWidth    = 13
 	// The measured-use columns sit between STATE and KEY. They are right aligned
 	// and narrow enough that the instance key keeps its discriminator.
 	ttokWidth = 6
@@ -269,7 +269,10 @@ type Row struct {
 	Verdict  string
 	Workflow string
 	Idle     string
-	State    string
+	// Step is the step the job's newest instance served: the liveness row's
+	// step, or the supervisor's when the liveness row recorded none. It is the
+	// same first field the record's history row shows.
+	Step string
 	// Instance is the current agent instance of the job, so the history block
 	// can tell whether a selected history row is the one still running.
 	Instance string
@@ -2513,17 +2516,17 @@ func (m *Model) tally() string {
 }
 
 // showAgentTotals reports whether the pane can carry AGENTS and WALL while
-// keeping at least keyFloor columns for the key. At 160 columns it cannot; at
-// roughly 168 and above it can.
+// keeping at least keyFloor columns for the key. At 160 columns it cannot; from
+// about 273 columns it can.
 func showAgentTotals(left int) bool {
-	fixed := verdictWidth + idleWidth + stateWidth + ttokWidth + toolWidth + costWidth + agentsWidth + wallWidth + 8
+	fixed := verdictWidth + idleWidth + stepWidth + ttokWidth + toolWidth + costWidth + agentsWidth + wallWidth + 8
 	return left-fixed >= keyFloor
 }
 
 // keyWidth is the room left for the instance key once the fixed columns are
 // placed.
 func keyWidth(left int) int {
-	width := left - verdictWidth - idleWidth - stateWidth - ttokWidth - toolWidth - costWidth - 6
+	width := left - verdictWidth - idleWidth - stepWidth - ttokWidth - toolWidth - costWidth - 6
 	if showAgentTotals(left) {
 		width -= agentsWidth + wallWidth + 2
 	}
@@ -2536,7 +2539,7 @@ func keyWidth(left int) int {
 // columnHeading is the job list's heading row, aligned with the body columns.
 func columnHeading(left int) string {
 	heading := line("WORKFLOW", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
-		line("STATE", stateWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
+		line("STEP", stepWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
 		line(textwidth.PadLeft("TOOL", toolWidth), toolWidth) + " " +
 		line(textwidth.PadLeft("COST", costWidth), costWidth) + " "
 	if showAgentTotals(left) {
@@ -2548,13 +2551,15 @@ func columnHeading(left int) string {
 
 // columns renders one job line.
 //
-// An absent idle or state reads as a dash, exactly as the console view prints
-// it, so the two views never describe the same instance differently. The
-// measured-use cells are right aligned so a shorter count never shifts its
-// neighbours, and an unreadable log reads as a dash rather than a zero.
+// An absent idle or step reads as a dash, exactly as the console view prints
+// it, so the two views never describe the same instance differently. The step
+// keeps its tail when it must be elided, so `…-check-blue` still says which
+// gate ran. The measured-use cells are right aligned so a shorter count never
+// shifts its neighbours, and an unreadable log reads as a dash rather than a
+// zero.
 func columns(row Row, left int, now time.Time) string {
 	return line(orDash(workflowLabel(rowWorkflow(row))), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
-		line(orDash(row.State), stateWidth) + " " + usageColumns(row.Usage, left, now) + " " +
+		padEllipsisTail(orDash(row.Step), stepWidth) + " " + usageColumns(row.Usage, left, now) + " " +
 		keyCell(row.Key, keyWidth(left))
 }
 

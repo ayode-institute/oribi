@@ -416,6 +416,49 @@ func TestLeafLessQueueRowKeepsItsIssueAndTicket(t *testing.T) {
 	}
 }
 
+// The board's STEP is the first field of the record's history: the step the
+// newest instance served. The liveness row supplies it, with the supervisor's
+// row as the fallback when the liveness row recorded none.
+func TestRowStepIsTheHistoryStep(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@session",
+		`{"v":1,"ts":"2026-12-08T15:00:00Z","kind":"ready","instance":"inst-1","agent":"fixer","step":"api-checked-1"}`)
+	key := "proj-00000001"
+	instance := render.Instance{Key: key, Instance: "inst-1", Verdict: "working", Step: "api-checked-1"}
+	state := liveState{
+		document:  render.Live{Instances: []render.Instance{instance}},
+		leaves:    map[string]*registry.Leaf{key: leaf},
+		instances: map[string]render.Instance{key: instance},
+	}
+	rows := state.rowsOf()
+	if len(rows) != 1 || rows[0].Step != "api-checked-1" {
+		t.Fatalf("rows = %+v, want the instance's step", rows)
+	}
+	historyStep := ""
+	inHistory := false
+	for _, line := range state.recordsOf(key).Whole {
+		if strings.HasPrefix(line, "history ") {
+			inHistory = true
+			continue
+		}
+		if inHistory && strings.HasPrefix(line, "          ") {
+			historyStep = strings.Fields(line)[0]
+			break
+		}
+	}
+	if historyStep != rows[0].Step {
+		t.Fatalf("row step = %q, history's first field = %q", rows[0].Step, historyStep)
+	}
+
+	// The supervisor's row fills a step the liveness row did not record.
+	fallback := liveState{document: render.Live{Instances: []render.Instance{{
+		Key: "job-2", Verdict: "working", Process: &render.Process{Step: "planning-1"},
+	}}}}
+	if got := fallback.rowsOf()[0].Step; got != "planning-1" {
+		t.Fatalf("fallback step = %q, want the supervisor's step", got)
+	}
+}
+
 // The board is one line per job, so the record pane carries the facts the old
 // producer lines named: the issue, the session's role and step, and the
 // gateway's verdict, state and idle time.

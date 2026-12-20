@@ -447,19 +447,19 @@ the selected job, so there is nothing to expand.
 
 ```
 ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
-CPU     [warming up                                                  ] | /       [ 49.6% ████████████░░░░░░░░|░░|░] |                                           
-Memory  [ 17.1% █████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /home   [ 47.5% ████████████░░░░░░░░|░░|░] |                                           
-Swap    [ 53.1% ████████████████████████████░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 36.7% █████████░░░░░░░░░░░|░░|░] |                                           
-Processes 372/1000 (5s)   [·········································▃] | Disk    [Unavailable                     ] |                                           
-Load 0.4/0.5/0.5 /16 (5s) [·········································▁] | Disk unavailable          [··············] |                                           
+CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |                                           
+Memory  [ 71.5% ██████████████████████████████████████░░░░|░░░░░|░░░░] | /home   [ 81.0% ████████████████████|░░|░] |                                           
+Swap    [ 12.0% ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 95.0% ████████████████████|██|░] |                                           
+Processes 421/1000 (5s)   [··········································] | Disk    [ 33.0% ████████░░░░░░░░░░░░|░░|░] |                                           
+Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
 Net KB/s unavailable      [··········································] |                                            | 5 live · 2 working · 1 stalled · 1 dead ·…
-ST  WORKFLOW      IDLE    STATE         TTOK  TOOL     COST KEY        | SELECTED DETAILS                           | SELECTION DETAILS                         
-▶  [active        5s      tool_input       -     -        - …-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
-▶   active        20m0s   thinking         -     -        - …-00000003 | verdict   working (verdict-working)        | focused, Left and Right choose the        
-✖   failed        0s      thinking         -     -        - …-00000006 | state     tool_input · idle 5s             | collection the log pane below shows; the  
-▶   active        1s      thinking         -     -        - …-00000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.                     
-…   not recorded  -       -                -     -        - …-00000008 | ort=high                                   |                                           
-✖   failed        1h0m0s  idle             -     -        - …-00000011 | progress  reasoning=10963 content=0 toolAr |                                           
+ST  WORKFLOW      IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS                         
+▶  [active        5s      api-checked-1      -     -        - …0000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
+▶   active        20m0s   …e-reviewed-3      -     -        - …0000003 | verdict   working (verdict-working)        | focused, Left and Right choose the        
+✖   failed        0s      fixing-6           -     -        - …0000006 | state     tool_input · idle 5s             | collection the log pane below shows; the  
+▶   active        1s      implemented-1      -     -        - …0000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.                     
+…   not recorded  -       -                  -     -        - …0000008 | ort=high                                   |                                           
+✖   failed        1h0m0s  …ll-request-2      -     -        - …0000011 | progress  reasoning=10963 content=0 toolAr |                                           
                                                                        | gs=5579 endedToolCalls=6 turns=0 frames=0  |                                           
                                                                        | seq=412                                    |                                           
                                                                        | message   turns=1 bytes=1000 parts{reasoni |                                           
@@ -592,7 +592,15 @@ line carries the glyph, and the column's pad keeps the `ST` heading clear of the
 acknowledges it — a resume or a new run clears the mark, as does removing the
 link.
 
-After `STATE` the job line carries the job's measured use, summed over **every
+`STEP` is the step the job's newest instance served: the liveness row's `step`,
+with the supervisor's row as the fallback when the liveness row recorded none.
+It is the same first field the record's `history` row shows, so the board names
+the gate that is running without opening the record. A job with no step reads
+`-`; a step too long for the column keeps its distinguishing tail
+(`…-reviewed-12`). The gateway's own `state` and `idle` remain in the record
+pane.
+
+After `STEP` the job line carries the job's measured use, summed over **every
 agent log** the leaf records — every session that has worked the issue, across
 every step and every route, not only the current instance. Each agent's
 completion summary (`@summary`) supplies its counts; an older instance without
@@ -609,7 +617,7 @@ log is not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed
 column never shifts its neighbours. When the pane is too narrow for the whole
 key, the head is elided and the issue number at the tail is kept.
 
-When the pane has room — about 267 columns and wider — two more columns follow
+When the pane has room — about 273 columns and wider — two more columns follow
 `COST`, before `KEY`: `AGENTS` is the number of history rows (agent instances)
 the leaf lists, and `WALL` is their elapsed time summed, measuring a running
 instance up to now. Both `WALL` and the selected history block's `Wall time`

@@ -773,6 +773,19 @@ func processIssue(instance render.Instance) string {
 	return instance.Process.Issue
 }
 
+// stepOf is the step the job's newest instance served: the liveness row's step,
+// or the supervisor's when the liveness row recorded none. It is the same first
+// field the record's history row shows.
+func stepOf(instance render.Instance) string {
+	if instance.Step != "" {
+		return instance.Step
+	}
+	if instance.Process != nil {
+		return instance.Process.Step
+	}
+	return ""
+}
+
 // rowsOf renders the job rows.
 //
 // Each row carries the use its own log measured, so the board answers what an
@@ -792,7 +805,7 @@ func (s liveState) rowsOf() []tui.Row {
 		row := tui.Row{
 			Key: instance.Key, Verdict: instance.Verdict,
 			Workflow: workflowText(instance),
-			Idle:     instance.Idle, State: instance.State,
+			Idle:     instance.Idle, Step: stepOf(instance),
 			Instance: instance.Instance,
 		}
 		if leaf := s.leaves[instance.Key]; leaf != nil {
@@ -1247,16 +1260,12 @@ func convergenceLine(leaf *registry.Leaf) string {
 // klipspringerRecord is the session: the role it served, the process table, and
 // every instance that has worked this issue.
 func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string {
-	agent, step := instance.Agent, instance.Step
+	agent := instance.Agent
 	process := instance.Process
-	if process != nil {
-		if agent == "" {
-			agent = process.Agent
-		}
-		if step == "" {
-			step = process.Step
-		}
+	if process != nil && agent == "" {
+		agent = process.Agent
 	}
+	step := stepOf(instance)
 	lines := []string{
 		"role      " + valueOr(agent),
 		"step      " + valueOr(step),
