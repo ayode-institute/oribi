@@ -752,7 +752,7 @@ type liveState struct {
 
 // readLive reads every live link and concludes about it.
 //
-// It reads only what the tree shows: the liveness row, the supervisor row, and —
+// It reads only what the board shows: the liveness row, the supervisor row, and —
 // for a leaf whose verdict is not working — the intervention collection. A leaf
 // whose verdict is working never pays for the rest.
 func readLive(root *registry.Root) liveState {
@@ -764,55 +764,8 @@ func readLive(root *registry.Root) liveState {
 	return state
 }
 
-// jobTree is one job as the three producers that record it, outermost first:
-// Hartebeest plans the route, Klipspringer runs the session, Blesbok routes the
-// model calls.
-//
-// Each label states what that producer recorded. A producer with nothing to say
-// says so rather than being left blank: Hartebeest publishes no registry rows at
-// all, and an empty branch would read as a producer that did nothing.
-func jobTree(instance render.Instance, leaf *registry.Leaf) []tui.Node {
-	key := instance.Key
-
-	// The tree is a navigator: each line is one producer, and its record is read in
-	// the pane when that line is selected. Blesbok hangs under Klipspringer because
-	// Klipspringer is what launched and supervises it.
-	blesbok := tui.Node{
-		ID:       "blesbok:" + key,
-		Producer: tui.ProducerBlesbok,
-		Label:    "Blesbok  " + blesbokLabel(instance),
-	}
-	klipspringer := tui.Node{
-		ID:       "klipspringer:" + key,
-		Producer: tui.ProducerKlipspringer,
-		Label:    "Klipspringer  " + klipspringerLabel(instance),
-		Children: []tui.Node{blesbok},
-	}
-	// Hartebeest publishes no registry rows, so this level carries no record of its
-	// own beyond the issue it addresses.
-	hartebeest := tui.Node{
-		ID:       "hartebeest:" + key,
-		Producer: tui.ProducerHartebeest,
-		Label:    "Hartebeest  " + hartebeestLabel(instance, leaf),
-		Children: []tui.Node{klipspringer},
-	}
-	return []tui.Node{hartebeest}
-}
-
-// hartebeestLabel names the job: the canonical issue, when any producer recorded
-// one.
-func hartebeestLabel(instance render.Instance, leaf *registry.Leaf) string {
-	for _, issue := range []string{instance.Issue, processIssue(instance)} {
-		if issue != "" {
-			return issue
-		}
-	}
-	if leaf != nil {
-		return leaf.Rel
-	}
-	return "(no issue recorded)"
-}
-
+// processIssue is the issue the run's process row recorded, when the live row
+// does not name one itself.
 func processIssue(instance render.Instance) string {
 	if instance.Process == nil {
 		return ""
@@ -820,42 +773,20 @@ func processIssue(instance render.Instance) string {
 	return instance.Process.Issue
 }
 
-// klipspringerLabel names the session: the role and the step it serves.
-func klipspringerLabel(instance render.Instance) string {
-	agent, step := instance.Agent, instance.Step
+// stepOf is the step the job's newest instance served: the liveness row's step,
+// or the supervisor's when the liveness row recorded none. It is the same first
+// field the record's history row shows.
+func stepOf(instance render.Instance) string {
+	if instance.Step != "" {
+		return instance.Step
+	}
 	if instance.Process != nil {
-		if agent == "" {
-			agent = instance.Process.Agent
-		}
-		if step == "" {
-			step = instance.Process.Step
-		}
+		return instance.Process.Step
 	}
-	switch {
-	case agent != "" && step != "":
-		return agent + " · " + step
-	case agent != "":
-		return agent
-	case step != "":
-		return step
-	}
-	return "(no session recorded)"
+	return ""
 }
 
-// blesbokLabel names the gateway's state.
-func blesbokLabel(instance render.Instance) string {
-	state := instance.State
-	if state == "" {
-		state = "-"
-	}
-	idle := instance.Idle
-	if idle == "" {
-		idle = "-"
-	}
-	return state + " · " + instance.Verdict + " · idle " + idle
-}
-
-// rowsOf renders the tree rows.
+// rowsOf renders the job rows.
 //
 // Each row carries the use its own log measured, so the board answers what an
 // instance has spent without opening its record. The read is the same one the
@@ -872,11 +803,10 @@ func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
 	for _, instance := range s.document.Instances {
 		row := tui.Row{
-			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
+			Key: instance.Key, Verdict: instance.Verdict,
 			Workflow: workflowText(instance),
-			Idle:     instance.Idle, State: instance.State,
-			Agent: instance.Agent, Step: instance.Step, Instance: instance.Instance,
-			Children: jobTree(instance, s.leaves[instance.Key]),
+			Idle:     instance.Idle, Step: stepOf(instance),
+			Instance: instance.Instance,
 		}
 		if leaf := s.leaves[instance.Key]; leaf != nil {
 			if measured, err := leaf.UsageStat(); err == nil {
@@ -901,7 +831,7 @@ func (s liveState) rowsOf() []tui.Row {
 // logsFunc binds the log reader to the state a refresh replaces, for the same
 // reason recordsFunc exists: a method value would capture a copy.
 func logsFunc(current *liveState) tui.Logs {
-	return func(key, producer string) []string { return current.logsOf(key, producer) }
+	return func(key, collection string) []string { return current.logsOf(key, collection) }
 }
 
 // statsFunc binds the per-instance metric read to the state a refresh replaces.
@@ -1050,8 +980,9 @@ func (s liveState) mcpDetail(leaf *registry.Leaf, name string) []string {
 	return append(lines, output...)
 }
 
-// recordsOf renders the selected job's records: one per producer, plus the whole
-// of them. Only the selected row is ever asked for.
+// recordsOf renders the selected job's whole record: the producers' records in
+// the pane's order, gateway status first. Only the selected row is ever asked
+// for.
 func (s liveState) recordsOf(key string) tui.Record {
 	if key == "" {
 		return tui.Record{}
@@ -1062,11 +993,16 @@ func (s liveState) recordsOf(key string) tui.Record {
 	}
 	leaf := s.leaves[key]
 	if leaf == nil {
+		// The leaf is absent, but the row still carries what its own instance
+		// recorded: the issue it serves, its session identity, and the gateway's
+		// status. A read that failed is reported first, with its reason.
+		whole := gatewayRecord(instance)
+		whole = append(whole, hartebeestRecord(nil, instance)...)
+		whole = append(whole, klipspringerRecord(nil, instance)...)
 		if instance.Error != "" {
-			whole := []string{"unreadable: " + instance.Error}
-			return tui.Record{Whole: whole, Blesbok: whole}
+			whole = append([]string{"unreadable: " + instance.Error}, whole...)
 		}
-		return tui.Record{}
+		return tui.Record{Whole: whole, Workflow: render.WorkflowLines(instance.Workflow)}
 	}
 	hartebeest := hartebeestRecord(leaf, instance)
 	klipspringer := klipspringerRecord(leaf, instance)
@@ -1115,8 +1051,7 @@ func (s liveState) recordsOf(key string) tui.Record {
 	case render.BlockedVerdict:
 		blocked = blockedExplanation(instance)
 	}
-	return tui.Record{Whole: whole, Hartebeest: hartebeest, Klipspringer: klipspringer,
-		Blesbok: blesbok, Collections: collections, HistoryLogs: historyLogs,
+	return tui.Record{Whole: whole, Collections: collections, HistoryLogs: historyLogs,
 		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension, Blocked: blocked,
 		Workflow: workflow}
 }
@@ -1325,16 +1260,12 @@ func convergenceLine(leaf *registry.Leaf) string {
 // klipspringerRecord is the session: the role it served, the process table, and
 // every instance that has worked this issue.
 func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string {
-	agent, step := instance.Agent, instance.Step
+	agent := instance.Agent
 	process := instance.Process
-	if process != nil {
-		if agent == "" {
-			agent = process.Agent
-		}
-		if step == "" {
-			step = process.Step
-		}
+	if process != nil && agent == "" {
+		agent = process.Agent
 	}
+	step := stepOf(instance)
 	lines := []string{
 		"role      " + valueOr(agent),
 		"step      " + valueOr(step),
@@ -1629,9 +1560,10 @@ func padRight(text string, width int) string {
 	return text + strings.Repeat(" ", width-len(text))
 }
 
-// blesbokRecord is the gateway: what it was doing, on which model, and how its
-// last turn ended.
-func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
+// gatewayRecord is what the gateway itself reported: its verdict, its state and
+// idleness, and the model work in flight. It reads only the instance, so it is
+// also the record of a row whose leaf is absent.
+func gatewayRecord(instance render.Instance) []string {
 	lines := []string{"verdict   " + instance.Verdict + " (" + instance.Reason + ")"}
 	if instance.State != "" || instance.Idle != "" {
 		lines = append(lines, "state     "+valueOr(instance.State)+" · idle "+valueOr(instance.Idle))
@@ -1651,6 +1583,13 @@ func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
 	if instance.Message != "" {
 		lines = append(lines, "message   "+instance.Message)
 	}
+	return lines
+}
+
+// blesbokRecord is the gateway: what it was doing, on which model, and how its
+// last turn ended.
+func blesbokRecord(leaf *registry.Leaf, instance render.Instance) []string {
+	lines := gatewayRecord(instance)
 	if session, err := leaf.Session(); err == nil && session != nil {
 		detail := "session   " + string(session.Kind)
 		if collections := session.CoveredCollections(); len(collections) > 0 {

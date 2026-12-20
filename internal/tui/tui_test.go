@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 func sampleStats() hostStats {
@@ -33,9 +35,9 @@ func testModel() *Model {
 		Root:   "/srv/registry",
 		ReadAt: time.Date(2026, 12, 7, 21, 50, 12, 0, time.UTC),
 		Rows: []Row{
-			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", State: "tool_input"},
-			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", State: "thinking"},
-			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", State: "-"},
+			{Key: "blesbok-00000002", Verdict: "working", Idle: "5s", Step: "api-checked-1"},
+			{Key: "blesbok-00000014", Verdict: "stalled", Idle: "20m0s", Step: "api-checked-2"},
+			{Key: "blesbok-00000017", Verdict: "unmeasured", Idle: "-", Step: "-"},
 		},
 		Records: Record{Whole: []string{"issue     ayode-institute/blesbok#2"}},
 	}
@@ -255,146 +257,92 @@ func TestNetworkLabelStatesItsScale(t *testing.T) {
 	}
 }
 
-// treeModel is one job with the three producers hanging off it.
-func treeModel() *Model {
+// jobModel is one job: the single line the board shows for it.
+func jobModel() *Model {
 	return &Model{
 		Root:   "/srv/registry",
 		ReadAt: time.Date(2026, 12, 8, 0, 3, 15, 0, time.UTC),
 		Rows: []Row{{
-			Key: "job-1", Verdict: "working", Idle: "1s", State: "thinking",
-			Children: []Node{{
-				ID: "hartebeest:job-1", Producer: ProducerHartebeest, Label: "Hartebeest  o/p#1",
-				Children: []Node{{
-					ID: "klipspringer:job-1", Producer: ProducerKlipspringer, Label: "Klipspringer  a · s",
-					Children: []Node{{
-						ID: "blesbok:job-1", Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
-					}},
-				}},
-			}},
+			Key: "job-1", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		}},
 	}
 }
 
-// TestTreeRendersProducersAndFolds pins the job tree: the three producers nested
-// under the job line, each one line, and Tab folding the line the cursor is on.
-func TestTreeRendersProducersAndFolds(t *testing.T) {
-	model := treeModel()
-	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+// TestBoardShowsOneLinePerJob pins the board: a job is exactly one line, with no
+// producer rows beneath it, and the record pane carries what those rows used to
+// say.
+func TestBoardShowsOneLinePerJob(t *testing.T) {
+	model := jobModel()
+	model.Rows = append(model.Rows, Row{
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
+	})
+	model.Records = Record{Whole: []string{
+		"verdict   working (verdict-working)",
+		"issue     o/p#1",
+		"role      implementer",
+		"step      step-2",
+	}}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	left := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
+	if !strings.Contains(left(rows[8]), "job-1") {
+		t.Fatalf("row 9 = %q, want the first job line", rows[8])
 	}
-	rows := render()
-	if !strings.Contains(rows[8], "job-1") {
-		t.Fatalf("row 9 = %q, want the job line", rows[8])
+	if !strings.Contains(left(rows[9]), "job-2") {
+		t.Fatalf("row 10 = %q, want the second job line", rows[9])
 	}
-	for index, want := range map[int]string{
-		9:  "▾ Hartebeest  o/p#1",
-		10: "▾ Klipspringer  a · s",
-		11: "Blesbok  thinking · working",
-	} {
-		if !strings.Contains(rows[index], want) {
-			t.Errorf("row %d = %q, want %q", index+1, rows[index], want)
+	if got := strings.TrimSpace(left(rows[10])); got != "" {
+		t.Fatalf("row 11 = %q, want no producer line below the jobs", got)
+	}
+	for _, removed := range []string{"▾", "▸", "Hartebeest", "Klipspringer", "Blesbok"} {
+		if strings.Contains(strings.Join(rows[HeaderBandRows:], "\n"), removed) {
+			t.Fatalf("body still carries %q", removed)
 		}
 	}
-	// Blesbok hangs under Klipspringer, so it is indented one level further.
-	if treeIndent(rows[10]) >= treeIndent(rows[11]) {
-		t.Fatalf("Blesbok must be indented under Klipspringer: %q vs %q", rows[10], rows[11])
-	}
-
-	model.Selected = 2 // the Klipspringer line
-	if got := model.SelectedID(); got != "klipspringer:job-1" {
-		t.Fatalf("SelectedID = %q", got)
-	}
-	model.fold(model.SelectedID())
-	rows = render()
-	if !strings.Contains(rows[10], "▸ Klipspringer") {
-		t.Fatalf("row 11 = %q, want the folded marker", rows[10])
-	}
-	if strings.Contains(strings.Join(rows, "\n"), "Blesbok") {
-		t.Fatal("folding Klipspringer must hide Blesbok under it")
+	// Every producer's fact the removed lines named is in the record pane.
+	pane := strings.Join(rows[8:], "\n")
+	for _, want := range []string{"issue     o/p#1", "role      implementer", "step      step-2"} {
+		if !strings.Contains(pane, want) {
+			t.Errorf("the record pane lost %q", want)
+		}
 	}
 }
 
-// treeIndent is the column the tree text starts at.
-func treeIndent(row string) int {
-	return len(row) - len(strings.TrimLeft(row, " "))
-}
-
-// TestPaneFollowsTheSelectedProducer pins that selecting a producer shows that
-// producer's record, and the job line shows all three.
-// TestJobLineIsAFoldContainer pins that the job line carries a marker, folds with
-// Space, and lines up with the column heading above it.
-func TestJobLineIsAFoldContainer(t *testing.T) {
-	model := treeModel()
-	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	}
-	rows := render()
+// TestJobLineAlignsWithTheColumnHeading pins that the one line per job lines up
+// with the ST/workflow heading above it, and that a selected line's brackets take
+// the status pad without moving the columns.
+func TestJobLineAlignsWithTheColumnHeading(t *testing.T) {
+	model := jobModel()
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	if !strings.HasPrefix(rows[7], "ST  WORKFLOW") {
-		t.Fatalf("row 8 = %q, want the status and marker gutters in the heading", rows[7])
+		t.Fatalf("row 8 = %q, want the status gutter in the heading", rows[7])
 	}
-	if !strings.HasPrefix(rows[8], "▶[▾ ") {
-		t.Fatalf("row 9 = %q, want the job line marked live, open and selected", rows[8])
-	}
-	if got := strings.TrimPrefix(strings.TrimPrefix(rows[8], "▶["), "▾ "); got[:7] != "working" {
-		t.Fatalf("row 9 = %q, want the workflow under the WORKFLOW heading", rows[8])
-	}
-
-	model.Selected = 0
-	model.key("toggle")
-	rows = render()
-	if !strings.HasPrefix(rows[8], "▶[▸ ") {
-		t.Fatalf("row 9 = %q, want the job line marked live, closed and selected", rows[8])
-	}
-	if strings.Contains(strings.Join(rows, "\n"), "Hartebeest") {
-		t.Fatal("folding the job must hide the producers under it")
+	// The selected row opens its bracket in the last status cell: ▶, two pads,
+	// then the bracket where the workflow column starts.
+	if !strings.HasPrefix(rows[8], "▶  [working") {
+		t.Fatalf("row 9 = %q, want the selected job line under the heading", rows[8])
 	}
 }
 
-// TestFoldingIsNotAChange pins that the marker is not part of what a change is
-// measured against: folding a line must not make it read as changed.
-func TestFoldingIsNotAChange(t *testing.T) {
+// TestMovedLineIsStillMarkedByItsJob pins that a job's row is what a change is
+// measured against: no marker takes part in the diff, so only a changed job is
+// bold.
+func TestMovedLineIsStillMarkedByItsJob(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	model := treeModel()
+	model := jobModel()
+	model.Rows = append(model.Rows, Row{
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
+	})
 	model.ReadAt, model.RecordAt = base, base
 	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 	render()
+	model.Selected = 1 // the cursor is not on the job that changes
+	model.Rows[0].Step = "api-checked-1"
 	model.ReadAt = base.Add(time.Second)
-	render()
-
-	// Fold a producer, then let a registry read land.
-	model.Selected = 1
-	model.key("toggle")
-	model.ReadAt = base.Add(2 * time.Second)
-	if rows := render(); boldInBody(rows) {
-		t.Fatal("folding must not read as a change at the next read")
-	}
-}
-
-// TestProducersIndentUnderTheirOwner pins the nesting: the job at the left edge
-// of the tree, and each producer one level further in than the line that owns it.
-// The leading status column is part of the offset.
-func TestProducersIndentUnderTheirOwner(t *testing.T) {
-	rows := split(treeModel().Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	for _, tc := range []struct {
-		row  int
-		text string
-		want int
-	}{
-		{8, "▾", statusWidth},            // the job line, after the status glyph
-		{9, "▾", statusWidth + 2},        // Hartebeest, under the job
-		{10, "▾", statusWidth + 4},       // Klipspringer, under Hartebeest
-		{11, "Blesbok", statusWidth + 8}, // Blesbok, under Klipspringer
-	} {
-		index := strings.Index(rows[tc.row], tc.text)
-		if index < 0 {
-			t.Errorf("row %d has no %q", tc.row+1, tc.text)
-			continue
-		}
-		if got := displayWidth(rows[tc.row][:index]); got != tc.want {
-			t.Errorf("row %d: %q starts at column %d, want %d", tc.row+1, tc.text, got, tc.want)
-		}
+	rows := render()
+	if !strings.Contains(rows[8], boldStyle) {
+		t.Fatalf("row 9 = %q, want the changed job marked bold", rows[8])
 	}
 }
 
@@ -431,7 +379,7 @@ func TestLogColourFollowsJQ(t *testing.T) {
 // TestLogPaneUsesJQColours pins that the pane applies the palette to a rendered
 // row, and that --no-color emits none of it.
 func TestLogPaneUsesJQColours(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -459,6 +407,77 @@ func TestLogPaneUsesJQColours(t *testing.T) {
 	}
 }
 
+// TestRecordPaneUsesJQColours pins the records pane's palette: a row's label is
+// a key, a plain value is a string, a number stays in the default colour, and a
+// wrapped continuation is never repainted as a new label.
+func TestRecordPaneUsesJQColours(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{Whole: []string{
+		"queue     ticket 11 failed",
+		"role      agent-delivery",
+		"pid       2540103 alive=true",
+		"          history-row",
+		"lease     " + strings.Repeat("x", 60),
+	}}
+	render := func(colour bool) string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour)
+	}
+
+	coloured := render(true)
+	for _, want := range []string{
+		jqKey + "queue" + resetStyle,
+		jqString + "ticket" + resetStyle,
+		jqKey + "role" + resetStyle,
+		jqString + "agent-delivery" + resetStyle,
+		jqKey + "alive=" + resetStyle,
+	} {
+		if !strings.Contains(coloured, want) {
+			t.Errorf("record palette lacks %q", want)
+		}
+	}
+	if strings.Contains(coloured, jqString+"11"+resetStyle) || strings.Contains(coloured, jqKey+"11"+resetStyle) {
+		t.Error("a number must stay in the default colour")
+	}
+	// An indented section row has no label: its first token is a value.
+	if strings.Contains(coloured, jqKey+"history-row"+resetStyle) {
+		t.Error("an indented row repainted its first token as a key")
+	}
+	if !strings.Contains(coloured, jqString+"history-row"+resetStyle) {
+		t.Error("an indented row's first token must be a value")
+	}
+	// Nor does the continuation of a wrapped value start a new key.
+	if strings.Contains(coloured, jqKey+"xxx") {
+		t.Error("a wrapped continuation repainted its first token as a key")
+	}
+	// A changed row keeps both its palette and its bold mark.
+	bold := boldColoured(recordColour("role      agent-delivery", true))
+	if !strings.Contains(bold, jqStringBold+"agent-delivery") {
+		t.Error("a bold row must keep a bold green value")
+	}
+	if !strings.Contains(bold, resetStyle+boldStyle) {
+		t.Error("a bold row must re-assert bold after a colour reset")
+	}
+
+	// The cursor is one surface: its row drops the palette and is inverse.
+	model.Focus = FocusDetails
+	model.DetailCursor = 1
+	rows := split(render(true))
+	cursorRow := rows[HeaderBandRows+1] // the strip is the pane's first row
+	if !strings.Contains(cursorRow, selectStyle) {
+		t.Fatalf("cursor row = %q, want the inverse style", cursorRow)
+	}
+	if strings.Contains(cursorRow, jqKey) || strings.Contains(cursorRow, jqString) {
+		t.Fatalf("cursor row = %q, must drop the palette", cursorRow)
+	}
+
+	plain := render(false)
+	for _, escape := range []string{jqKey, jqString, jqNull} {
+		if strings.Contains(plain, escape) {
+			t.Fatalf("--no-color must emit no palette, found %q", escape)
+		}
+	}
+}
+
 // TestUnreadableLogLineIsAMessage pins that a row the reader could not decode is
 // painted as a warning rather than as a value.
 func TestUnreadableLogLineIsAMessage(t *testing.T) {
@@ -471,7 +490,7 @@ func TestUnreadableLogLineIsAMessage(t *testing.T) {
 // TestLogStripChoosesTheLog pins that the log is chosen on the records pane's
 // first row: Left and Right run along it, and the choice is held by name.
 func TestLogStripChoosesTheLog(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.LogNames = []string{"@interventions", "@liveness", "@provider"}
 	model.LogName = "@liveness"
@@ -515,7 +534,7 @@ func TestLogStripChoosesTheLog(t *testing.T) {
 // TestLogStripShowsTheCursor pins that the chosen collection is inverse only while
 // the strip holds the cursor, and bracketed either way.
 func TestLogStripShowsTheCursor(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness", "@provider"}
 	model.LogName = "@liveness"
@@ -530,7 +549,7 @@ func TestLogStripShowsTheCursor(t *testing.T) {
 		inverse += strings.Count(row, selectStyle)
 	}
 	if inverse != 1 {
-		t.Fatalf("the tree cursor must be the only inverse line, got %d", inverse)
+		t.Fatalf("the job cursor must be the only inverse line, got %d", inverse)
 	}
 
 	model.Focus = FocusDetails
@@ -556,7 +575,7 @@ func TestLogStripShowsTheCursor(t *testing.T) {
 // TestLogChoiceIsHeldByName pins that the choice travels with the reader between
 // jobs, and falls back only when a leaf does not publish that collection.
 func TestLogChoiceIsHeldByName(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "@liveness"
 
 	if model.adoptLogNames([]string{"@interventions", "@liveness", "@tools"}) {
@@ -581,7 +600,7 @@ func TestLogChoiceIsHeldByName(t *testing.T) {
 // TestLogStripWindowsToTheChosenName pins that a strip wider than its pane keeps
 // the chosen collection on screen, and still fills the pane exactly.
 func TestLogStripWindowsToTheChosenName(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{
 		"@interventions", "@liveness", "@pointer", "@provider",
@@ -607,7 +626,7 @@ func TestLogStripWindowsToTheChosenName(t *testing.T) {
 // selection details through the record and the log, and back-tab returns the
 // same way it came.
 func TestShiftTabMovesFocusBackwards(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -633,10 +652,10 @@ func TestShiftTabMovesFocusBackwards(t *testing.T) {
 		t.Fatalf("focus = %d, want the records pane", model.Focus)
 	}
 	model.key("back-tab")
-	if model.Focus != FocusTree {
-		t.Fatalf("focus = %d, want the tree", model.Focus)
+	if model.Focus != FocusJobs {
+		t.Fatalf("focus = %d, want the job list", model.Focus)
 	}
-	// From the tree it wraps to the selection details, the last pane in the cycle.
+	// From the job list it wraps to the selection details, the last pane in the cycle.
 	model.key("back-tab")
 	if model.Focus != FocusSelection {
 		t.Fatalf("focus = %d, want the selection details pane", model.Focus)
@@ -647,7 +666,7 @@ func TestShiftTabMovesFocusBackwards(t *testing.T) {
 // log line while the pane has focus, it moves with the arrows, and the jq colours
 // survive the selection rather than cancelling it at the first field.
 func TestLogPaneCursorIsALineSelector(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -730,11 +749,10 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 // TestReadKeysDecodesEveryBinding pins the decoder against the legend.
 //
 // A key the handler knows but the decoder never emits is invisible to the user:
-// that is how Space and f stopped working while the legend still advertised them,
-// and no test could see it because the tests drove the handler directly.
+// that is how a key stopped working while the legend still advertised it, and no
+// test could see it because the tests drove the handler directly.
 func TestReadKeysDecodesEveryBinding(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
-		{"space", " ", "toggle"},
 		{"tab", "\t", "tab"},
 		{"shift tab", "\x1b[Z", "back-tab"},
 		{"f", "f", "follow"},
@@ -770,18 +788,13 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 	}
 }
 
-// TestSpaceFoldsAndTabMovesPanes pins the key split: Space acts on the tree, Tab
-// moves between the panes, and neither disturbs the other.
-// TestCursorFollowsTheFocusedPane pins that exactly one pane shows the cursor, and
-// that Tab moves it rather than adding a second one.
 // TestDetailsHeadingMarksAPendingRead pins that a pane showing an older read says
 // so, and that the plain heading carries no marker.
 func TestDetailsHeadingMarksAPendingRead(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	model.Selected = 2 // the Klipspringer line
 
-	if got := model.detailsHeading(); got != "KLIPSPRINGER DETAILS" {
+	if got := model.detailsHeading(); got != "SELECTED DETAILS" {
 		t.Fatalf("heading = %q", got)
 	}
 	model.RecordPending = true
@@ -798,8 +811,10 @@ func TestDetailsHeadingMarksAPendingRead(t *testing.T) {
 	}
 }
 
+// TestCursorFollowsTheFocusedPane pins that exactly one pane shows the cursor, and
+// that Tab moves it rather than adding a second one.
 func TestCursorFollowsTheFocusedPane(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta", "gamma"}}
 	render := func() []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
@@ -814,10 +829,10 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 
 	rows := render()
 	if got := cursors(rows); got != 1 {
-		t.Fatalf("the tree pane must show exactly one cursor, got %d", got)
+		t.Fatalf("the job list must show exactly one cursor, got %d", got)
 	}
 	if !strings.Contains(rows[8], selectStyle) {
-		t.Fatalf("row 9 = %q, want the tree cursor", rows[8])
+		t.Fatalf("row 9 = %q, want the job cursor", rows[8])
 	}
 
 	model.key("tab") // move to the records pane; the cursor lands on the log strip
@@ -844,30 +859,25 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 		t.Fatalf("row 11 = %q, want the pane cursor on the second record line", rows[10])
 	}
 
-	// Tab cycles tree → details → logs → selection → tree.
+	// Tab cycles jobs → details → logs → selection → jobs.
 	model.key("tab")
 	model.key("tab")
 	model.key("tab")
 	rows = render()
-	if model.Focus != FocusTree {
-		t.Fatalf("after a full cycle the focus is %d, want the tree", model.Focus)
+	if model.Focus != FocusJobs {
+		t.Fatalf("after a full cycle the focus is %d, want the job list", model.Focus)
 	}
 	if !strings.Contains(rows[8], selectStyle) {
-		t.Fatalf("row 9 = %q, want the tree cursor back", rows[8])
+		t.Fatalf("row 9 = %q, want the job cursor back", rows[8])
 	}
 }
 
-func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
-	model := treeModel()
-	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false) // fills the tree
-	model.Selected = 2                                                      // the Klipspringer line
-
-	if !model.key("toggle") {
-		t.Fatal("Space must not quit")
-	}
-	if !model.Closed["klipspringer:job-1"] {
-		t.Fatal("Space must fold the selected node")
-	}
+// TestTabMovesPanesWithoutAlteringTheRows pins the key split: Tab moves between
+// the panes, and moving the cursor does not alter the job list.
+func TestTabMovesPanesWithoutAlteringTheRows(t *testing.T) {
+	model := jobModel()
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	before := model.entries
 
 	focus := model.Focus
 	if !model.key("tab") {
@@ -876,43 +886,29 @@ func TestSpaceFoldsAndTabMovesPanes(t *testing.T) {
 	if model.Focus == focus {
 		t.Fatal("Tab must move between the panes")
 	}
-	if !model.Closed["klipspringer:job-1"] {
-		t.Fatal("moving panes must not alter the tree")
+	if len(model.entries) != len(before) || model.entries[0].text != before[0].text {
+		t.Fatal("moving panes must not alter the rows")
 	}
 }
 
-func TestPaneFollowsTheSelectedProducer(t *testing.T) {
-	model := treeModel()
-	model.Records = Record{
-		Whole:        []string{"blesbok record", "hartebeest record", "klipspringer record"},
-		Hartebeest:   []string{"hartebeest record"},
-		Klipspringer: []string{"klipspringer record"},
-		Blesbok:      []string{"blesbok record"},
+// TestPaneShowsTheWholeRecord pins that the one job line shows every producer's
+// record: the pane's content is the whole record, and its heading says so.
+func TestPaneShowsTheWholeRecord(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{Whole: []string{
+		"verdict   working (verdict-working)",
+		"issue     o/p#1",
+		"role      implementer",
+		"step      step-2",
+	}}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(rows[7], "SELECTED DETAILS") {
+		t.Fatalf("row 8 heading = %q, want SELECTED DETAILS", rows[7])
 	}
-	render := func() string {
-		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	}
-	if rows := split(render()); !strings.Contains(rows[9], "blesbok record") || !strings.Contains(rows[7], "SELECTED DETAILS") {
-		t.Fatalf("the job line must show the whole record: %q / %q", rows[7], rows[9])
-	}
-	// Every view leads with the gateway status block; the selected producer's own
-	// record follows it. The status is the job's, so it is not repeated in the
-	// producer slice.
-	for index, want := range map[int]struct{ heading, line string }{
-		1: {"HARTEBEEST DETAILS", "hartebeest record"},
-		2: {"KLIPSPRINGER DETAILS", "klipspringer record"},
-		3: {"BLESBOK DETAILS", ""},
-	} {
-		model.Selected = index
-		rows := split(render())
-		if !strings.Contains(rows[7], want.heading) {
-			t.Errorf("row 8 heading = %q, want %q", rows[7], want.heading)
-		}
-		if !strings.Contains(rows[9], "blesbok record") {
-			t.Errorf("row 10 = %q, want the gateway status first", rows[9])
-		}
-		if want.line != "" && !strings.Contains(rows[10], want.line) {
-			t.Errorf("row 11 = %q, want %q", rows[10], want.line)
+	body := strings.Join(rows[9:], "\n")
+	for _, want := range []string{"verdict   working", "issue     o/p#1", "role      implementer", "step      step-2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the pane lost %q", want)
 		}
 	}
 }
@@ -932,7 +928,10 @@ func boldInBody(rows []string) bool {
 // and it clears at the next read that does not change it.
 func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	model := treeModel()
+	model := jobModel()
+	model.Rows = append(model.Rows, Row{
+		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
+	})
 	model.ReadAt, model.RecordAt = base, base
 	render := func() []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, base, true))
@@ -949,7 +948,7 @@ func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
 	}
 
 	// The job's verdict changes at the next read: that one line is bold. The cursor
-	// moves off it first, because the cursor's inverse wins over the mark.
+	// sits on the other job, because the cursor's inverse wins over the mark.
 	model.Selected = 1
 	model.Rows[0].Verdict = "stalled"
 	model.ReadAt = base.Add(2 * time.Second)
@@ -977,7 +976,7 @@ func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
 // own reads, not by the registry's.
 func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	model := treeModel()
+	model := jobModel()
 	model.ReadAt, model.RecordAt = base, base
 	model.Records = Record{Whole: []string{"progress  reasoning=1", "model     a/b"}}
 	render := func() []string {
@@ -991,8 +990,12 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
 	model.RecordAt = base.Add(2 * time.Second)
 	rows := render()
-	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(rows[9], "reasoning=2") {
+	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(textwidth.StripANSI(rows[9]), "reasoning=2") {
 		t.Fatalf("row 10 = %q, want the changed section bold", rows[9])
+	}
+	// The mark survives the palette's resets: bold is re-asserted after each one.
+	if !strings.Contains(rows[9], resetStyle+boldStyle) {
+		t.Fatalf("row 10 = %q, want bold re-asserted after a colour reset", rows[9])
 	}
 	if strings.Contains(rows[10], boldStyle) {
 		t.Fatalf("row 11 = %q, the unchanged section must stay plain", rows[10])
@@ -1016,7 +1019,7 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 // the records pane's first row, the record under it, and the log in its own pane
 // beneath them, newest first.
 func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness", "@provider"}
 	model.LogName = "@liveness"
@@ -1052,7 +1055,7 @@ func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 // records pane: the record keeps the left half, and the right half carries the
 // static description of the field the details cursor is on.
 func TestRecordsPaneSplitsIntoRecordAndDescription(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"issue     ayode-institute/blesbok#2",
 		"verdict   working (progress)",
@@ -1086,7 +1089,7 @@ func TestRecordsPaneSplitsIntoRecordAndDescription(t *testing.T) {
 // TestDescriptionFollowsTheDetailsCursor pins that the description column is
 // chosen by the selected line's label, not by the record's order or value.
 func TestDescriptionFollowsTheDetailsCursor(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"issue     ayode-institute/blesbok#2",
 		"verdict   working (progress)",
@@ -1114,7 +1117,7 @@ func TestDescriptionFollowsTheDetailsCursor(t *testing.T) {
 // instance to each server: the log pane follows the choice, so the server's own
 // detail can be read in the pane that shows logs.
 func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Collections: []string{"@state"},
 		HistoryLogs: []string{"history/inst-2.log"},
@@ -1159,7 +1162,7 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 // The strip stays the leaf's collections; the selection lives in the history
 // list, where the reader is.
 func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Collections: []string{"@interventions", "@state"},
 		HistoryLogs: []string{"history/inst-2.log"},
@@ -1202,7 +1205,7 @@ func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
 // cases: the strip has its own gloss, and a label the reader does not know is
 // reported as having no description rather than guessed at.
 func TestDescriptionColumnNamesTheStripAndUnknownLines(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"mystery   value",
 		"history   2 instance(s), newest first",
@@ -1248,7 +1251,7 @@ func TestDescriptionWrapsAtWordBoundaries(t *testing.T) {
 // gloss, the description column carries the purpose the agents configuration
 // records for the role named on the line.
 func TestDescriptionShowsARolesPurpose(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Whole:            []string{"role      plan-reviewer", "step      plan-reviewed-2"},
 		RoleDescriptions: map[string]string{"plan-reviewer": "Judges whether one plan is feasible, bounded and decidable."},
@@ -1268,7 +1271,7 @@ func TestDescriptionShowsARolesPurpose(t *testing.T) {
 // span names the agent that served it, and the purpose of that agent follows the
 // section's own gloss. The span's header names no agent, so it carries none.
 func TestDescriptionShowsTheRolesPurposeForAHistorySpan(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Whole: []string{
 			"history   1 instance(s), newest first",
@@ -1298,7 +1301,7 @@ func TestDescriptionShowsTheRolesPurposeForAHistorySpan(t *testing.T) {
 // A span wider than the column wraps; the purpose belongs to the span, so a
 // cursor on a wrapped fragment must still find the agent the source line names.
 func TestDescriptionReadsTheRolesPurposeThroughAWrappedSpan(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Whole: []string{
 			"history   1 instance(s), newest first",
@@ -1318,7 +1321,7 @@ func TestDescriptionReadsTheRolesPurposeThroughAWrappedSpan(t *testing.T) {
 // the top headings: black on cyan, the full width of the pane, so the right side
 // reads as two panes rather than one long list.
 func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -1352,7 +1355,7 @@ func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
 // record pane at the smallest supported screen: the strip, a record line, the log
 // heading and a log line all fit.
 func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -1373,7 +1376,7 @@ func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
 // TestLogPaneSaysWhenACollectionIsEmpty pins that an empty answer is reported as
 // empty: a loaded log with no rows must not look like a read in flight.
 func TestLogPaneSaysWhenACollectionIsEmpty(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
@@ -1392,7 +1395,7 @@ func TestLogPaneSaysWhenACollectionIsEmpty(t *testing.T) {
 }
 
 func TestColumnsFitThePane(t *testing.T) {
-	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", State: "tool_input"}
+	row := Row{Key: "example-project-00004979", Verdict: "unmeasured", Idle: "20m0s", Step: "api-checked-1"}
 	rendered := columns(row, 70, time.Now())
 	if got := displayWidth(rendered); got != 70 {
 		t.Fatalf("columns width = %d, want 70 (%q)", got, rendered)
@@ -1403,12 +1406,12 @@ func TestColumnsFitThePane(t *testing.T) {
 }
 
 // A suspended route is parked, not live: the header tally counts it apart and
-// the tree colours it with its own style.
+// the job list colours it with its own style.
 func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", State: "plan-reviewed"},
-		Row{Key: "done-00000001", Verdict: "succeeded", Idle: "-", State: "delivered"})
+		Row{Key: "parked-00000001", Verdict: "suspended", Idle: "-", Step: "plan-reviewed-2"},
+		Row{Key: "done-00000001", Verdict: "succeeded", Idle: "-", Step: "deployed-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 succeeded", "1 suspended"} {
 		if !strings.Contains(tally, want) {
@@ -1426,9 +1429,9 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 // A lease-pending route is working, not parked: it stays in the live tally and
 // its status is labelled in the prose form the writer's vocabulary does not use.
 func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"})
+		Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"})
 	tally := model.tally()
 	for _, want := range []string{"2 live", "1 lease pending"} {
 		if !strings.Contains(tally, want) {
@@ -1444,7 +1447,7 @@ func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
 	if statusGlyph("lease-pending") != "⏸" {
 		t.Fatalf("glyph = %q", statusGlyph("lease-pending"))
 	}
-	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", State: "waiting"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
+	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
 		t.Fatalf("columns = %q", rendered)
 	}
 }
@@ -1467,7 +1470,7 @@ func detailRecordCell(t *testing.T, row string) string {
 // The scrollbar is the record column's last cell, and only a record taller than
 // the pane has one. Its thumb maps the visible window.
 func TestScrollbarAppearsOnlyWhenTheRecordOverflows(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"short"}}
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -1500,7 +1503,7 @@ func TestScrollbarAppearsOnlyWhenTheRecordOverflows(t *testing.T) {
 // Page Up and Page Down move one visible page, and the pane reaches both ends of
 // the wrapped record.
 func TestDetailPagingAndBoundaries(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: make([]string, 40)}
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -1573,7 +1576,7 @@ func TestDescriptionReadsAPaddedHistorySpan(t *testing.T) {
 // A suspended job is parked until the operator acts, so the pane says why it is
 // suspended whichever line the cursor is on: here the leaf line, not the verdict.
 func TestDescriptionExplainsWhyASuspendedJobIsParked(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Whole: []string{
 			"verdict   suspended (reply refused: the reply contains no JSON object)",
@@ -1596,7 +1599,7 @@ func TestDescriptionExplainsWhyASuspendedJobIsParked(t *testing.T) {
 // A markdown log is a report, not a history. It reads from the top: the header
 // first, then the body, and the cursor starts on the header.
 func TestMarkdownLogDrawsTopDown(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha"}}
 	model.LogNames = []string{"history/20261208T000303Z-1-archivist.md"}
 	model.LogName = "history/20261208T000303Z-1-archivist.md"
@@ -1636,7 +1639,7 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 // Selecting a history row is selecting that instance's log. The header names
 // no instance, so it leaves the current log alone.
 func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	instance := "202309s795644Z-2639607-fixer"
 	model.Records = Record{
 		Whole: []string{
@@ -1713,7 +1716,7 @@ func TestHistoryStatRecordedCostHasNoMarker(t *testing.T) {
 // pane, not another instance's.
 func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 	instance := "202309s795644Z-2639607-fixer"
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"history   1 instance(s), newest first",
 		"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
@@ -1731,6 +1734,28 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 	model.DetailCursor = 1
 	if got := model.Render(220, 40, sampleStats(), &hostSampler{}, time.Now(), false); strings.Contains(got, "12,456") {
 		t.Fatal("the header inherited the history row's metrics")
+	}
+}
+
+// TestColumnsShowTheStep pins the STEP column: it is the step the newest
+// instance served, keeps its tail when elided, and replaces the old gateway
+// STATE column.
+func TestColumnsShowTheStep(t *testing.T) {
+	const left = 66 // the columns area at the 160-column layout
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s", Step: "api-checked-1"}, left, time.Now())
+	if !strings.Contains(body, "api-checked-1") {
+		t.Fatalf("columns = %q, want the step", body)
+	}
+	if heading := columnHeading(left); !strings.Contains(heading, "STEP") || strings.Contains(heading, "STATE") {
+		t.Fatalf("heading = %q, want STEP and no STATE", heading)
+	}
+	long := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s", Step: "feature-reviewed-12"}, left, time.Now())
+	if !strings.Contains(long, "…-reviewed-12") {
+		t.Fatalf("columns = %q, want the step's distinguishing tail kept", long)
+	}
+	absent := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s"}, left, time.Now())
+	if got := absent[verdictWidth+1+idleWidth+1:][:stepWidth]; strings.TrimSpace(got) != "-" {
+		t.Fatalf("step cell = %q, want a dash for an absent step", got)
 	}
 }
 
@@ -1760,7 +1785,7 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 		t.Fatalf("heading %q does not order TTOK TOOL COST before KEY", heading)
 	}
 	cost := 0.28
-	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		Usage: &JobUsage{TotalTokens: 4_938_718, ToolCalls: 98, CostUSD: &cost, CostEstimated: true}}, left, time.Now())
 	cells := map[string]string{
 		"TTOK": body[positions["TTOK"] : positions["TTOK"]+ttokWidth],
@@ -1770,11 +1795,11 @@ func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
 	if cells["TTOK"] != "  4.9M" || cells["TOOL"] != "   98" || cells["COST"] != "  $0.28*" {
 		t.Fatalf("cells = %#v in %q", cells, body)
 	}
-	if key := body[positions["KEY"]:]; !strings.HasPrefix(key, "…") || !strings.Contains(key, "00004117") {
+	if key := body[positions["KEY"]:]; !strings.HasPrefix(key, "…") || !strings.Contains(key, "0004117") {
 		t.Fatalf("key cell = %q, want the issue number kept and the head elided", key)
 	}
 
-	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking"}, left, time.Now())
+	unknown := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2"}, left, time.Now())
 	for label, width := range map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth} {
 		if got := unknown[positions[label] : positions[label]+width]; strings.TrimSpace(got) != "-" {
 			t.Fatalf("%s cell without a readable log = %q, want a dash", label, got)
@@ -1798,7 +1823,7 @@ func TestCostColumnMarksOnlyEstimatedCharges(t *testing.T) {
 // An archivist history row selects its own markdown report, not a synthetic
 // tool log.
 func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	instance := "000303s186727Z-2850084-archivist"
 	model.Records = Record{
 		Whole: []string{
@@ -1826,7 +1851,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 	if strings.Contains(narrow, "AGENTS") || strings.Contains(narrow, "WALL") {
 		t.Fatalf("the 160-column layout grew columns it cannot fit: %q", narrow)
 	}
-	const left = 84
+	const left = 86
 	heading := columnHeading(left)
 	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth, "AGENTS": agentsWidth, "WALL": wallWidth}
 	positions := map[string]int{}
@@ -1843,7 +1868,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 	}
 	cost := 0.26
 	wall := 9*time.Hour + 12*time.Minute
-	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking",
+	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2",
 		Usage: &JobUsage{TotalTokens: 1_100_000, ToolCalls: 20, Agents: 34, Wall: wall, CostUSD: &cost}}, left, time.Now())
 	for label, want := range map[string]string{"AGENTS": "    34", "WALL": " 9h12m00s"} {
 		width := widths[label]
@@ -1856,7 +1881,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 // The left WALL and the right history wall advance while the instance is
 // running, without waiting for a registry refresh.
 func TestRunningWallsTickWithTheClock(t *testing.T) {
-	const left = 84
+	const left = 86
 	base := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
 	usage := &JobUsage{
 		TotalTokens: 1_100_000, ToolCalls: 20, Agents: 69,
@@ -1865,7 +1890,7 @@ func TestRunningWallsTickWithTheClock(t *testing.T) {
 	heading := columnHeading(left)
 	wallAt := strings.Index(heading, "WALL") - (wallWidth - len("WALL"))
 	cell := func(now time.Time) string {
-		body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", State: "thinking", Usage: usage}, left, now)
+		body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "1s", Step: "api-checked-2", Usage: usage}, left, now)
 		return body[wallAt : wallAt+wallWidth]
 	}
 	if got := cell(base); got != "   49m33s" {
@@ -1889,19 +1914,19 @@ func TestRunningWallsTickWithTheClock(t *testing.T) {
 	}
 }
 
-// The selected tree line stays bracketed when the pane loses the cursor, so the
+// The selected job line stays bracketed when the pane loses the cursor, so the
 // selection is readable after tabbing into the records or log pane.
-func TestSelectedTreeRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
-	model := treeModel()
+func TestSelectedJobRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
+	model := jobModel()
 	model.Selected = 0
 	model.Focus = FocusDetails
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "▶[") || !strings.Contains(rows[8], "job-1]") {
+	if !strings.Contains(rows[8], "▶  [") || !strings.Contains(rows[8], "job-1]") {
 		t.Fatalf("row 9 = %q, want a bracketed selection while the pane is unfocused", rows[8])
 	}
-	// A producer line that is not selected carries no brackets.
-	if strings.Contains(rows[9], "[") {
-		t.Fatalf("row 10 = %q, an unselected line must not be bracketed", rows[9])
+	// There is no second line under the job: nothing else can be bracketed.
+	if got := strings.TrimSpace(strings.SplitN(rows[9], " | ", 2)[0]); got != "" {
+		t.Fatalf("row 10 = %q, the job list has only one line", got)
 	}
 }
 
@@ -1909,18 +1934,18 @@ func TestSelectedTreeRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
 // history/<instance>.log, which is not a strip entry; the strip would then have
 // no chosen name and its cursor would be invisible.
 func TestTabToDetailsChoosesTheFirstCollection(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogNames = []string{"@interventions", "@liveness"}
 	model.LogName = "history/instance.log"
 	model.Records.HistoryLogs = []string{"history/instance.log"}
-	model.Focus = FocusTree
+	model.Focus = FocusJobs
 	model.DetailCursor = 0
 	model.key("tab")
 	if model.Focus != FocusDetails || model.SelectedLog() != "@interventions" {
 		t.Fatalf("focus=%d log=%q, want details and @interventions", model.Focus, model.SelectedLog())
 	}
 	// A chosen collection is kept: tabbing must not override the reader's choice.
-	model.Focus = FocusTree
+	model.Focus = FocusJobs
 	model.LogName = "@liveness"
 	model.key("tab")
 	if model.SelectedLog() != "@liveness" {
@@ -1932,7 +1957,7 @@ func TestTabToDetailsChoosesTheFirstCollection(t *testing.T) {
 // instance/agent/status columns keep their positions. The bracket survives the
 // cursor leaving the pane; inverse is only the cursor.
 func TestSelectedHistoryRowIsBracketed(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"history   2 instance(s), newest first",
 		"          plan  agent  instance-one  running",
@@ -1955,7 +1980,7 @@ func TestSelectedHistoryRowIsBracketed(t *testing.T) {
 // two read differently: a bracketed line stays marked while the cursor is in
 // another pane, and the focused line is unmistakable.
 func TestSelectionIsBrightWhiteAndTheCursorIsInverse(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{
 		"history   1 instance(s), newest first",
 		"          plan  agent  instance  running",
@@ -1964,44 +1989,24 @@ func TestSelectionIsBrightWhiteAndTheCursorIsInverse(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 	model.Focus = FocusDetails
-	treePart := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
+	listPart := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
 	rows := render()
-	if !strings.Contains(treePart(rows[8]), selectionStyle) {
+	if !strings.Contains(listPart(rows[8]), selectionStyle) {
 		t.Fatalf("unfocused selected line = %q, want the selection style", rows[8])
 	}
-	if strings.Contains(treePart(rows[8]), selectStyle) {
+	if strings.Contains(listPart(rows[8]), selectStyle) {
 		t.Fatalf("unfocused selected line = %q, the cursor style belongs to the focused pane", rows[8])
 	}
-	model.Focus = FocusTree
+	model.Focus = FocusJobs
 	rows = render()
-	if !strings.Contains(treePart(rows[8]), selectStyle) {
+	if !strings.Contains(listPart(rows[8]), selectStyle) {
 		t.Fatalf("focused selected line = %q, want the cursor style", rows[8])
 	}
 }
 
-// Space folds the tree only when the tree holds the cursor. A reader scrolling
-// the records or the log must not collapse the selected job by accident.
-func TestSpaceOutsideTheTreeDoesNotFold(t *testing.T) {
-	model := treeModel()
-	model.Selected = 0
-	_ = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	for _, focus := range []int{FocusDetails, FocusLogs} {
-		model.Focus = focus
-		model.key("toggle")
-		if !model.nodeOpen("job-1") {
-			t.Fatalf("focus %d: Space folded the tree from another pane", focus)
-		}
-	}
-	model.Focus = FocusTree
-	model.key("toggle")
-	if model.nodeOpen("job-1") {
-		t.Fatal("Space in the tree did not fold the selected node")
-	}
-}
-
-// The body is three columns: the tree, the records/log centre, and the details
-// that follow the centre's selection. At a width that fits them the columns are
-// even thirds; the tree never falls below its column floor.
+// The body is three columns: the job list, the records/log centre, and the
+// details that follow the centre's selection. At a width that fits them the
+// columns are even thirds; the job list never falls below its column floor.
 func TestColumnWidthsAreEvenThirds(t *testing.T) {
 	left, center, right := columnWidths(240)
 	if left != 78 || center != 78 || right != 78 {
@@ -2009,8 +2014,8 @@ func TestColumnWidthsAreEvenThirds(t *testing.T) {
 	}
 	for width := MinimumWidth; width <= 320; width++ {
 		left, center, right := columnWidths(width)
-		if left < minTreeWidth {
-			t.Fatalf("width %d: tree is %d columns, below its %d floor", width, left, minTreeWidth)
+		if left < minJobsWidth {
+			t.Fatalf("width %d: job list is %d columns, below its %d floor", width, left, minJobsWidth)
 		}
 		if left+center+right+6 != width {
 			t.Fatalf("width %d: columns %d+%d+%d plus dividers = %d", width, left, center, right, left+center+right+6)
@@ -2021,7 +2026,7 @@ func TestColumnWidthsAreEvenThirds(t *testing.T) {
 // The details column follows the centre cursor: the records line while that pane
 // holds it, the log line after Tab moves there.
 func TestDetailsColumnFollowsTheCentreSelection(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
@@ -2059,7 +2064,7 @@ func TestDetailsColumnFollowsTheCentreSelection(t *testing.T) {
 // A log line is shown whole in the details column even when the log pane had to
 // truncate it.
 func TestLogDetailsShowTheCompleteLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	long := "00:00:01 liveness " + strings.Repeat("word ", 40)
 	model.Log = []string{long}
 	model.LogName = "@liveness"
@@ -2076,7 +2081,7 @@ func TestLogDetailsShowTheCompleteLine(t *testing.T) {
 // A tool line in a history log names a call; the details column adds the raw
 // journal entry the telemetry measured but does not carry.
 func TestLogDetailsShowTheJournalEntry(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	instance := "170906s204883Z-3828177-deliverer"
 	model.LogName = "history/" + instance + ".log"
 	model.Log = []string{"2026-12-09T17:14:16.523063226Z tool=patch phase=input callId=call-1 chars=4482"}
@@ -2100,18 +2105,18 @@ func TestLogDetailsShowTheJournalEntry(t *testing.T) {
 	}
 }
 
-// A selected row whose key fills the tree column still shows the whole key tail
+// A selected row whose key fills the job list column still shows the whole key tail
 // and the closing bracket: it borrows the divider's leading space rather than
 // truncating either.
 func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows[0].Key = "example-project-00004117"
 	rows := split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	for _, row := range rows {
 		if !strings.Contains(row, "00004117") {
 			continue
 		}
-		if !strings.Contains(row, "-00004117]|") {
+		if !strings.Contains(row, "…00004117]|") {
 			t.Fatalf("row = %q, want the full key tail followed by the closing bracket", row)
 		}
 		if got := displayWidth(row); got != 220 {
@@ -2125,7 +2130,7 @@ func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
 // The details column colours JSON the way jq does: names blue, string values
 // green, null bright black, and numbers in the terminal's default colour.
 func TestLogDetailsColourJSONWithTheJQPalette(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "@liveness"
 	model.Log = []string{`{"tool":"write","status":"ok","count":3,"missing":null}`}
 	model.DetailLogs = true
@@ -2159,7 +2164,7 @@ func TestLogDetailsColourJSONWithTheJQPalette(t *testing.T) {
 // with the arrows and page keys. Its scrollbar is drawn when the text outgrows
 // the body.
 func TestSelectionDetailsPaneScrolls(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "@liveness"
 	model.Log = []string{"00:00:01 liveness " + strings.Repeat("long-value ", 120)}
 	model.DetailLogs = true
@@ -2269,7 +2274,7 @@ func TestSelectionDetailsPaneScrolls(t *testing.T) {
 
 	// Moving the centre selection makes new text; the pane starts at the top.
 	model.key("down")
-	model.key("tab") // tree
+	model.key("tab") // job list
 	model.key("tab") // records, a different detail source
 	if model.SelectionOffset != 0 || model.SelectionCursor != 0 {
 		t.Fatalf("cursor/offset = %d/%d after the centre selection changed, want 0/0",
@@ -2280,7 +2285,7 @@ func TestSelectionDetailsPaneScrolls(t *testing.T) {
 // A selection pane whose text fits shows no scrollbar, and its cursor is still
 // visible when the pane has focus.
 func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "@liveness"
 	model.Log = []string{"00:00:01 liveness short"}
 	model.DetailLogs = true
@@ -2304,78 +2309,29 @@ func TestSelectionDetailsWithoutOverflowHasNoScrollbar(t *testing.T) {
 	}
 }
 
-// A producer row keeps the job and Hartebeest nodes that give it meaning in the
-// window, even when the cursor moved up from far below the old scroll position.
-func TestTreeWindowKeepsTheProducersParents(t *testing.T) {
+// A selected job below the window scrolls the list so that job's own line is
+// visible. There is no producer block to keep together: the job is one line.
+func TestWindowKeepsTheSelectedJobVisible(t *testing.T) {
 	model := &Model{}
-	for index := 0; index < 12; index++ {
+	for index := 0; index < 40; index++ {
 		key := fmt.Sprintf("job-%02d", index)
-		model.Rows = append(model.Rows, Row{
-			Key: key, Verdict: "working", Idle: "1s", State: "thinking",
-			Children: []Node{{
-				ID: "hartebeest:" + key, Producer: ProducerHartebeest, Label: "Hartebeest  issue#" + key,
-				Children: []Node{{
-					ID: "klipspringer:" + key, Producer: ProducerKlipspringer, Label: "Klipspringer  agent · step",
-					Children: []Node{{
-						ID: "blesbok:" + key, Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
-					}},
-				}},
-			}},
-		})
+		model.Rows = append(model.Rows, Row{Key: key, Verdict: "working", Idle: "1s", Step: "api-checked-2"})
 	}
-	model.Selected = 3 // Blesbok of job-00
-	model.TreeOffset = 30
+	model.Selected, model.ListOffset = 30, 0
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	for row, want := range map[int]string{
-		8:  "job-00",
-		9:  "Hartebeest  issue#job-00",
-		10: "Klipspringer  agent · step",
-		11: "Blesbok  thinking · working",
-	} {
-		if !strings.Contains(rows[row], want) {
-			t.Fatalf("row %d = %q, want %q", row+1, rows[row], want)
-		}
+	left := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
+	last := len(rows) - 2 // the last body row, above the legend
+	if !strings.Contains(left(rows[last]), "job-30") {
+		t.Fatalf("last body row = %q, want the selected job", rows[last])
 	}
-	if model.TreeOffset != 0 {
-		t.Fatalf("tree offset = %d, want the job line at the top", model.TreeOffset)
-	}
-}
-
-// A selected job at the bottom of the window must still show its Hartebeest
-// line; the job line alone is not the block.
-func TestSelectedJobAtBottomKeepsHartebeestVisible(t *testing.T) {
-	model := &Model{}
-	for index := 0; index < 12; index++ {
-		key := fmt.Sprintf("job-%02d", index)
-		model.Rows = append(model.Rows, Row{
-			Key: key, Verdict: "working", Idle: "1s", State: "thinking",
-			Children: []Node{{
-				ID: "hartebeest:" + key, Producer: ProducerHartebeest, Label: "Hartebeest  issue#" + key,
-				Children: []Node{{
-					ID: "klipspringer:" + key, Producer: ProducerKlipspringer, Label: "Klipspringer  agent · step",
-					Children: []Node{{
-						ID: "blesbok:" + key, Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
-					}},
-				}},
-			}},
-		})
-	}
-	model.Selected = 44 // the job line of job-11
-	model.TreeOffset = 30
-	rows := strings.Join(split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)), "\n")
-	for _, want := range []string{"job-11", "Hartebeest  issue#job-11", "Klipspringer  agent · step", "Blesbok  thinking · working"} {
-		if !strings.Contains(rows, want) {
-			t.Fatalf("window lacks %q:\n%s", want, rows)
-		}
-	}
-	if model.TreeOffset > 44 || 47 >= model.TreeOffset+21 {
-		t.Fatalf("tree offset = %d, want job-11 and all three producers in the window", model.TreeOffset)
+	if model.ListOffset != 10 {
+		t.Fatalf("list offset = %d, want 10 (job-30 at the last body row)", model.ListOffset)
 	}
 }
 
 // The hint bar states the keys that act where the cursor is. Paging works in
-// every pane, so it is always named; folding, choosing a collection and the
-// records pane's top row are each named only where they act.
+// every pane, so it is always named; choosing a collection and the records
+// pane's top row are each named only where they act.
 func TestHintBarFollowsTheCursor(t *testing.T) {
 	const width, height = 160, 30
 	cases := []struct {
@@ -2383,10 +2339,10 @@ func TestHintBarFollowsTheCursor(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{FocusTree, []string{"PgUp/PgDn page", "Space fold", "Tab→logs"}, []string{"←/→ log"}},
-		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log at top", "Tab→selection"}, []string{"Space fold"}},
-		{FocusLogs, []string{"PgUp/PgDn page", "←/→ log", "Tab→details"}, []string{"Space fold"}},
-		{FocusSelection, []string{"PgUp/PgDn page", "⇧Tab→details"}, []string{"Space fold", "←/→ log"}},
+		{FocusJobs, []string{"PgUp/PgDn page", "Home/End ends", "Tab→logs"}, []string{"←/→ log", "Space fold", "←/→ fold"}},
+		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log at top", "Tab→selection"}, []string{"Space fold", "←/→ fold"}},
+		{FocusLogs, []string{"PgUp/PgDn page", "←/→ log", "Tab→details"}, []string{"Space fold", "←/→ fold"}},
+		{FocusSelection, []string{"PgUp/PgDn page", "⇧Tab→details"}, []string{"Space fold", "←/→ fold", "←/→ log"}},
 	}
 	for _, item := range cases {
 		model := testModel()
@@ -2409,7 +2365,7 @@ func TestHintBarFollowsTheCursor(t *testing.T) {
 // The bar is the widest it can be at the narrowest supported screen, so the
 // last hint must survive it: a truncated bar would lose the way out.
 func TestHintBarFitsTheMinimumWidth(t *testing.T) {
-	for _, focus := range []int{FocusTree, FocusDetails, FocusLogs, FocusSelection} {
+	for _, focus := range []int{FocusJobs, FocusDetails, FocusLogs, FocusSelection} {
 		model := testModel()
 		model.Focus = focus
 		rows := split(model.Render(MinimumWidth, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -2428,7 +2384,7 @@ func TestWrappedHistoryLineMarksTheNode(t *testing.T) {
 	model := testModel()
 	long := "           feature-reviewed-5          reviewer  010806s690328Z-191268-reviewer   running  mcp api-check"
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
-	model.Records.Blesbok = model.Records.Whole
+
 	model.Focus = FocusDetails
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 
@@ -2495,7 +2451,6 @@ func TestCursorStepsByLogicalLine(t *testing.T) {
 	model := testModel()
 	long := "           beta " + strings.Repeat("x", 100)
 	model.Records.Whole = []string{"alpha", long, "gamma"}
-	model.Records.Blesbok = model.Records.Whole
 	model.Focus = FocusDetails
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 
@@ -2547,7 +2502,6 @@ func TestScrollShowsTheWholeSelectedLine(t *testing.T) {
 	long := "           beta " + strings.Repeat("x", 100)
 	lines = append(lines, long, "gamma", "delta")
 	model.Records.Whole = lines
-	model.Records.Blesbok = lines
 	model.Focus = FocusDetails
 	model.Render(160, 14, sampleStats(), &hostSampler{}, time.Now(), false)
 
@@ -2598,7 +2552,6 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 	}
 	lines = append(lines, "           beta "+strings.Repeat("x", 80), "gamma", "delta")
 	model.Records.Whole = lines
-	model.Records.Blesbok = lines
 	model.Focus = FocusDetails
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 
@@ -2630,11 +2583,10 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 	}
 }
 
-// The analysis is not asked for: it follows the tree. Landing on a top-level
-// node computes it for that job, and a record line under the same job keeps it.
+// The analysis is not asked for: it follows the job list. Landing on a job
+// computes it for that job, and the next frame keeps it until the records move.
 func TestAnalysisFollowsTheTopLevelSelection(t *testing.T) {
 	model := testModel()
-	model.Rows[0].Children = []Node{{ID: "hartebeest:blesbok-00000002", Producer: ProducerHartebeest, Label: "Hartebeest  blesbok#2"}}
 	calls := 0
 	model.Analyse = func(key string) []AnalysisLine {
 		calls++
@@ -2653,17 +2605,10 @@ func TestAnalysisFollowsTheTopLevelSelection(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("an unchanged frame recomputed the analysis (%d calls)", calls)
 	}
-	// Move to the producer line under the same job: the analysis stays.
+	// Moving to the next job recomputes it for that job.
 	model.key("down")
-	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	if !strings.Contains(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false), "job blesbok-00000002") {
-		t.Fatal("the analysis left while the cursor was still under its job")
-	}
-	// Move to the next top-level node: recomputed for that job.
-	model.key("down")
-	frame = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	if !strings.Contains(frame, "job blesbok-00000014") {
-		t.Fatalf("the analysis did not follow the selection:\n%s", frame)
+	if frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false); !strings.Contains(frame, "job blesbok-00000014") {
+		t.Fatalf("the analysis did not follow the cursor to the next job:\n%s", frame)
 	}
 	if calls != 2 {
 		t.Fatalf("the analysis was computed %d times, want 2", calls)
@@ -2715,7 +2660,7 @@ func TestAdverseAnalysisLinesAreRed(t *testing.T) {
 func TestHintNamesNoAnalysisKey(t *testing.T) {
 	model := testModel()
 	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "x"}} }
-	for _, focus := range []int{FocusTree, FocusDetails, FocusLogs, FocusSelection} {
+	for _, focus := range []int{FocusJobs, FocusDetails, FocusLogs, FocusSelection} {
 		model.Focus = focus
 		rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 		if hint := rows[len(rows)-1]; strings.Contains(hint, "s analyse") {
@@ -2724,24 +2669,24 @@ func TestHintNamesNoAnalysisKey(t *testing.T) {
 	}
 }
 
-// The analysis is a property of the tree: it shows while the cursor is there,
+// The analysis is a property of the job list: it shows while the cursor is there,
 // and the details column reverts to the selection while it is elsewhere.
-func TestAnalysisShowsOnlyFromTheTree(t *testing.T) {
+func TestAnalysisShowsOnlyFromTheJobList(t *testing.T) {
 	model := testModel()
 	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "job"}} }
 	render := func() string {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
 	if !strings.Contains(render(), "PROGRESS ANALYSIS") {
-		t.Fatal("the analysis is not shown with the tree focused")
+		t.Fatal("the analysis is not shown with the job list focused")
 	}
 	model.Focus = FocusDetails
 	if strings.Contains(render(), "PROGRESS ANALYSIS") {
 		t.Fatal("the analysis is still shown with the records focused")
 	}
-	model.Focus = FocusTree
+	model.Focus = FocusJobs
 	if !strings.Contains(render(), "PROGRESS ANALYSIS") {
-		t.Fatal("the analysis did not return with the tree focus")
+		t.Fatal("the analysis did not return with the job list focus")
 	}
 }
 
@@ -2751,7 +2696,6 @@ func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 	model := testModel()
 	long := "           feature-reviewed-5          reviewer  003217s384394Z-66902-reviewer   running"
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
-	model.Records.Blesbok = model.Records.Whole
 	model.Focus = FocusDetails
 	model.MCPFor = func(key, step string) []string {
 		if step == "feature-reviewed-5" {
@@ -2788,7 +2732,7 @@ func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 // Adopting the row's log must not undo the walk: the next keystroke and the next
 // refresh both call it, and a server choice has to survive them.
 func TestRefreshKeepsTheChosenServerNode(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Collections: []string{"@interventions"},
 		HistoryLogs: []string{"history/inst-2.log"},
@@ -2823,7 +2767,7 @@ func TestRefreshKeepsTheChosenServerNode(t *testing.T) {
 // move the cursor off the row being read. The cursor is held by the row's
 // content, not by its distance from the newest row.
 func TestNewLogRowsLeaveTheCursorOnItsLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Log = []string{"one", "two", "three"} // oldest first
 	model.LogCursor = 1                         // "two"
 	model.adoptLog([]string{"one", "two", "three", "four"})
@@ -2835,7 +2779,7 @@ func TestNewLogRowsLeaveTheCursorOnItsLine(t *testing.T) {
 // TestFollowLogsMovesTheCursorToTheNewestLine pins the mode: while the cursor is
 // on the newest row and follow is on, a new row takes the cursor with it.
 func TestFollowLogsMovesTheCursorToTheNewestLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Log = []string{"one", "two"}
 	model.LogCursor = 0 // newest
 	model.FollowLogs = true
@@ -2848,7 +2792,7 @@ func TestFollowLogsMovesTheCursorToTheNewestLine(t *testing.T) {
 // TestFollowLogsDoesNotDragACursorThatWasNotOnTheNewestRow pins the limit of the
 // mode: follow never moves a cursor that was reading an older row.
 func TestFollowLogsDoesNotDragACursorThatWasNotOnTheNewestRow(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Log = []string{"one", "two", "three"}
 	model.LogCursor = 2 // oldest: "one"
 	model.FollowLogs = true
@@ -2861,7 +2805,7 @@ func TestFollowLogsDoesNotDragACursorThatWasNotOnTheNewestRow(t *testing.T) {
 // TestMovingOffTheNewestLineCancelsFollow pins that scrolling back is the cancel:
 // a pane must not drag a reader forward after they moved.
 func TestMovingOffTheNewestLineCancelsFollow(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Focus = FocusLogs
 	model.Log = []string{"one", "two", "three"}
 	model.LogCursor = 0
@@ -2875,7 +2819,7 @@ func TestMovingOffTheNewestLineCancelsFollow(t *testing.T) {
 // TestFollowKeyTogglesOnlyThePaneHoldingTheCursor pins that `f` acts on the pane
 // under the cursor and not on the other one.
 func TestFollowKeyTogglesOnlyThePaneHoldingTheCursor(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Log = []string{"one"}
 	model.Focus = FocusLogs
 	model.key("follow")
@@ -2899,7 +2843,7 @@ func TestFollowKeyTogglesOnlyThePaneHoldingTheCursor(t *testing.T) {
 // TestFollowIsBrightYellowAndThePlainCursorIsWhite pins the whole visible
 // difference between a pane that follows and one that does not.
 func TestFollowIsBrightYellowAndThePlainCursorIsWhite(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogNames = []string{"@liveness"}
 	model.LogName = "@liveness"
 	model.Log = []string{"older-row", "newest-row"} // oldest first
@@ -2937,7 +2881,7 @@ func TestFollowIsBrightYellowAndThePlainCursorIsWhite(t *testing.T) {
 // TestFollowDetailsMovesTheCursorToTheNewestRecordLine pins the mode on the
 // records pane: the newest line is the last one, and follow takes it.
 func TestFollowDetailsMovesTheCursorToTheNewestRecordLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -2961,7 +2905,7 @@ func TestFollowDetailsMovesTheCursorToTheNewestRecordLine(t *testing.T) {
 // different line. Appending alone would not prove it, because an index that does
 // not shift still lands on the same text.
 func TestANewRecordLeavesTheRecordsCursorOnItsLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -2980,35 +2924,25 @@ func TestANewRecordLeavesTheRecordsCursorOnItsLine(t *testing.T) {
 	}
 }
 
-// TestANewJobAboveTheSelectionLeavesTheTreeCursorOnItsNode pins the tree half:
-// the cursor is held by the node, not by the row index.
-func TestANewJobAboveTheSelectionLeavesTheTreeCursorOnItsNode(t *testing.T) {
-	model := treeModel()
+// TestANewJobAboveTheSelectionLeavesTheJobCursorOnItsKey pins the list half:
+// the cursor is held by the job key, not by the row index.
+func TestANewJobAboveTheSelectionLeavesTheJobCursorOnItsKey(t *testing.T) {
+	model := jobModel()
 	render := func() []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	render()
-	want := "blesbok:job-1"
-	for at := range model.entries {
-		if model.entries[at].id == want {
-			model.Selected = at
-		}
-	}
+	want := model.entries[0].key
+	model.Selected = 0
 	model.Rows = append([]Row{{
-		Key: "job-0", Verdict: "working", Idle: "0s", State: "thinking",
-		Children: []Node{{
-			ID: "hartebeest:job-0", Producer: ProducerHartebeest, Label: "Hartebeest  o/p#0",
-			Children: []Node{{
-				ID: "blesbok:job-0", Producer: ProducerBlesbok, Label: "Blesbok  thinking · working",
-			}},
-		}},
+		Key: "job-0", Verdict: "working", Idle: "0s", Step: "api-checked-2",
 	}}, model.Rows...)
 	render()
 	if model.Selected < 0 || model.Selected >= len(model.entries) {
-		t.Fatalf("tree cursor is out of range: %d of %d", model.Selected, len(model.entries))
+		t.Fatalf("job cursor is out of range: %d of %d", model.Selected, len(model.entries))
 	}
-	if got := model.entries[model.Selected].id; got != want {
-		t.Fatalf("tree cursor is on %q, want %q", got, want)
+	if got := model.entries[model.Selected].key; got != want {
+		t.Fatalf("job cursor is on %q, want %q", got, want)
 	}
 }
 
@@ -3040,7 +2974,7 @@ func TestSelectionDetailsAreAnchoredByTextNotIndex(t *testing.T) {
 // TestFollowOnTheRecordsPaneIsBrightYellow pins the records half of the colour:
 // a following records cursor is black on bright yellow, not black on white.
 func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{Whole: []string{"alpha", "beta"}}
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -3084,7 +3018,7 @@ func historyRecord() Record {
 // heading. Pressing f on it must keep the cursor there, not carry it to the
 // bottom of the table, which is the oldest entry.
 func TestFollowStayOnTheNewestHistoryEntry(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = historyRecord()
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -3115,7 +3049,7 @@ func TestFollowStayOnTheNewestHistoryEntry(t *testing.T) {
 // TestFollowTakesANewHistoryEntryAtTheTop pins the follow itself on a history: a
 // new instance lands at the top of the table, and the cursor goes with it.
 func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = historyRecord()
 	model.Focus = FocusDetails
 	render := func() []string {
@@ -3160,7 +3094,7 @@ func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
 // nothing is not offered, so its absence is the signal that the cursor is not on
 // the newest entry.
 func TestFollowIsOfferedOnlyOnTheNewestRow(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = historyRecord()
 	model.Focus = FocusDetails
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
@@ -3245,7 +3179,7 @@ func historyLogPane() []string {
 // the top rows of a history log are its identity banner, not activity, so the
 // newest line is below them. Asking for follow on the banner must take it.
 func TestFollowFromTheIdentityBannerTakesTheNewestActivity(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "history/i-1.log"
 	model.Log = historyLogPane()
 	model.Focus = FocusLogs
@@ -3271,7 +3205,7 @@ func TestFollowFromTheIdentityBannerTakesTheNewestActivity(t *testing.T) {
 // TestFollowTakesANewActivityRowBelowTheBanner pins the follow itself: a new line
 // lands under the banner, and the cursor goes with it.
 func TestFollowTakesANewActivityRowBelowTheBanner(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.LogName = "history/i-1.log"
 	model.Log = historyLogPane()
 	model.Focus = FocusLogs
@@ -3291,10 +3225,10 @@ func TestFollowTakesANewActivityRowBelowTheBanner(t *testing.T) {
 	}
 }
 
-// Remove is offered only on the top-level line of a succeeded issue, and only
-// while the tree holds the cursor.
+// Remove is offered only on a succeeded job line, and only while the job list
+// holds the cursor.
 func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows[0].Verdict = "succeeded"
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !model.CanRemove() {
@@ -3304,18 +3238,11 @@ func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
 		t.Fatalf("hint = %q, want the remove and refresh bindings", hint)
 	}
 
-	// A producer line is not the issue line.
-	model.Selected = 1
-	if model.CanRemove() {
-		t.Fatal("a producer line offered remove")
-	}
-
-	model.Selected = 0
 	model.Focus = FocusLogs
 	if model.CanRemove() {
 		t.Fatal("another pane offered remove")
 	}
-	model.Focus = FocusTree
+	model.Focus = FocusJobs
 	model.Rows[0].Verdict = "working"
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if model.CanRemove() {
@@ -3329,7 +3256,7 @@ func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
 // Removing requires the y/n confirmation; declining leaves the callback
 // untouched, and a failure is reported rather than counted as a removal.
 func TestRemoveRequiresConfirmation(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows[0].Verdict = "succeeded"
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	called := ""
@@ -3383,10 +3310,10 @@ func TestRemoveRequiresConfirmation(t *testing.T) {
 // Queued and failed are Eland route statuses: they are not live instances and
 // must not be counted as such, but they remain visible on the board.
 func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "queue-1", Verdict: "queued", Idle: "-", State: "pending"},
-		Row{Key: "queue-2", Verdict: "failed", Idle: "-", State: "failed"})
+		Row{Key: "queue-1", Verdict: "queued", Idle: "-", Step: "queued-1"},
+		Row{Key: "queue-2", Verdict: "failed", Idle: "-", Step: "failed-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 queued", "1 failed"} {
 		if !strings.Contains(tally, want) {
@@ -3404,9 +3331,9 @@ func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 // A blocked route is parked on a lease, not live. It has its own informational
 // status and is not counted as a live instance.
 func TestBlockedIsAParkedStatusNotLive(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", State: "pull-request"})
+		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", Step: "pull-request-1"})
 	tally := model.tally()
 	for _, want := range []string{"1 live", "1 blocked"} {
 		if !strings.Contains(tally, want) {
@@ -3423,7 +3350,7 @@ func TestBlockedIsAParkedStatusNotLive(t *testing.T) {
 
 // A blocked job says why it is blocked; it must never be described as suspended.
 func TestDescriptionExplainsWhyABlockedJobIsParked(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	model.Records = Record{
 		Whole:   []string{"verdict   blocked (lease: acquire [build:global])", "leaf      proj/00/00/00/01/proj-00000001"},
 		Blocked: "The route stopped at pull-request-1 (agent-delivery) waiting for a lease: build:global held by hartebeest.",

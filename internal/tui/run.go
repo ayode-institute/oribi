@@ -45,7 +45,7 @@ type Journal func(key, instance, callID string) []string
 //
 // It is called for the SELECTION only — once when the view starts, and again
 // whenever the selection moves. Filling it for every row would read every leaf
-// for a tree that shows one of them.
+// for a list that shows one of them.
 type Details func(key string) Record
 
 // Run owns the terminal until the user quits or the input closes.
@@ -88,8 +88,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	// Records already read, so returning to a job paints immediately instead of
 	// blanking the pane for the length of a read.
 	cached := map[string]Record{}
-	// Logs are cached per (job, producer): the log follows the selected line, so a
-	// move between producers on one job is a different log of the same instance.
+	// Logs are cached per (job, collection): the log follows the selected job,
+	// so moving between jobs is a different log of a different instance.
 	logCached := map[string][]string{}
 	logWanted := ""
 	logReads := make(chan logMsg, 1)
@@ -218,7 +218,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			model.Records, model.RecordKey = record, key
 			model.RecordAt = time.Now()
 		}
-		if len(model.Records.Whole) == 0 && len(model.Records.Blesbok) == 0 {
+		if len(model.Records.Whole) == 0 {
 			model.Records = pendingRecord()
 		}
 		if key == wanted {
@@ -570,14 +570,6 @@ func (m *Model) key(pressed string) bool {
 			// it here too: a reader who is reading logs should not have to leave
 			// the pane to choose another one.
 			m.moveLogChoice(delta)
-		case m.Focus == FocusTree:
-			m.setOpen(m.SelectedID(), delta > 0)
-		}
-	case "toggle":
-		// Space folds the line under the tree's cursor; the records and log
-		// panes have no tree node for it to act on.
-		if m.Focus == FocusTree {
-			m.fold(m.SelectedID())
 		}
 	case "follow":
 		// Follow is the records and log panes' own mode, and it is offered only on
@@ -736,8 +728,6 @@ func readKeys(input io.Reader, output chan<- string) {
 			output <- "no"
 		case '\t':
 			output <- "tab"
-		case ' ':
-			output <- "toggle"
 		case 'f', 'F':
 			output <- "follow"
 		}

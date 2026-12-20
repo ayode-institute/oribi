@@ -67,7 +67,7 @@ func (t *transitions) apply(state liveState, now time.Time) liveState {
 	instances := state.document.Instances
 	// scanLive appends the live links first, so the first Links entries are the
 	// ones the live index admitted. Only those may become transitioning rows: a
-	// job the tree still lists as suspended or finished has its own row.
+	// job the board still lists as suspended or finished has its own row.
 	liveCount := state.document.Links
 	if liveCount < 0 || liveCount > len(instances) {
 		liveCount = 0
@@ -85,7 +85,7 @@ func (t *transitions) apply(state liveState, now time.Time) liveState {
 	for _, instance := range instances {
 		present[instance.Key] = struct{}{}
 	}
-	// A job the tree lists again keeps its own row; memory never shadows it.
+	// A job the board lists again keeps its own row; memory never shadows it.
 	for key := range t.last {
 		if _, seen := present[key]; !seen {
 			continue
