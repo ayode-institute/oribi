@@ -249,6 +249,11 @@ walked. A refresh is one bounded read per listed leaf — `state/liveness.json`,
 newest `@state` row for a finished one — which is the cheapest read the state
 offers. Eland's active `_index/@pendingLeases` tickets are added as queued rows,
 so a launch waiting for a resource is visible before it ever appears in `_live`.
+The table is live-only: Eland moves a ticket's settled (`completed`/`abandoned`)
+history to `<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it
+from the table. A settled row that is still present during that transition is
+not shown, because its state is not active; an active `failed` ticket is shown
+with its ticket and last error.
 
 **A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
 with no live or finished row is drawn with its canonical workflow state
