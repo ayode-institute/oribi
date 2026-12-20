@@ -10,20 +10,22 @@
 // that never scrolls and is never used for body rows, split at the pane divider.
 // Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
 // gauges on the right; row 5 carries the process history beside the disk gauge;
-// row 6 the load history beside a blank; row 7 the tree column headings beside
+// row 6 the load history beside a blank; row 7 the job column headings beside
 // SELECTED DETAILS and SELECTION DETAILS; row 8 the verdict tally beside a blank.
 // The last row is the control legend. Host metrics are host-local, so they stay
 // live when the registry is stale or unreadable.
 //
-// The body has three columns: the live-instance tree on the left, the selected
-// instance's records over the log below them in the centre, and the details of
-// the centre selection on the right. When the records pane holds the cursor the
-// details describe the selected record line; when the log holds it they show the
-// complete selected log line and, for a tool call, the raw journal entry the
-// telemetry measured but does not carry. Tab reaches that column too; it has its
-// own visible cursor, scrolls to keep it in view with the arrow and page keys,
-// and draws a scrollbar when its text is taller than the body. Nothing here is
-// decorated with data it did not read.
+// The body has three columns: one line per live instance on the left, that
+// instance's whole record over one collection of its log in the centre, and the
+// details of the centre selection on the right. A job is one line and is never
+// expanded: the record pane already carries every producer's record for the
+// selected job, so there is no second level to open. When the records pane holds
+// the cursor the details describe the selected record line; when the log holds
+// it they show the complete selected log line and, for a tool call, the raw
+// journal entry the telemetry measured but does not carry. Tab reaches that
+// column too; it has its own visible cursor, scrolls to keep it in view with the
+// arrow and page keys, and draws a scrollbar when its text is taller than the
+// body. Nothing here is decorated with data it did not read.
 package tui
 
 import (
@@ -38,7 +40,7 @@ import (
 
 const (
 	// MinimumWidth is the narrowest screen this view renders. At this width the
-	// tree keeps its 70-column floor and the centre and details columns share
+	// job list keeps its 70-column floor and the centre and details columns share
 	// what is left.
 	MinimumWidth = 143
 	// MinimumHeight keeps enough body rows below the fixed header band.
@@ -68,7 +70,7 @@ const (
 	wallWidth   = 9
 	keyFloor    = 10
 
-	minTreeWidth = 70
+	minJobsWidth = 70
 )
 
 const (
@@ -105,9 +107,10 @@ const unavailableText = "Unavailable"
 // is not a placeholder for a read: a read leaves the previous rows alone.
 const noRowsText = "(no rows)"
 
-// Focus values name the pane holding the cursor.
+// Focus values name the pane holding the cursor. FocusJobs is the left pane:
+// the one-line-per-job list.
 const (
-	FocusTree = iota
+	FocusJobs = iota
 	FocusDetails
 	FocusLogs
 	FocusSelection
@@ -208,20 +211,14 @@ func (m *Model) moveLogChoice(delta int) {
 	m.LogCursor, m.LogOffset = 0, 0
 }
 
-// Producer names one level of the job tree.
-const (
-	ProducerJob          = ""
-	ProducerHartebeest   = "hartebeest"
-	ProducerKlipspringer = "klipspringer"
-	ProducerBlesbok      = "blesbok"
-)
-
-// Record is one job's records, one per producer, plus the whole of them.
+// Record is one job's record: every producer's lines, gateway status first.
+//
+// The producers are not separate views: the record of a job already contains
+// what Hartebeest (the issue and route), Klipspringer (the session and process)
+// and Blesbok (the gateway status) recorded, so the pane that shows a job shows
+// all of it.
 type Record struct {
-	Whole        []string
-	Hartebeest   []string
-	Klipspringer []string
-	Blesbok      []string
+	Whole []string
 	// Collections are the leaf's collections, which the log pane's selector lists.
 	Collections []string
 	// RoleDescriptions is each role's recorded purpose, keyed by role name, read
@@ -266,25 +263,19 @@ type HistoryStat struct {
 	Err             string
 }
 
-// Row is one live instance: the job line the tree is rooted at.
+// Row is one live instance: the one line the board shows for it.
 type Row struct {
 	Key      string
-	Issue    string
 	Verdict  string
 	Workflow string
 	Idle     string
 	State    string
-	Agent    string
-	Step     string
 	// Instance is the current agent instance of the job, so the history block
 	// can tell whether a selected history row is the one still running.
 	Instance string
 	// Usage is what every agent log in the job measured, summed. Nil means the
 	// leaf or its journals could not be read, which is not the same as zero use.
 	Usage *JobUsage
-	// Children are the producers that recorded this job, outermost first:
-	// Hartebeest, then Klipspringer, then Blesbok.
-	Children []Node
 }
 
 // JobUsage is the measured use of every agent log in a job, summed. TotalTokens
@@ -306,23 +297,6 @@ type JobUsage struct {
 	Running       bool
 	CostUSD       *float64
 	CostEstimated bool
-}
-
-// Node is one producer's contribution to a job.
-//
-// A node states what that producer recorded about the instance; Detail carries
-// the lines a producer has that are too long for one, and Children are the
-// producers below it. A node with neither is a leaf.
-type Node struct {
-	// ID is stable for the job and the producer, so a fold survives a refresh.
-	ID string
-	// Producer names the level this node is: "hartebeest", "klipspringer" or
-	// "blesbok". Selecting the node selects that producer's record.
-	Producer string
-	// Label is the one line the tree shows for this producer.
-	Label string
-	// Children are the producers below it.
-	Children []Node
 }
 
 // AnalysisLine is one line of the progress analysis. Adverse marks a
@@ -380,8 +354,8 @@ type Model struct {
 	RemoveRequested bool
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
-	// lands on a top-level node and the records have been read again, so it is
-	// never a stale reading shown against another job.
+	// lands on a job and the records have been read again, so it is never a
+	// stale reading shown against another job.
 	analysis    []AnalysisLine
 	analysisKey string
 	analysisAt  time.Time
@@ -393,10 +367,10 @@ type Model struct {
 	HistoryStatPending  bool
 	// Selected is the index of the highlighted row.
 	Selected int
-	// TreeOffset and DetailOffset are the scroll positions of the tree and
+	// ListOffset and DetailOffset are the scroll positions of the job list and
 	// records panes. SelectionOffset is the first line shown in the selection
 	// details pane, and SelectionCursor the line its cursor is on.
-	TreeOffset      int
+	ListOffset      int
 	DetailOffset    int
 	SelectionOffset int
 	SelectionCursor int
@@ -443,17 +417,17 @@ type Model struct {
 	// resolves the line's source through it, so a history row can name the
 	// instance whose log the pane should read without re-reading the leaf.
 	details []wrappedLine
-	// Focus is the pane holding the cursor: the tree, the records, the log, or
-	// the selection details.
+	// Focus is the pane holding the cursor: the job list, the records, the log,
+	// or the selection details.
 	Focus int
 	// LogNames are the collections the selected leaf has, which the records
 	// pane's first row lists. LogName is the chosen one, held by name so moving
-	// through the tree does not change which log is being read.
+	// through the job list does not change which log is being read.
 	LogNames []string
 	LogName  string
 	// DetailLogs names the centre selection the details column follows: true
 	// for the log pane, false for the records pane. It survives focus moving to
-	// the tree, so the details keep describing the last centre selection.
+	// the job list, so the details keep describing the last centre selection.
 	DetailLogs bool
 	// Journal is the raw journal entry for the selected tool call. JournalFor
 	// names the call it belongs to and JournalPhase the phase it was read for,
@@ -474,11 +448,8 @@ type Model struct {
 	// logBody is how many log lines the last frame showed, so a cursor move can
 	// keep itself visible without a render.
 	logBody int
-	// Closed holds the node ids the user has folded. Everything starts open, so
-	// the tree answers the question it exists for before a key is pressed.
-	Closed map[string]bool
-	// entries is the flattened tree from the last frame, so a key acts on exactly
-	// what is on screen.
+	// entries is the one line per job from the last frame, so a key acts on
+	// exactly what is on screen.
 	entries []entry
 	// marks names the lines that changed at the last registry read, held until the
 	// next one.
@@ -487,48 +458,49 @@ type Model struct {
 
 // changeMarks is what moved at the last registry read.
 //
-// It is keyed by entity — a node's id, a detail line's label — not by screen row,
-// because a scroll, a fold or a resize moves rows without changing anything, and a
+// It is keyed by entity — a job's key, a detail line's label — not by screen row,
+// because a scroll or a resize moves rows without changing anything, and a
 // row-keyed diff would mark the whole pane every time the cursor moved.
 type changeMarks struct {
-	treeAt     time.Time
+	rowsAt     time.Time
 	detailAt   time.Time
-	tree       map[string]bool
+	rows       map[string]bool
 	detail     map[string]bool
-	prevTree   map[string]string
+	prevRows   map[string]string
 	prevDetail map[string]string
 }
 
 // trackChanges recomputes the marks when a new read has landed and leaves them
 // alone otherwise, so a mark persists until that line changes again rather than
-// until the next keypress, scroll or fold.
+// until the next keypress or scroll.
 //
-// The tree and the pane change on different cycles — the registry on its refresh,
-// the pane whenever its record lands — so each is tracked against its own read.
+// The job list and the pane change on different cycles — the registry on its
+// refresh, the pane whenever its record lands — so each is tracked against its
+// own read.
 func (m *Model) trackChanges(wrapped []wrappedLine) {
-	m.trackTree()
+	m.trackRows()
 	m.trackDetail(wrapped)
 }
 
-// trackTree marks the tree lines that moved at the last registry read.
-func (m *Model) trackTree() {
+// trackRows marks the job lines that moved at the last registry read.
+func (m *Model) trackRows() {
 	if m.ReadAt.IsZero() {
 		return
 	}
-	if !m.marks.treeAt.IsZero() && m.marks.treeAt.Equal(m.ReadAt) {
+	if !m.marks.rowsAt.IsZero() && m.marks.rowsAt.Equal(m.ReadAt) {
 		return
 	}
-	tree := make(map[string]string, len(m.entries))
+	rows := make(map[string]string, len(m.entries))
 	for _, visible := range m.entries {
-		tree[visible.id] = visible.content
+		rows[visible.key] = visible.text
 	}
-	if m.marks.treeAt.IsZero() {
+	if m.marks.rowsAt.IsZero() {
 		// The first read is not a change: marking it would bold the whole screen.
-		m.marks.tree = nil
+		m.marks.rows = nil
 	} else {
-		m.marks.tree = changedKeys(m.marks.prevTree, tree)
+		m.marks.rows = changedKeys(m.marks.prevRows, rows)
 	}
-	m.marks.prevTree, m.marks.treeAt = tree, m.ReadAt
+	m.marks.prevRows, m.marks.rowsAt = rows, m.ReadAt
 }
 
 // trackDetail marks the pane's sections that moved when its record last landed.
@@ -566,135 +538,40 @@ func changedKeys(before, now map[string]string) map[string]bool {
 	return changed
 }
 
-// entry is one visible line of the tree.
+// entry is one visible line of the board: one per job.
 type entry struct {
-	// id is the node a fold acts on; a detail line folds its owning producer.
-	id string
-	// key is the live instance the line belongs to.
-	key  string
+	// key is the live instance the line belongs to; it is also what a change is
+	// measured against, so a mark survives a cursor move or a rebuild.
+	key string
+	// text is the line's columns, without the leading status glyph.
 	text string
-	// content is the line without its fold marker, which is what a change is
-	// measured against: folding a node must not read as the node changing.
-	content string
-	// job marks the root line, which is laid out in columns rather than indented.
-	job bool
-	// status is the high-level status glyph on the root line: live, succeeded or
-	// suspended. A producer line leaves it empty and carries its width as blanks.
+	// status is the high-level status glyph: live, succeeded or suspended.
 	status string
-	depth  int
-	// producer is the level this line belongs to; empty on the job line, which
-	// shows the whole record.
-	producer string
 }
 
-// markerWidth is the room a fold marker takes on every tree line, so the columns
-// beneath a job line up with it.
-const markerWidth = 2
+// statusWidth is the leading status column: the glyph, a space, and the pad that
+// keeps the ST heading from running into WORKFLOW. Every body line carries it, so
+// the columns beneath the heading stay aligned.
+const statusWidth = 4
 
-// statusWidth is the leading status column: the glyph and one space. It is on
-// the root line only; a producer line leaves the column blank so the tree stays
-// aligned.
-const statusWidth = 2
-
-// foldMarker is the open or closed marker, and treeBlankMarker holds its place on a
-// line that cannot be folded.
-const (
-	foldOpen        = "▾ "
-	foldClosed      = "▸ "
-	treeBlankMarker = "  "
-)
-
-func foldMarker(open bool) string {
-	if open {
-		return foldOpen
-	}
-	return foldClosed
-}
-
-// nodeOpen reports whether a node is expanded.
-func (m *Model) nodeOpen(id string) bool { return !m.Closed[id] }
-
-// fold toggles one node.
-func (m *Model) fold(id string) {
-	if id == "" {
-		return
-	}
-	if m.Closed == nil {
-		m.Closed = map[string]bool{}
-	}
-	m.Closed[id] = !m.Closed[id]
-}
-
-// setOpen opens or closes one node.
-func (m *Model) setOpen(id string, open bool) {
-	if id == "" {
-		return
-	}
-	if m.Closed == nil {
-		m.Closed = map[string]bool{}
-	}
-	m.Closed[id] = !open
-}
-
-// flatten turns the tree into the visible lines, honouring every fold.
+// flatten turns the rows into the visible lines. A job is one line: there is
+// nothing below it to open, because its record pane carries every producer.
 func (m *Model) flatten(left int, now time.Time) []entry {
-	var out []entry
+	out := make([]entry, 0, len(m.Rows))
 	for _, row := range m.Rows {
-		marker := treeBlankMarker
-		if len(row.Children) > 0 {
-			marker = foldMarker(m.nodeOpen(row.Key))
-		}
-		content := columns(row, left-statusWidth-markerWidth, now)
 		status := workflowGlyph(rowWorkflow(row))
 		if row.Workflow == "" {
 			status = statusGlyph(row.Verdict)
 		}
-		out = append(out, entry{id: row.Key, key: row.Key, status: status,
-			text: marker + content, content: content, job: true})
-		if !m.nodeOpen(row.Key) {
-			continue
-		}
-		out = appendNodes(out, row.Children, 1, row.Key, m)
+		out = append(out, entry{key: row.Key, status: status,
+			text: columns(row, left-statusWidth, now)})
 	}
 	return out
 }
 
-func appendNodes(out []entry, nodes []Node, depth int, key string, m *Model) []entry {
-	// A node sits one level below its owner: depth 1 is the first producer under the
-	// job line, and its marker starts where the job's label does.
-	indent := strings.Repeat("  ", depth)
-	for _, node := range nodes {
-		hasBody := len(node.Children) > 0
-		open := m.nodeOpen(node.ID)
-		marker := ""
-		switch {
-		case !hasBody:
-			marker = treeBlankMarker
-		default:
-			marker = foldMarker(open)
-		}
-		out = append(out, entry{id: node.ID, key: key, depth: depth, producer: node.Producer,
-			text: indent + marker + node.Label, content: node.Label})
-		if !open {
-			continue
-		}
-		out = appendNodes(out, node.Children, depth+1, key, m)
-	}
-	return out
-}
-
-// detailsHeading names what the pane is showing, so a reader knows which level
-// the lines came from without looking back at the tree.
+// detailsHeading names what the pane is showing.
 func (m *Model) detailsHeading() string {
 	heading := "SELECTED DETAILS"
-	switch m.selectedProducer() {
-	case ProducerHartebeest:
-		heading = "HARTEBEEST DETAILS"
-	case ProducerKlipspringer:
-		heading = "KLIPSPRINGER DETAILS"
-	case ProducerBlesbok:
-		heading = "BLESBOK DETAILS"
-	}
 	if m.RecordPending {
 		// The lines below are the previous read. Say that, and say whose they are when
 		// they are another job's: a record that is a second old is fine, one that is
@@ -710,41 +587,15 @@ func (m *Model) detailsHeading() string {
 
 // paneLines is the record the details pane shows for the selected line.
 //
-// The verdict and state belong to the job, not to one producer, so every view
-// leads with the gateway's status block. The selected producer's own record
-// follows; selecting the job line shows all three, because the job is the whole
-// of them.
+// Every line is a job, so the pane shows the whole record: the gateway's status
+// block first, then the route's issue, the session's role and step, and the
+// instance history. That is the information the job's former producer lines
+// carried, in the row's own writers' words.
 func (m *Model) paneLines() []string {
 	if len(m.Rows) == 0 {
 		return nil
 	}
-	switch m.selectedProducer() {
-	case ProducerHartebeest:
-		return afterStatus(m.Records.Blesbok, m.Records.Hartebeest)
-	case ProducerKlipspringer:
-		return afterStatus(m.Records.Blesbok, m.Records.Klipspringer)
-	case ProducerBlesbok:
-		return m.Records.Blesbok
-	}
 	return m.Records.Whole
-}
-
-// afterStatus leads one producer's record with the gateway status block, which
-// is the status of the job they all serve. The producer's record is not altered:
-// the returned slice is its own, so appending cannot overwrite either input.
-func afterStatus(status, record []string) []string {
-	lines := make([]string, 0, len(status)+len(record))
-	lines = append(lines, status...)
-	lines = append(lines, record...)
-	return lines
-}
-
-// selectedProducer names the level of the selected line, or "" for the job line.
-func (m *Model) selectedProducer() string {
-	if m.Selected < 0 || m.Selected >= len(m.entries) {
-		return ProducerJob
-	}
-	return m.entries[m.Selected].producer
 }
 
 // descriptionAt renders one row of the description column: the wrapped
@@ -808,7 +659,7 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 // analysisShown reports whether the details column is showing the analysis for
 // the selected job.
 func (m *Model) analysisShown() bool {
-	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() && m.Focus == FocusTree
+	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() && m.Focus == FocusJobs
 }
 
 // analysisColumn wraps the progress analysis into the details column. The
@@ -851,22 +702,14 @@ func wrapAnalysis(text string, width int) []string {
 }
 
 // syncAnalysis keeps the details column showing the selected job's progress. It
-// recomputes when the cursor is on a top-level node — the tree line that names a
-// job — and the records have been read again since. A record line under a job
-// keeps the analysis that job already has; another job's record line clears it,
-// because an analysis must never describe a job it was not computed for.
+// recomputes when the cursor lands on a job and the records have been read again
+// since, so an analysis is never a stale reading shown against another job.
 func (m *Model) syncAnalysis() {
 	if len(m.entries) == 0 || m.Analyse == nil {
 		m.analysis, m.analysisKey, m.analysisAt = nil, "", time.Time{}
 		return
 	}
 	entry := m.entries[m.Selected]
-	if !entry.job {
-		if entry.key != m.analysisKey {
-			m.analysis, m.analysisKey, m.analysisAt = nil, "", time.Time{}
-		}
-		return
-	}
 	if entry.key == m.analysisKey && m.ReadAt.Equal(m.analysisAt) {
 		return
 	}
@@ -1456,7 +1299,7 @@ func (m *Model) focusName() string {
 	case FocusSelection:
 		return "selection"
 	}
-	return "tree"
+	return "jobs"
 }
 
 // jq's palette, so a log line reads the way `jq -C` colours the same fields:
@@ -1811,7 +1654,7 @@ func bar(text string, width int, colour bool) string {
 
 // logStrip is the records pane's first row: the leaf's collections, with the one
 // being shown marked. Moving the cursor along this row changes the log, so the log
-// is chosen here rather than below, and does not follow the tree line.
+// is chosen here rather than below, and does not follow the selected job.
 func (m *Model) logStrip(width int, colour bool) string {
 	const label = "LOGS "
 	names := m.LogNames
@@ -1898,9 +1741,6 @@ func (m *Model) logHeading(width int) string {
 	}
 	return "──" + label + strings.Repeat("─", fill)
 }
-
-// SelectedProducer names the level of the selected line, or "" for the job line.
-func (m *Model) SelectedProducer() string { return m.selectedProducer() }
 
 // moveDetailCursor moves the pane's cursor by delta wrapped lines and scrolls to
 // keep it visible, so the highlight never leaves the screen while the pane has
@@ -2366,14 +2206,6 @@ func indexOfLineNear(lines []string, want string, near int) int {
 	return best
 }
 
-// SelectedID returns the node a fold would act on.
-func (m *Model) SelectedID() string {
-	if m.Selected < 0 || m.Selected >= len(m.entries) {
-		return ""
-	}
-	return m.entries[m.Selected].id
-}
-
 func style(text, escape string, enabled bool) string {
 	if !enabled || escape == "" {
 		return text
@@ -2564,23 +2396,17 @@ func titleBarRow(cells []string, colour bool) string {
 }
 
 // columnWidths splits the screen into its three columns. At a width that fits
-// them, each is a third; below that the tree keeps its minimum and the centre
+// them, each is a third; below that the job list keeps its minimum and the centre
 // and details share the rest. Two " | " dividers separate the columns.
 func columnWidths(width int) (left, center, right int) {
 	usable := width - 6
 	left = usable / 3
-	if left < minTreeWidth {
-		left = minTreeWidth
+	if left < minJobsWidth {
+		left = minJobsWidth
 	}
 	center = (width - left - 6) / 2
 	right = width - left - 6 - center
 	return left, center, right
-}
-
-// treeWidth is the left column's width, kept for callers that only need it.
-func treeWidth(width int) int {
-	left, _, _ := columnWidths(width)
-	return left
 }
 
 // titleText renders the view title, plus the style that marks stale data.
@@ -2655,7 +2481,7 @@ func keyWidth(left int) int {
 	return width
 }
 
-// columnHeading is the tree's heading row, aligned with the body columns.
+// columnHeading is the job list's heading row, aligned with the body columns.
 func columnHeading(left int) string {
 	heading := line("WORKFLOW", verdictWidth) + " " + line("IDLE", idleWidth) + " " +
 		line("STATE", stateWidth) + " " + line(textwidth.PadLeft("TTOK", ttokWidth), ttokWidth) + " " +
@@ -2668,7 +2494,7 @@ func columnHeading(left int) string {
 	return heading + line("KEY", keyWidth(left))
 }
 
-// columns renders one body row in the tree.
+// columns renders one job line.
 //
 // An absent idle or state reads as a dash, exactly as the console view prints
 // it, so the two views never describe the same instance differently. The
@@ -2822,7 +2648,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		// of the band rather than under the filesystem gauges.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
 		titleBarRow([]string{
-			line("ST", statusWidth) + strings.Repeat(" ", markerWidth) + columnHeading(left-statusWidth-markerWidth),
+			line("ST", statusWidth) + columnHeading(left-statusWidth),
 			line(m.detailsHeading(), center),
 			line("SELECTION DETAILS", right),
 		}, colour),
@@ -2873,12 +2699,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if detailRows < 1 {
 		detailRows = 1
 	}
-	// Keep the tree cursor on the node it is on. The rows are rebuilt every frame,
-	// and a job that appeared above the selection would otherwise take the index
-	// and move the cursor to a different line.
-	selectedID := m.SelectedID()
+	// Keep the cursor on the job it is on. The rows are rebuilt every frame, and a
+	// job that appeared above the selection would otherwise take the index and
+	// move the cursor to a different line.
+	selectedKey := m.selectedEntryKey()
 	m.entries = m.flatten(left, now)
-	m.restoreSelected(selectedID)
+	m.restoreSelected(selectedKey)
 	// The records pane's first row is the log strip, so its record lines have one
 	// row fewer than the pane.
 	m.paneRows = detailRows - 1
@@ -2981,11 +2807,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		barStart, barSize = scrollThumb(m.paneRows, m.detailLines, m.DetailOffset)
 	}
 	for index := 0; index < rows; index++ {
-		// The tree spans the whole left column, whatever the right side is doing:
-		// the log pane's rows must not blank the tree beside them.
-		position := m.TreeOffset + index
-		tree := line("", left)
-		extraTree := false
+		// The job list spans the whole left column, whatever the right side is
+		// doing: the log pane's rows must not blank it beside them.
+		position := m.ListOffset + index
+		jobLine := line("", left)
+		extraRow := false
 		if position < len(m.entries) {
 			visible := m.entries[position]
 			prefix := line(visible.status, statusWidth)
@@ -3004,30 +2830,30 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				if displayWidth(content) >= available {
 					content = line(content, available)
 					rest = content + "]"
-					extraTree = true
+					extraRow = true
 				} else {
 					rest = line(content+"]", available)
 				}
 			}
 			switch {
 			// Exactly one pane shows the cursor: the one with focus.
-			case position == m.Selected && m.Focus == FocusTree:
+			case position == m.Selected && m.Focus == FocusJobs:
 				// One surface: the status cell is inside the cursor row too.
-				tree = style(prefix+rest, selectStyle, colour)
+				jobLine = style(prefix+rest, selectStyle, colour)
 			case position == m.Selected:
 				// The bracketed selection stays bright white while the cursor is
 				// in another pane.
-				tree = style(prefix+rest, selectionStyle, colour)
-			case visible.job && m.Focus == FocusTree:
+				jobLine = style(prefix+rest, selectionStyle, colour)
+			case m.Focus == FocusJobs:
 				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
-				if m.marks.tree[visible.id] {
+				if m.marks.rows[visible.key] {
 					escape = boldStyle + escape
 				}
-				tree = style(prefix, statusStyle(visible.status), colour) + style(rest, escape, colour)
-			case m.marks.tree[visible.id]:
-				tree = style(prefix, statusStyle(visible.status), colour) + style(rest, boldStyle, colour)
+				jobLine = style(prefix, statusStyle(visible.status), colour) + style(rest, escape, colour)
+			case m.marks.rows[visible.key]:
+				jobLine = style(prefix, statusStyle(visible.status), colour) + style(rest, boldStyle, colour)
 			default:
-				tree = style(prefix, statusStyle(visible.status), colour) + rest
+				jobLine = style(prefix, statusStyle(visible.status), colour) + rest
 			}
 		}
 
@@ -3113,7 +2939,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			rightText = selection[at]
 		}
 		divider := " | "
-		if extraTree {
+		if extraRow {
 			divider = "| "
 		}
 		rightCell := line(rightText, selectionWidth)
@@ -3131,7 +2957,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		if selectionScrollbar {
 			rightCell += scrollbarCell(index, selectionBarStart, selectionBarSize)
 		}
-		lines = append(lines, tree+divider+centerText+" | "+rightCell)
+		lines = append(lines, jobLine+divider+centerText+" | "+rightCell)
 	}
 
 	lines = append(lines, line(m.hintBar(), width))
@@ -3139,9 +2965,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 }
 
 // hintBar says what the keys do where the cursor is. Every pane moves and pages;
-// only the tree folds, only the log strip chooses a collection, and only the
-// records pane's first row does. The two legends are not keys, so they stay
-// wherever the cursor is.
+// only the log strip chooses a collection, and only the records pane's first row
+// does. The two legends are not keys, so they stay wherever the cursor is.
 func (m *Model) hintBar() string {
 	if m.RemovePrompt != "" {
 		return "remove _succeeded/" + m.RemovePrompt + "? y/n · q quit"
@@ -3180,32 +3005,10 @@ func (m *Model) hintBar() string {
 	case FocusSelection:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details" + refresh + notice
 	}
-	return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs" + refresh + notice
+	return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · Tab→logs" + refresh + notice
 }
 
-// selectedBlock finds the job line that owns the selected entry and the last
-// producer line below it. The tree window keeps that whole block visible: a
-// producer is meaningful only under its job and the producers above it, and a
-// selected job should not lose its Hartebeest line below the window.
-func (m *Model) selectedBlock() (root, end int) {
-	if m.Selected < 0 || m.Selected >= len(m.entries) {
-		return m.Selected, m.Selected
-	}
-	root = m.Selected
-	for root > 0 && !m.entries[root].job {
-		root--
-	}
-	if !m.entries[root].job {
-		root = m.Selected
-	}
-	end = root
-	for end+1 < len(m.entries) && !m.entries[end+1].job {
-		end++
-	}
-	return root, end
-}
-
-// reconcile keeps the selection and the tree scroll inside the visible window.
+// reconcile keeps the selection and the job list scroll inside the visible window.
 // strippedLines is lines with every escape sequence removed, so the selection
 // column can be anchored on what it says rather than on how it is coloured.
 func strippedLines(lines []string) []string {
@@ -3235,14 +3038,14 @@ func indexInStripped(lines []string, want string, near int) int {
 	return best
 }
 
-// restoreSelected puts the tree cursor back on id after the rows were rebuilt.
-// A node the new rows no longer carry leaves the cursor to reconcile's clamp.
-func (m *Model) restoreSelected(id string) {
-	if id == "" {
+// restoreSelected puts the cursor back on key after the rows were rebuilt. A job
+// the new rows no longer carry leaves the cursor to reconcile's clamp.
+func (m *Model) restoreSelected(key string) {
+	if key == "" {
 		return
 	}
 	for at := range m.entries {
-		if m.entries[at].id == id {
+		if m.entries[at].key == key {
 			m.Selected = at
 			return
 		}
@@ -3268,7 +3071,7 @@ func (m *Model) logCursorStyle() string {
 
 func (m *Model) reconcile(rows int) {
 	if len(m.entries) == 0 {
-		m.Selected, m.TreeOffset = 0, 0
+		m.Selected, m.ListOffset = 0, 0
 		return
 	}
 	if m.Selected >= len(m.entries) {
@@ -3277,24 +3080,14 @@ func (m *Model) reconcile(rows int) {
 	if m.Selected < 0 {
 		m.Selected = 0
 	}
-	if m.Selected < m.TreeOffset {
-		m.TreeOffset = m.Selected
+	if m.Selected < m.ListOffset {
+		m.ListOffset = m.Selected
 	}
-	if m.Selected >= m.TreeOffset+rows {
-		m.TreeOffset = m.Selected - rows + 1
+	if m.Selected >= m.ListOffset+rows {
+		m.ListOffset = m.Selected - rows + 1
 	}
-	// Keep the selected job's whole producer block in the window. The selected
-	// row alone is not enough: a producer above the window loses its Hartebeest
-	// parent, and a selected job at the bottom loses the Hartebeest line below.
-	root, end := m.selectedBlock()
-	if root < m.TreeOffset {
-		m.TreeOffset = root
-	}
-	if end >= m.TreeOffset+rows {
-		m.TreeOffset = end - rows + 1
-	}
-	if m.TreeOffset < 0 {
-		m.TreeOffset = 0
+	if m.ListOffset < 0 {
+		m.ListOffset = 0
 	}
 	m.syncAnalysis()
 }
@@ -3302,30 +3095,36 @@ func (m *Model) reconcile(rows int) {
 // SelectedKey returns the live instance the selected line belongs to, or "".
 func (m *Model) SelectedKey() string { return m.selectedKey() }
 
-// CanRemove reports whether the tree cursor is on a successfully completed job
-// line. Removal is an acknowledgement of a completed issue, so it is offered
-// nowhere else: not on a producer line, not in another pane, and not on a live
-// or parked issue.
+// CanRemove reports whether the job-list cursor is on a successfully completed
+// job. Removal is an acknowledgement of a completed issue, so it is offered
+// nowhere else: not in another pane, and not on a live or parked issue.
 func (m *Model) CanRemove() bool {
-	if m.Focus != FocusTree || m.Selected < 0 || m.Selected >= len(m.entries) {
+	if m.Focus != FocusJobs || m.Selected < 0 || m.Selected >= len(m.entries) {
 		return false
 	}
-	entry := m.entries[m.Selected]
-	if !entry.job {
-		return false
-	}
+	key := m.entries[m.Selected].key
 	for _, row := range m.Rows {
-		if row.Key == entry.key {
+		if row.Key == key {
 			return row.Verdict == "succeeded"
 		}
 	}
 	return false
 }
 
-// selectedKey resolves the selection against the last frame's tree, falling back
-// to the first row when there is no tree yet.
+// selectedEntryKey is the key of the selected line in the last frame, or "" when
+// there is no frame yet. The cursor is restored by it; selectedKey adds the
+// first-row fallback a record read needs before the first frame.
+func (m *Model) selectedEntryKey() string {
+	if m.Selected >= 0 && m.Selected < len(m.entries) {
+		return m.entries[m.Selected].key
+	}
+	return ""
+}
+
+// selectedKey resolves the selection against the last frame's rows, falling back
+// to the first row when there is no frame yet.
 //
-// The fallback matters on the first frame: the tree has not been flattened, so
+// The fallback matters on the first frame: the rows have not been laid out, so
 // the record read for the selection has nowhere to attach without it.
 func (m *Model) selectedKey() string {
 	if m.Selected >= 0 && m.Selected < len(m.entries) {

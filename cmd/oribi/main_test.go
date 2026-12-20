@@ -27,10 +27,15 @@ func TestRecordsCallbackSeesEveryRefresh(t *testing.T) {
 	if record := details("job"); len(record.Whole) != 0 {
 		t.Fatalf("an empty state must yield no record, got %+v", record)
 	}
-	current = liveState{instances: map[string]render.Instance{"job": {Key: "job", Error: "boom"}}}
+	current = liveState{instances: map[string]render.Instance{"job": {Key: "job", Issue: "o/p#9", Error: "boom"}}}
 	record := details("job")
-	if len(record.Whole) != 1 || record.Whole[0] != "unreadable: boom" {
+	if len(record.Whole) == 0 || record.Whole[0] != "unreadable: boom" {
 		t.Fatalf("the callback must see the refreshed state, got %+v", record.Whole)
+	}
+	// A row whose leaf is absent still carries the facts its own instance
+	// recorded, so the one-line board does not lose the issue it serves.
+	if !strings.Contains(strings.Join(record.Whole, "\n"), "issue     o/p#9") {
+		t.Fatalf("a leaf-less row lost its issue: %+v", record.Whole)
 	}
 }
 
@@ -390,6 +395,52 @@ func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
 	for _, line := range record.Whole[history+1:] {
 		if !strings.HasPrefix(line, "          ") {
 			t.Fatalf("history must end the whole record, got %q after the header", line)
+		}
+	}
+}
+
+// A synthetic queue row has no leaf at all. Its record still names the issue
+// the row serves and the ticket it waits on, so the one-line board keeps what
+// the old Hartebeest line said.
+func TestLeafLessQueueRowKeepsItsIssueAndTicket(t *testing.T) {
+	key := "queue-7"
+	state := liveState{instances: map[string]render.Instance{key: {
+		Key: key, Issue: "o/p#9", Verdict: "unmeasured", State: "waiting-for-lease", Idle: "-",
+		Queue: &records.PendingLease{Ticket: 7, State: records.PendingLeaseWaitingForLease},
+	}}}
+	joined := strings.Join(state.recordsOf(key).Whole, "\n")
+	for _, want := range []string{"issue     o/p#9", "queue     ticket 7 waiting-for-lease"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("a leaf-less queue row lost %q:\n%s", want, joined)
+		}
+	}
+}
+
+// The board is one line per job, so the record pane carries the facts the old
+// producer lines named: the issue, the session's role and step, and the
+// gateway's verdict, state and idle time.
+func TestWholeRecordCarriesEveryProducerFact(t *testing.T) {
+	leaf := &registry.Leaf{Path: t.TempDir()}
+	writeCollection(t, leaf.Path, "@session",
+		`{"v":1,"ts":"2026-12-08T15:00:00Z","kind":"ready","instance":"inst-1","agent":"fixer","step":"fixing-1"}`)
+	key := "proj-00000001"
+	state := liveState{
+		leaves: map[string]*registry.Leaf{key: leaf},
+		instances: map[string]render.Instance{key: {
+			Key: key, Instance: "inst-1", Verdict: "working", Reason: "verdict-working",
+			Issue: "proj#1", Agent: "fixer", Step: "fixing-1", State: "tool_input", Idle: "5s",
+		}},
+	}
+	joined := strings.Join(state.recordsOf(key).Whole, "\n")
+	for _, want := range []string{
+		"issue     proj#1",
+		"role      fixer",
+		"step      fixing-1",
+		"verdict   working (verdict-working)",
+		"state     tool_input · idle 5s",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("whole record lost %q:\n%s", want, joined)
 		}
 	}
 }

@@ -32,7 +32,7 @@ index link; it unlinks exactly that entry and writes nothing else.
 - [Install](#install)
 - [Commands](#commands)
 - [The interactive view](#the-interactive-view)
-- [The job tree](#the-job-tree)
+- [The job line](#the-job-line)
 - [The liveness decision](#the-liveness-decision)
 - [What was done to help](#what-was-done-to-help)
 - [What a turn ended as](#what-a-turn-ended-as)
@@ -290,13 +290,13 @@ The legacy token that was mapped is shown as `legacy <token>`.
 
 A refusal is printed in full, never folded into a column.
 
-The reader offers one mutation: with the tree cursor on a **successfully
+The reader offers one mutation: with the job-list cursor on a **successfully
 completed** job line, `r` asks `remove _succeeded/<key>? y/n`. `y` unlinks
 exactly that entry from `_succeeded`; `n` cancels. Nothing else is touched — the
 leaf, `_live`, `_suspended` and every other index entry stay where they are. The
-option is not offered on a producer line, in another pane, or on a live,
-stalled, suspended or unfinished issue; there `r` keeps its usual refresh
-meaning, and `R` always refreshes.
+option is not offered in another pane, or on a live, stalled, suspended or
+unfinished issue; there `r` keeps its usual refresh meaning, and `R` always
+refreshes.
 
 ### `oribi show` — one issue's leaf
 
@@ -439,41 +439,43 @@ legacy leaves that still carry `@liveness`/`@supervision`.
 
 `--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
 band** that never scrolls, the live instances below it, and the selected
-instance's record beside them. The body has **three columns**: the tree on the
-left, the selected instance's records over its chosen log in the centre, and a
-details column on the right that follows the centre cursor.
+instance's record beside them. The body has **three columns**: the job list on
+the left, the selected instance's whole record over its chosen log in the centre,
+and a details column on the right that follows the centre cursor. A job is
+**one line**, never a tree: the record pane carries every producer's record for
+the selected job, so there is nothing to expand.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC
-CPU     [warming up                                                  ] | /       [ 39.4% ████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
-Memory  [ 24.8% █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /home   [ 62.2% ████████████████████████████████████████████░░░░░░░░░░░░|░░░░░░|░░░░░░]
-Swap    [ 62.6% █████████████████████████████████░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 54.8% ██████████████████████████████████████░░░░░░░░░░░░░░░░░░|░░░░░░|░░░░░░]
-Processes 358/1000 (5s)   [·········································▃] | Disk    [Unavailable                                                                  ]
-Load 4.1/3.7/3.3 /16 (5s) [·········································▂] | Disk unavailable          [···························································]
-Net KB/s unavailable      [··········································] | 13 live · 3 working · 6 stalled · 2 dead · 2 unmeasured
-ST  WORKFLOW    IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTED DETAILS                           | SELECTION DETAILS
-▶[▾ active      5s      tool_input       0     0        - …ok-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane
-    ▾ Hartebeest  ayode-institute/blesbok#2                            | verdict   working (verdict-working)      █ | focused, Left and Right choose the
-      ▾ Klipspringer  implementer · step-2                             | state     tool_input · idle 5s           █ | collection the log pane below shows; the
-          Blesbok  tool_input · working · idle 5s                      | model     openrouter/openai/gpt-6-luna ef█ | chosen one is marked.
-▶ ▾ active      20m0s   thinking         0     0        - …ok-00000003 | fort=high                                █ |
-    ▾ Hartebeest  ayode-institute/blesbok#3                            | progress  reasoning=10963 content=0 toolA│ |
-      ▾ Klipspringer  implementer · step-3                             | rgs=5579 endedToolCalls=6 turns=0 frames=│ |
-          Blesbok  thinking · stalled · idle 20m0s                     | 0 seq=412                                │ |
-▶ ▾ failed      0s      thinking         0     0        - …ok-00000006 | message   turns=1 bytes=1000 parts{reason│ |
-    ▾ Hartebeest  ayode-institute/blesbok#6                            | ing=1}                                   │ |
-      ▾ Klipspringer  implementer · step-6                             | session   ready                          │ |
-          Blesbok  thinking · dead · idle 0s                           | tools     bash phase=input callId=call_co│ |
-▶ ▾ active      1s      thinking         0     0        - …ok-00000007 | rpus inputCharsSoFar=2216                │ |
-    ▾ Hartebeest  ayode-institute/blesbok#7                            | ── LOGS · @liveness ────────────────────── |
-      ▾ Klipspringer  implementer · step-7                             | 00:00:00 liveness tool_input verdict=work… |
-          Blesbok  thinking · working · idle 1s                        |                                            |
-▶ ▾ not recorded -      -                0     0        - …ok-00000008 |                                            |
-    ▾ Hartebeest  blesbok/00/00/00/08/blesbok-00000008                 |                                            |
-      ▾ Klipspringer  (no session recorded)                            |                                            |
-          Blesbok  - · unmeasured · idle -                             |                                            |
-▶ ▾ failed      1h0m0s  idle             0     0        - …ok-00000011 |                                            |
-·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · ←/→ fold · Space fold · Tab→logs · r refresh · q quit
+ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
+CPU     [warming up                                                  ] | /       [ 49.6% ████████████░░░░░░░░|░░|░] |                                           
+Memory  [ 17.1% █████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /home   [ 47.5% ████████████░░░░░░░░|░░|░] |                                           
+Swap    [ 53.1% ████████████████████████████░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 36.7% █████████░░░░░░░░░░░|░░|░] |                                           
+Processes 372/1000 (5s)   [·········································▃] | Disk    [Unavailable                     ] |                                           
+Load 0.4/0.5/0.5 /16 (5s) [·········································▁] | Disk unavailable          [··············] |                                           
+Net KB/s unavailable      [··········································] |                                            | 5 live · 2 working · 1 stalled · 1 dead ·…
+ST  WORKFLOW      IDLE    STATE         TTOK  TOOL     COST KEY        | SELECTED DETAILS                           | SELECTION DETAILS                         
+▶  [active        5s      tool_input       -     -        - …-00000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
+▶   active        20m0s   thinking         -     -        - …-00000003 | verdict   working (verdict-working)        | focused, Left and Right choose the        
+✖   failed        0s      thinking         -     -        - …-00000006 | state     tool_input · idle 5s             | collection the log pane below shows; the  
+▶   active        1s      thinking         -     -        - …-00000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.                     
+…   not recorded  -       -                -     -        - …-00000008 | ort=high                                   |                                           
+✖   failed        1h0m0s  idle             -     -        - …-00000011 | progress  reasoning=10963 content=0 toolAr |                                           
+                                                                       | gs=5579 endedToolCalls=6 turns=0 frames=0  |                                           
+                                                                       | seq=412                                    |                                           
+                                                                       | message   turns=1 bytes=1000 parts{reasoni |                                           
+                                                                       | ng=1}                                      |                                           
+                                                                       | session   ready                            |                                           
+                                                                       | tools     bash phase=input callId=call_cor |                                           
+                                                                       | pus inputCharsSoFar=2216                   |                                           
+                                                                       | ── LOGS · @liveness ────────────────────── |                                           
+                                                                       | 00:00:00 liveness tool_input verdict=work… |                                           
+                                                                       |                                            |                                           
+                                                                       |                                            |                                           
+                                                                       |                                            |                                           
+                                                                       |                                            |                                           
+                                                                       |                                            |                                           
+                                                                       |                                            |                                           
+·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit                            
 ```
 
 | Row | Left column | Centre column | Right column |
@@ -484,23 +486,22 @@ ST  WORKFLOW    IDLE    STATE         TTOK  TOOL     COST KEY          | SELECTE
 | 6 | load history | disk-busy history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
 | 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
-| 9 … | one job per live or finished instance, with its status glyph and producer tree | the selected instance's records on top and one collection of its log below; the log strip is the records pane's first row | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
+| 9 … | one line per live or finished instance, with its status glyph | the selected instance's whole record on top and one collection of its log below; the log strip is the records pane's first row | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 The last row is the **control legend**, and it follows the cursor: every pane
-names `↑/↓ move` and `PgUp/PgDn page`, while folding is named only in the tree,
-`←/→ log` only in the log strip and the records pane's first row, `f)ollow` only
-in the records and log panes, and the `Tab` direction names the pane it reaches.
-The two non-key legends — the no-sample mark and the selection brackets — stay
-wherever the cursor is.
+names `↑/↓ move` and `PgUp/PgDn page`, while `←/→ log` is named only in the log
+strip and the records pane's first row, `f)ollow` only in the records and log
+panes, and the `Tab` direction names the pane it reaches. The two non-key
+legends — the no-sample mark and the selection brackets — stay wherever the
+cursor is.
 
-With the tree's cursor on a job's **top-level line**, the selection details show
-a **progress analysis** of that job, read from its run record. No key is needed:
-the analysis is recomputed whenever the cursor lands on a top-level node and the
-records have been read again. It is shown **only while the tree holds the
-cursor**; moving to the records, logs or selection panes puts the selection
-details back, and returning to the tree brings it back. A producer line under the
-same job keeps the analysis it already has; another job's line replaces it:
+With the job list's cursor on a **job**, the selection details show a **progress
+analysis** of that job, read from its run record. No key is needed: the analysis
+is recomputed whenever the cursor lands on a job and the records have been read
+again. It is shown **only while the job list holds the cursor**; moving to the
+records, logs or selection panes puts the selection details back, and returning
+to the job list brings it back:
 
 ```
 PROGRESS ANALYSIS
@@ -585,10 +586,11 @@ text colour the bar exists to fix.
 
 The left pane's first column is workflow status: `…` queued, `▶` active, `⏸`
 waiting for lease or a dependency, `⚠` needs-human, `✖` failed, `✔` completed,
-`⊘` abandoned, and `…` for a leaf whose writer recorded no workflow state.
-Producer lines leave the column blank, so the tree stays aligned. A finished
-route leaves the board only when the operator acknowledges it — a resume or a
-new run clears the mark, as does removing the link.
+`⊘` abandoned, and `…` for a leaf whose writer recorded no workflow state. Every
+line carries the glyph, and the column's pad keeps the `ST` heading clear of the
+`WORKFLOW` values. A finished route leaves the board only when the operator
+acknowledges it — a resume or a new run clears the mark, as does removing the
+link.
 
 After `STATE` the job line carries the job's measured use, summed over **every
 agent log** the leaf records — every session that has worked the issue, across
@@ -607,7 +609,7 @@ log is not an idle one. The counts are compact (`4.9M`, `263.4K`) so a fixed
 column never shifts its neighbours. When the pane is too narrow for the whole
 key, the head is elided and the issue number at the tail is kept.
 
-When the tree has room — about 173 columns and wider — two more columns follow
+When the pane has room — about 267 columns and wider — two more columns follow
 `COST`, before `KEY`: `AGENTS` is the number of history rows (agent instances)
 the leaf lists, and `WALL` is their elapsed time summed, measuring a running
 instance up to now. Both `WALL` and the selected history block's `Wall time`
@@ -708,14 +710,13 @@ keeps its previous value until a real interval has passed.
 
 | Key | Action |
 |---|---|
-| `↑`/`↓` or `k`/`j` | move the tree selection, the records' cursor, the log's line cursor, or the selection details cursor |
+| `↑`/`↓` or `k`/`j` | move the job-list selection, the records' cursor, the log's line cursor, or the selection details cursor |
 | `Page Up`/`Page Down` | move one page (the pane's visible height) |
-| `Home` / `End` | the first or last tree row, or the start or end of the pane |
-| `Space` | fold or unfold the selected node while the tree holds the cursor |
-| `←` / `→` | close or open the selected node; on the `LOGS` strip, choose the collection |
+| `Home` / `End` | the first or last job-list row, or the start or end of the pane |
+| `←` / `→` | on the `LOGS` strip, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
-| `Tab` / `Shift-Tab` | move the cursor between the tree, the records, the log and the selection details, forward or back |
-| `r` | on the tree's successfully completed job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
+| `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
+| `r` | on the job list's successfully completed job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
@@ -727,16 +728,16 @@ pane is never cleared for a read. Whatever is on screen stays until the new reco
 lands, because a pane that empties for several seconds is more distracting than
 text a moment old. While a read is outstanding the heading marks it `· reading…`,
 and when the text still belongs to another job the heading names that job too
-(`BLESBOK DETAILS · blesbok-00000002 · reading…`) rather than attributing it to the
+(`SELECTED DETAILS · blesbok-00000002 · reading…`) rather than attributing it to the
 wrong one. Moving to a job already read paints its own last record at once and
 refreshes behind the cursor; only a pane that has never held anything says
 `reading…`, which is startup.
 
 Lines that moved at a read are drawn **bold**, and stay bold until the next read
-finds them unchanged — so a mark survives moving the cursor, scrolling, folding
-and resizing, and disappears when the value stops moving. The tree and the pane are
-marked on their own cycles: the tree at each registry read, the pane at each record
-read, because the pane updates whenever its record lands rather than on the
+finds them unchanged — so a mark survives moving the cursor, scrolling and
+resizing, and disappears when the value stops moving. The job list and the pane
+are marked on their own cycles: the list at each registry read, the pane at each
+record read, because the pane updates whenever its record lands rather than on the
 monitor's interval. The first read marks nothing, a line that appears or
 disappears is not marked, and the cursor's inverse wins over the bold.
 
@@ -768,36 +769,33 @@ that will move on its own is never mistaken for one that will stay where it is.
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
 the selection marker.
 
-## The job tree
+## The job line
 
-Each live instance is a **job line**, and under it are the three producers that
-recorded it — every level foldable with `Space`:
-
-```
-▾ working     5s      tool_input  blesbok-00000002
-  ▾ Hartebeest  ayode-institute/blesbok#2
-    ▾ Klipspringer  implementer · step-2
-        Blesbok  tool_input · working · idle 5s
-```
-
-The job line is itself a **container**: it carries its own fold marker and `Space`
-collapses its whole subtree, so a fleet of many jobs reduces to one line each
-without losing the producers of the job you are reading.
-
-The tree is a **navigator**: one line per producer, and Blesbok indented under
-Klipspringer because Klipspringer is what launched and supervises it. Selecting a
-line shows **that producer's record** in the pane, and the pane's title bar names
-which one it is. Selecting the job line shows all three.
-
-Every producer view leads with the **gateway status block** — verdict, state,
-session, ended, tools, turn, summary and tried — because that status belongs to
-the job, not to one producer. The selected producer's own record follows it. The
-Blesbok line is the status block alone.
-
-With the Klipspringer line selected, the pane reads:
+Each live instance is **one line**: its status glyph, the writer-recorded
+workflow state, its idle time, its current state, the measured use summed over
+every agent log, and the key. Nothing hangs under it, and no key expands it.
 
 ```
-KLIPSPRINGER DETAILS
+▶  [active        5s      tool_input       -     -        - …-00000002]
+▶   active        20m0s   thinking         -     -        - …-00000003
+✖   failed        1h0m0s  idle             -     -        - …-00000011
+```
+
+The three producers — Hartebeest (the route), Klipspringer (the session and its
+processes) and Blesbok (the gateway) — are **records of the selected job**, not
+rows. Selecting the job line shows all of them in the centre pane, gateway status
+first so the state the operator acts on is not pushed off by the history.
+
+Every producer's fact is therefore still on screen: the gateway's **verdict, state
+and idle time** lead the pane, and the **issue** the job serves and the **role and
+step** its session serves follow — after the route state and lease, before the
+process table and the run's instance history. The pane's title bar says
+`SELECTED DETAILS` because it is the whole record, not one producer's slice of it.
+
+With a job selected, the pane reads:
+
+```
+SELECTED DETAILS
 verdict   working (verdict-working)
 state     tool_input · idle 5s
 session   ready liveKey=blesbok-00000002
@@ -806,6 +804,9 @@ tools     shell phase=end callId=call-1 inputCharsSoFar=0
 turn      final-answer — terminal{kind:done, source:gateway}
 summary   turns=2 modelCalls=2 toolCalls=1 longestTurnMs=900 longestGapMs=1400
 tried     nothing — the collection exists and holds no help attempt
+issue     ayode-institute/blesbok#2
+leaf      blesbok/00/00/00/02/blesbok-00000002
+route     run=20261208T140634Z-1fe0b951f41a031e triaged → fixing · completed · seq=3
 role      reviewer
 step      implemented-1
 instance  000315s703402Z-251317-reviewer
@@ -823,21 +824,21 @@ The process line is the supervisor's own sample, in the units a reader can use:
 USER_HZ, so 11532 ticks read as `115.320s` — and `openFiles` is a descriptor
 count. A field the row omits shows `-`, never zero.
 
-Each level states what that producer recorded, after the job's gateway status,
-and nothing more:
+Every producer's record states what that producer recorded, after the job's
+gateway status, and nothing more:
 
-| Node | Source | Shows |
+| Producer | Source | Shows |
 |---|---|---|
 | Hartebeest | `@state`, `state/lease.json`, the leaf's identity | the issue the job serves, the current route state and the result the last transition recorded, and the lease the route holds or is waiting for |
 | Klipspringer | `state/supervision.json`, `state/liveness.json` (legacy: `@supervision`, `@liveness`) | the role and step, the process table — the one record a wedged agent cannot write for itself — the OpenCode session the gateway is speaking to, and the run's instance history |
 | Blesbok | `state/liveness.json`, `@session`, and on a legacy leaf `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
 
-Eland's `_index/@pendingLeases` row is shown beside the producers when the issue
-has an active ticket: `queue ticket <n> <state>`, the required resources, the
-blockers and the attempt count. A missing collection is not an empty queue; a
-row that cannot be decoded is refused with its reason.
+Eland's `_index/@pendingLeases` row is shown in the record when the issue has an
+active ticket: `queue ticket <n> <state>`, the required resources, the blockers
+and the attempt count. A missing collection is not an empty queue; a row that
+cannot be decoded is refused with its reason.
 
-The Klipspringer fold is the job's **history**, not only its present. A leaf is
+The session record carries the job's **history**, not only its present. A leaf is
 per issue, so every instance that ever worked it appended its own `ready` row, and
 a `stop` row when it ended; the list is newest first and marks the current
 instance as running, with the wall it has accumulated so far in the same column
@@ -897,7 +898,7 @@ names — the same artifact every other agent produces — and the pane draws it
 carried evidence falls back to the instance's banner-delimited section of the
 append-only `state/archivist.md`. The whole issue archive is never a strip entry.
 
-Selection is marked with **brackets in bright white**: the selected tree line
+Selection is marked with **brackets in bright white**: the selected job line
 keeps its brackets when the cursor moves to another pane, the chosen log in the
 `LOGS` strip is bracketed while it is shown, and a selected agent-history row is
 bracketed in its indent and its pad so its step/agent/status columns do not
@@ -923,14 +924,14 @@ marked `* estimated`, while a fully provider-recorded total is unmarked. A cost
 that cannot be determined is `—`, never an invented zero. A stopped instance's end is its
 stop row; a running one says `running`.
 
-**Hartebeest writes `@state`**, so that level carries the current route state
-and the result of the visit. A legacy leaf has no `@state`; its Hartebeest level
-then carries only the issue the job serves, and the producers that recorded it
-hang beneath it. Hartebeest's run id — `<date>T<time>Z-<16 hex>` — is carried by
-every `@state` row as `run`, so the history names the run that produced it. The
-record also counts the current run's non-approving feature-review rounds as
-`cycle` with the newest decision; two rounds are shown while the run is still
-developing, so a review loop is visible before the visit bound stops it.
+**Hartebeest writes `@state`**, so the record carries the current route state
+and the result of the visit. A legacy leaf has no `@state`; the record then
+carries only the issue the job serves. Hartebeest's run id —
+`<date>T<time>Z-<16 hex>` — is carried by every `@state` row as `run`, so the
+history names the run that produced it. The record also counts the current run's
+non-approving feature-review rounds as `cycle` with the newest decision; two
+rounds are shown while the run is still developing, so a review loop is visible
+before the visit bound stops it.
 
 **Two kinds of identifier are in play, and only one of them is an address.** The
 registry is issue-addressed — `<root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8d>/`
@@ -939,30 +940,29 @@ raw evidence tree is not addressed that way and never was: it lives at
 `<state-root>/raw/<host>/<date>/<time>-<pid>-<role>/`, in its own store, which the
 registry contract does not govern. `@supervision.run` and the ready row's
 `storage.runDir` are the pointers from the registry to that directory, so they
-are printed in the details pane, where a long path can wrap, and not in the tree,
-where it reads like an address it is not.
+are printed in the details pane, where a long path can wrap, and not in the job
+line, where it reads like an address it is not.
 
-Only the selected instance's innermost record is read; folding it open on any
-other instance would mean reading every leaf, which is the cost this view exists
-to avoid.
+Only the selected job's record is read; reading it for every job would mean
+reading every leaf, which is the cost this view exists to avoid.
 
 Finding a job's last turn means walking back through `@provider` from the newest
 row, because a mid-turn instance writes deltas after its last `finish` — up to 64
 rows on a mount. That answer is cached per job and keyed by the collection's
 record count: the count is appended to on every write, so an unchanged count is
 proof the cached turn is still current, and moving the cursor back to a job costs
-one cheap read instead of repeating the walk. Everything above the fold is a summary built from the reads the tree
-already needs.
+one cheap read instead of repeating the walk. Everything above is a summary
+built from the reads the list already needs.
 
 **The log pane.** The centre column is split horizontally: the records pane on
 top, and one collection of the selected job's leaf below it.
 
-Which collection is chosen **explicitly**, not inferred from the tree. The records
-pane's first row, in the record column, is the log strip: the leaf's collections
-with the current one marked. `Tab` to that pane and the cursor lands on the strip,
-where `←`/`→` choose among the names; `↑`/`↓` move between the strip and the
-record's own lines. With the strip selected, the description column explains the
-strip rather than a field.
+Which collection is chosen **explicitly**, not inferred from the selected line.
+The records pane's first row, in the record column, is the log strip: the leaf's
+collections with the current one marked. `Tab` to that pane and the cursor lands
+on the strip, where `←`/`→` choose among the names; `↑`/`↓` move between the
+strip and the record's own lines. With the strip selected, the description
+column explains the strip rather than a field.
 
 ```
 LOGS  [@state]  @interventions  @session  local/liveness.json  local/supervision.json
@@ -990,10 +990,10 @@ of why it stopped without a single `local/archivist.md` claiming to be the whole
 issue's archive.
 
 **The choice is a name, not a position.** Picking `@state` and then moving
-through the tree keeps showing `@state`, job after job, as long as that leaf
+through the job list keeps showing `@state`, job after job, as long as that leaf
 publishes it; only a leaf that does not falls back, and only to a collection it
-does have. The log therefore no longer follows the tree line — selecting
-Klipspringer or Blesbok changes the record above, not the log below.
+does have. The log therefore does not follow the selection: moving to another
+job keeps the chosen collection as long as that leaf publishes it.
 
 Rows are shown **newest first**, like a history. The pane has its own **line
 cursor**: `Tab` into it and the selected line is inverse, `↑`/`↓` move it one line at
@@ -1044,7 +1044,7 @@ one vocabulary as unreadable, and a `@pointer` is printed as the address it is.
 The details pane shows the same rows the console view prints, in the same order,
 so the two views cannot disagree about an instance.
 
-What the view reads is deliberately narrow. The tree needs one current-state
+What the view reads is deliberately narrow. The job list needs one current-state
 read per live instance — the local `state/liveness.json` and
 `state/supervision.json`, or the legacy collections when those files are absent;
 the details pane is filled for the **selected** instance only, on

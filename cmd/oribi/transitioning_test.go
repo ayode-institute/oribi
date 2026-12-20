@@ -107,7 +107,7 @@ func TestTransitioningExpires(t *testing.T) {
 }
 
 // TestTransitioningDoesNotShadowAFinishedJob keeps the board honest: a job the
-// tree lists as suspended or finished keeps that row, and gets no second one.
+// board lists as suspended or finished keeps that row, and gets no second one.
 func TestTransitioningDoesNotShadowAFinishedJob(t *testing.T) {
 	now := time.Date(2026, 12, 12, 0, 30, 0, 0, time.UTC)
 	memory := newTransitions(transitionWindow)
@@ -120,7 +120,7 @@ func TestTransitioningDoesNotShadowAFinishedJob(t *testing.T) {
 		t.Fatalf("rows = %v, want exactly the suspended row", got)
 	}
 	if state.document.Instances[0].Verdict != "suspended" {
-		t.Fatalf("verdict = %q, want the tree's own suspended row", state.document.Instances[0].Verdict)
+		t.Fatalf("verdict = %q, want the board's own suspended row", state.document.Instances[0].Verdict)
 	}
 	if _, kept := memory.last["job-1"]; kept {
 		t.Fatal("a finished job stayed in the memory, so it could return as transitioning")

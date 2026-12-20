@@ -67,7 +67,7 @@ func TestExpandEmbeddedJSONLeavesPlainLinesAlone(t *testing.T) {
 // The details pane expands the JSON inside a journal input before it wraps the
 // line, so the embedded document is readable in the selected-call view.
 func TestLogDetailsExpandEmbeddedJournalJSON(t *testing.T) {
-	model := treeModel()
+	model := jobModel()
 	instance := "173139s917397Z-3846944-merge-reviewer"
 	model.LogName = "history/" + instance + ".log"
 	model.Log = []string{"2026-12-09T21:29:36Z tool=shell phase=end callId=call-1 status=ok"}
