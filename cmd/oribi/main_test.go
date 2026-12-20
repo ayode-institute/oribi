@@ -719,3 +719,79 @@ func TestScanLiveAttachesTheQueueWorkflowToASuspendedIssue(t *testing.T) {
 		t.Fatalf("instance = %+v, want waiting-for-lease workflow", document.Instances[0])
 	}
 }
+
+// Multiple active tickets for one issue produce only the first queued row.
+func TestScanLiveAddsOneQueuedRowPerIssue(t *testing.T) {
+	rootDir := t.TempDir()
+	for _, name := range []string{"_live", "_index"} {
+		if err := os.MkdirAll(filepath.Join(rootDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []string{
+		`{"version":1,"ticket":7,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
+		`{"version":1,"ticket":8,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
+	}
+	body := strings.Join(rows, "\n") + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Instances) != 1 {
+		t.Fatalf("instances = %+v, want exactly one", document.Instances)
+	}
+	instance := document.Instances[0]
+	if instance.Key != "queue-7" || instance.Issue != "o/p#1" || instance.Queue == nil ||
+		instance.Queue.Ticket != 7 || instance.Workflow == nil || instance.Workflow.State != records.WorkflowQueued {
+		t.Fatalf("queued instance = %+v, want ticket 7 for o/p#1", instance)
+	}
+}
+
+// Active tickets for distinct issues retain one queued row per issue.
+func TestScanLiveAddsOneQueuedRowPerIssueForDistinctIssues(t *testing.T) {
+	rootDir := t.TempDir()
+	for _, name := range []string{"_live", "_index"} {
+		if err := os.MkdirAll(filepath.Join(rootDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []string{
+		`{"version":1,"ticket":7,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
+		`{"version":1,"ticket":8,"issue":"o/p#2","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
+	}
+	body := strings.Join(rows, "\n") + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Instances) != 2 {
+		t.Fatalf("instances = %+v, want exactly two", document.Instances)
+	}
+	got := map[string]string{}
+	for _, instance := range document.Instances {
+		got[instance.Key] = instance.Issue
+	}
+	want := map[string]string{"queue-7": "o/p#1", "queue-8": "o/p#2"}
+	if len(got) != len(want) {
+		t.Fatalf("key to issue = %v, want %v", got, want)
+	}
+	for key, issue := range want {
+		if got[key] != issue {
+			t.Errorf("key to issue = %v, want %v", got, want)
+		}
+	}
+}
