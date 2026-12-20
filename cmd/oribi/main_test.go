@@ -535,6 +535,42 @@ func TestScanLiveAddsQueuedIssuesWithoutALiveRow(t *testing.T) {
 	}
 }
 
+// Eland's queue table is live-only: a settled ticket that remains in a
+// transitional table must not be invented as a board row, while an active
+// failed ticket still shows its ticket note.
+func TestScanLiveIgnoresSettledQueueRows(t *testing.T) {
+	rootDir := t.TempDir()
+	for _, name := range []string{"_live", "_index"} {
+		if err := os.MkdirAll(filepath.Join(rootDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meta := `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
+	rows := []string{
+		`{"version":1,"ticket":4,"issue":"o/p#1","state":"completed","action":"done"}`,
+		`{"version":1,"ticket":5,"issue":"o/p#2","state":"failed","action":"failed","lastError":"context canceled"}`,
+	}
+	body := strings.Join(rows, "\n") + "\n" + meta
+	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := registry.Open(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, _, err := scanLive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Instances) != 1 {
+		t.Fatalf("instances = %+v, want the active failure only", document.Instances)
+	}
+	instance := document.Instances[0]
+	if instance.Issue != "o/p#2" || instance.Queue == nil || instance.Queue.Ticket != 5 || instance.State != "failed" {
+		t.Fatalf("instance = %+v, want the active failed ticket", instance)
+	}
+}
+
 // A queue row attaches to the live issue row instead of creating a second row.
 func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
 	rootDir := t.TempDir()
