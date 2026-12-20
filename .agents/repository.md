@@ -35,8 +35,10 @@ removal of one `_succeeded` index link.
 |---|---|
 | `make check` | `gofmt`, `go vet ./...`, and `go test ./...` |
 | `make build` | the binary builds |
+| CI (`ci` workflow) | the same formatting, build, vet and test checks on every push to `main` and every pull request |
 
-There is no CI workflow in this repository; `make check` is the gate.
+CI runs with read-only `contents` permission and uses no secrets. It is the same
+gate as `make check`, so a green local check and a green PR agree.
 
 ## Environment
 
