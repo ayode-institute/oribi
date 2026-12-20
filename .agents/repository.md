@@ -1,0 +1,65 @@
+<!--
+© 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+SPDX-License-Identifier: MIT
+
+Licensed under the MIT License. See LICENSE in the repository root.
+https://ayode.institute
+-->
+
+# This repository
+
+Oribi reads a registry and reports what it says. It answers two questions — *is
+this step still working?* and *what do we know about this issue?* — without
+guessing and without scanning. Its only mutation is the operator-confirmed
+removal of one `_succeeded` index link.
+
+## Layout
+
+| Path | What lives there |
+|---|---|
+| `cmd/oribi` | the reader binary and TUI |
+| `internal/registry` | the registry and its leaves |
+| `internal/records` | record shapes: workflow, liveness, supervision |
+| `internal/sassaby` | the store adapter |
+| `internal/address` | the `owner/repo#issue` address and its geometry |
+| `internal/decide` | decision rendering |
+| `internal/render` | output rendering |
+| `internal/corpus` | the conformance tree a producer is judged against |
+| `internal/verify` | repository and build verification |
+| `internal/roles` | reads a role's recorded purpose, opaquely |
+| `internal/{textwidth,tui}` | terminal width and interaction |
+
+## Commands
+
+| Command | What it proves |
+|---|---|
+| `make check` | `gofmt`, `go vet ./...`, and `go test ./...` |
+| `make build` | the binary builds |
+
+There is no CI workflow in this repository; `make check` is the gate.
+
+## Environment
+
+Go 1.27.4. Tests use no network, no credentials, and no FUSE. A test that needs a
+registry writes a temporary one.
+
+## Invariants that must hold
+
+- A reader never forms a second opinion. Every conclusion printed is one a writer
+  recorded, and the output names the row that recorded it.
+- An invalid or unrecognised value is refused, never coerced into the nearest
+  known one.
+- A check that cannot be performed is reported as not performed. It is never
+  omitted, because silence reads as a pass.
+- Absence is not a measurement: a dangling link, an unreadable leaf, and a
+  missing collection are each reported with their reason, and none is a zero.
+- The registry root is a parameter. Do not add a default, a search path, an
+  environment fallback, or a compatibility mode for a retired layout.
+- Every change is measured: a new invariant or conclusion needs a test that fails
+  without it, and a conformance scenario belongs in `internal/corpus`.
+- A refusal is a first-class result: name the input that was refused.
+
+## Out of scope
+
+Writing or repairing a registry, client vocabulary, and any second behaviour
+granted through a fallback.
