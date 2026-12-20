@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 func sampleStats() hostStats {
@@ -395,6 +397,77 @@ func TestLogPaneUsesJQColours(t *testing.T) {
 	}
 	if strings.Contains(coloured, jqString+"5000") || strings.Contains(coloured, jqKey+"5000") {
 		t.Fatal("a number must stay in the default colour")
+	}
+
+	plain := render(false)
+	for _, escape := range []string{jqKey, jqString, jqNull} {
+		if strings.Contains(plain, escape) {
+			t.Fatalf("--no-color must emit no palette, found %q", escape)
+		}
+	}
+}
+
+// TestRecordPaneUsesJQColours pins the records pane's palette: a row's label is
+// a key, a plain value is a string, a number stays in the default colour, and a
+// wrapped continuation is never repainted as a new label.
+func TestRecordPaneUsesJQColours(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{Whole: []string{
+		"queue     ticket 11 failed",
+		"role      agent-delivery",
+		"pid       2540103 alive=true",
+		"          history-row",
+		"lease     " + strings.Repeat("x", 60),
+	}}
+	render := func(colour bool) string {
+		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour)
+	}
+
+	coloured := render(true)
+	for _, want := range []string{
+		jqKey + "queue" + resetStyle,
+		jqString + "ticket" + resetStyle,
+		jqKey + "role" + resetStyle,
+		jqString + "agent-delivery" + resetStyle,
+		jqKey + "alive=" + resetStyle,
+	} {
+		if !strings.Contains(coloured, want) {
+			t.Errorf("record palette lacks %q", want)
+		}
+	}
+	if strings.Contains(coloured, jqString+"11"+resetStyle) || strings.Contains(coloured, jqKey+"11"+resetStyle) {
+		t.Error("a number must stay in the default colour")
+	}
+	// An indented section row has no label: its first token is a value.
+	if strings.Contains(coloured, jqKey+"history-row"+resetStyle) {
+		t.Error("an indented row repainted its first token as a key")
+	}
+	if !strings.Contains(coloured, jqString+"history-row"+resetStyle) {
+		t.Error("an indented row's first token must be a value")
+	}
+	// Nor does the continuation of a wrapped value start a new key.
+	if strings.Contains(coloured, jqKey+"xxx") {
+		t.Error("a wrapped continuation repainted its first token as a key")
+	}
+	// A changed row keeps both its palette and its bold mark.
+	bold := boldColoured(recordColour("role      agent-delivery", true))
+	if !strings.Contains(bold, jqStringBold+"agent-delivery") {
+		t.Error("a bold row must keep a bold green value")
+	}
+	if !strings.Contains(bold, resetStyle+boldStyle) {
+		t.Error("a bold row must re-assert bold after a colour reset")
+	}
+
+	// The cursor is one surface: its row drops the palette and is inverse.
+	model.Focus = FocusDetails
+	model.DetailCursor = 1
+	rows := split(render(true))
+	cursorRow := rows[HeaderBandRows+1] // the strip is the pane's first row
+	if !strings.Contains(cursorRow, selectStyle) {
+		t.Fatalf("cursor row = %q, want the inverse style", cursorRow)
+	}
+	if strings.Contains(cursorRow, jqKey) || strings.Contains(cursorRow, jqString) {
+		t.Fatalf("cursor row = %q, must drop the palette", cursorRow)
 	}
 
 	plain := render(false)
@@ -917,8 +990,12 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
 	model.RecordAt = base.Add(2 * time.Second)
 	rows := render()
-	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(rows[9], "reasoning=2") {
+	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(textwidth.StripANSI(rows[9]), "reasoning=2") {
 		t.Fatalf("row 10 = %q, want the changed section bold", rows[9])
+	}
+	// The mark survives the palette's resets: bold is re-asserted after each one.
+	if !strings.Contains(rows[9], resetStyle+boldStyle) {
+		t.Fatalf("row 10 = %q, want bold re-asserted after a colour reset", rows[9])
 	}
 	if strings.Contains(rows[10], boldStyle) {
 		t.Fatalf("row 11 = %q, the unchanged section must stay plain", rows[10])

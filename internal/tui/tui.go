@@ -1310,6 +1310,10 @@ const (
 	jqKey    = "\x1b[1;34m"
 	jqString = "\x1b[0;32m"
 	jqNull   = "\x1b[0;90m"
+	// The bold variants keep a changed row's mark: jqString and jqNull lead with
+	// SGR 0, which would clear the bold the row carries.
+	jqStringBold = "\x1b[1;32m"
+	jqNullBold   = "\x1b[1;90m"
 )
 
 // bracketRow marks one physical row of a selected logical line without moving
@@ -1473,6 +1477,54 @@ func jqValue(value string) string {
 	default:
 		return jqString + value + resetStyle
 	}
+}
+
+// recordColour styles one record row with jq's palette: the row's label is a key
+// (blue), every name before an '=' is a key, and the values are coloured by
+// shape — strings green, numbers and booleans in the terminal's default colour,
+// an absent field bright black.
+//
+// label is false for an indented section row and for the continuation of a line
+// that wrapped. Those rows have no label of their own, so painting their first
+// token blue would make a split value look like a new field.
+func recordColour(text string, label bool) string {
+	fields := strings.Split(text, " ")
+	var out strings.Builder
+	seen := 0
+	for index, field := range fields {
+		if index > 0 {
+			out.WriteByte(' ')
+		}
+		if field == "" {
+			continue
+		}
+		if label && seen == 0 && !strings.Contains(field, "=") {
+			out.WriteString(jqKey + field + resetStyle)
+			seen++
+			continue
+		}
+		if name, value, named := strings.Cut(field, "="); named {
+			out.WriteString(jqKey + name + "=" + resetStyle)
+			out.WriteString(jqValue(value))
+		} else {
+			out.WriteString(jqValue(field))
+		}
+		seen++
+	}
+	return out.String()
+}
+
+// boldColoured draws a palette-coloured row bold. Every colour ends with a reset,
+// which would also end the bold, so bold is re-asserted after each reset; the
+// green and null prefixes are swapped for their bold counterparts for the same
+// reason.
+func boldColoured(text string) string {
+	text = strings.ReplaceAll(text, jqString, jqStringBold)
+	text = strings.ReplaceAll(text, jqNull, jqNullBold)
+	if !strings.Contains(text, resetStyle) {
+		return boldStyle + text + resetStyle
+	}
+	return boldStyle + strings.ReplaceAll(text, resetStyle, resetStyle+boldStyle) + resetStyle
 }
 
 // looksJSONDetail reports whether a details line is, or contains, a JSON
@@ -2904,6 +2956,12 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			at := m.DetailOffset + index - 1
 			if at < len(details) {
 				record = line(details[at].text, recordWidth)
+				// A row carries its own label only when it is the first physical
+				// row of a non-indented source line. An indented section row and
+				// the continuation of a wrapped value have no label, so their
+				// first token is a value rather than a key.
+				first := at == 0 || details[at-1].line != details[at].line
+				label := first && details[at].text != "" && details[at].text[0] != ' '
 				historyMark := strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history"
 				// The cursor belongs to the logical line, not to one of its
 				// rows: a wrapped line is selected in full, bracketed from its
@@ -2921,11 +2979,16 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				}
 				switch {
 				case selected && m.Focus == FocusDetails:
+					// The cursor is one surface: the line drops the jq palette,
+					// because colours inside an inverse line made the highlight
+					// look ragged rather than selected.
 					record = style(record, m.detailCursorStyle(), colour)
 				case selected && historyMark:
 					record = style(record, selectionStyle, colour)
-				case m.marks.detail[details[at].label]:
-					record = style(record, boldStyle, colour)
+				case m.marks.detail[details[at].label] && colour:
+					record = boldColoured(recordColour(record, label))
+				case colour:
+					record = recordColour(record, label)
 				}
 			}
 			if scrollbar {

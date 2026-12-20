@@ -618,8 +618,13 @@ registry refresh; a stopped instance keeps its recorded total. The narrower
 layout above omits the two columns so the key stays readable.
 
 The **centre column** is split horizontally: the records pane on top, the chosen
-log below it. The records pane is the record line by line, with the cursor. The
-**right column** follows the centre cursor. While the records pane holds it, the
+log below it. The records pane is the record line by line, with the cursor, drawn
+with jq's palette: a line's label is a key (blue), every name before an `=` is a
+key too, and the values are coloured by shape — strings green, numbers and
+booleans in the terminal's default colour, and an absent field bright black. A
+wrapped continuation is a value, never a new label, and the cursor's line drops
+the palette so the inverse stays one surface; `--no-color` drops it everywhere.
+The **right column** follows the centre cursor. While the records pane holds it, the
 right column is a **description** of the line the cursor is on. The description
 is chosen by the line's field label — its first word — and says what that field
 is, not what most of this instance's values happen to be, so it cannot be read as
