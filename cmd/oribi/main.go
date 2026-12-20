@@ -471,6 +471,8 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 			Queue:    &copy,
 			Workflow: workflowFromPendingLease(entry),
 		})
+		// A queued issue owns exactly one synthetic row.
+		matched[entry.Issue] = true
 	}
 	return document, leaves, nil
 }
