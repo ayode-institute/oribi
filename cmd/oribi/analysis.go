@@ -143,6 +143,14 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 		lines = append(lines, plain(""), plain("QUEUE"))
 		lines = append(lines, queueAnalysis(instance.Queue)...)
 	}
+	if instance.AttemptError != "" {
+		lines = append(lines, plain(""), plain("ATTEMPT"), plain("refused: "+instance.AttemptError))
+	} else if instance.Attempt != nil {
+		lines = append(lines, plain(""), plain("ATTEMPT"), plain(render.AttemptSummary(instance.Attempt)))
+		if instance.Attempt.AuthorityError != "" {
+			lines = append(lines, plain("authority "+instance.Attempt.AuthorityError))
+		}
+	}
 	return lines
 }
 

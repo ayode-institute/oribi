@@ -70,11 +70,16 @@ type Instance struct {
 	// Queue is Eland's newest pending-launch row for the issue, when one was
 	// recorded. It is scheduling evidence, not a liveness verdict.
 	Queue *records.PendingLease `json:"pendingLease,omitempty"`
+	// Attempt is Eland's newest current-attempt projection for the issue. It is
+	// the ticket that is queued or running now, which the leaf's `@state` is not.
+	Attempt *records.Attempt `json:"attempt,omitempty"`
+	// AttemptError is a projection row that exists but cannot be read.
+	AttemptError string `json:"attemptError,omitempty"`
 	// Workflow is the writer-read canonical workflow state, separate from the
 	// liveness verdict.
 	Workflow *records.Workflow `json:"workflow,omitempty"`
 	// WorkflowSource names which writer record supplied it: snapshot, lease,
-	// route, queue or completed. A snapshot outranks every legacy mapping.
+	// route, queue, attempt or completed. The newest writer record wins.
 	WorkflowSource string `json:"workflowSource,omitempty"`
 	// WorkflowError is a workflow snapshot that exists but cannot be read.
 	WorkflowError string `json:"workflowError,omitempty"`
@@ -187,8 +192,15 @@ type Show struct {
 	Queue *records.PendingLease `json:"pendingLease,omitempty"`
 	// QueueError is an unreadable _index/@pendingLeases collection.
 	QueueError string `json:"queueError,omitempty"`
+	// Attempt is Eland's newest current-attempt projection for this issue.
+	Attempt *records.Attempt `json:"attempt,omitempty"`
+	// AttemptError is a projection row that exists but cannot be read.
+	AttemptError string `json:"attemptError,omitempty"`
 	// Workflow is the writer-read canonical workflow state for this issue.
 	Workflow *records.Workflow `json:"workflow,omitempty"`
+	// WorkflowSource names which writer record supplied it: snapshot, lease or
+	// attempt.
+	WorkflowSource string `json:"workflowSource,omitempty"`
 	// WorkflowError is a workflow snapshot that exists but cannot be read.
 	WorkflowError string `json:"workflowError,omitempty"`
 	// LivenessSource and SupervisionSource say whether each current record came
@@ -321,6 +333,27 @@ func WorkflowState(instance Instance) string {
 		return ""
 	}
 	return string(instance.Workflow.State)
+}
+
+// AttemptSummary is the one-line current-attempt statement, cited to Eland's
+// `@attempts` projection. It names the ticket a reader should show, separately
+// from the leaf's last completed step.
+func AttemptSummary(attempt *records.Attempt) string {
+	if attempt == nil {
+		return ""
+	}
+	parts := []string{
+		fmt.Sprintf("current attempt ticket %d", attempt.Ticket),
+		attempt.Kind, string(attempt.State),
+	}
+	if attempt.Phase != "" {
+		parts = append(parts, "phase "+attempt.Phase)
+	}
+	parts = append(parts, "requested "+attempt.RequestedAt)
+	if attempt.TS != "" && attempt.TS != attempt.RequestedAt {
+		parts = append(parts, "updated "+attempt.TS)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // WorkflowSummary is the one-line workflow statement used by the console view.
@@ -529,6 +562,11 @@ func WriteLive(w io.Writer, document Live) {
 		if instance.Queue != nil {
 			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, QueueSummary(instance.Queue))
 		}
+		if instance.AttemptError != "" {
+			fmt.Fprintf(w, "\n%s: attempt refused: %s\n", instance.Key, instance.AttemptError)
+		} else if instance.Attempt != nil {
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, AttemptSummary(instance.Attempt))
+		}
 		if instance.WorkflowError != "" {
 			fmt.Fprintf(w, "\n%s: workflow refused: %s\n", instance.Key, instance.WorkflowError)
 		}
@@ -563,6 +601,15 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	if document.QueueError != "" {
 		fmt.Fprintf(w, "queue   refused: %s\n", document.QueueError)
+	}
+	if document.AttemptError != "" {
+		fmt.Fprintf(w, "attempt refused: %s\n", document.AttemptError)
+	}
+	if document.Attempt != nil {
+		fmt.Fprintln(w, AttemptSummary(document.Attempt))
+		if document.Attempt.AuthorityError != "" {
+			fmt.Fprintf(w, "attempt authority: %s\n", document.Attempt.AuthorityError)
+		}
 	}
 	if document.WorkflowError != "" {
 		fmt.Fprintf(w, "workflow refused: %s\n", document.WorkflowError)

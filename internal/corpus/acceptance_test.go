@@ -282,8 +282,8 @@ func TestLiveIsTheEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != 16 {
-		t.Fatalf("got %d links, want 16", len(links))
+	if len(links) != 17 {
+		t.Fatalf("got %d links, want 17", len(links))
 	}
 	for _, link := range links {
 		if link.Err != nil {
@@ -565,14 +565,14 @@ func TestIndexAnswersBothDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 26 {
-		t.Fatalf("got %d agent rows, want 26", len(agents))
+	if len(agents) != 27 {
+		t.Fatalf("got %d agent rows, want 27", len(agents))
 	}
 	runs, err := root.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || len(runs[0].Leaves) != 26 {
+	if len(runs) != 1 || len(runs[0].Leaves) != 27 {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
@@ -593,8 +593,8 @@ func TestVerifyIsNotVacuous(t *testing.T) {
 		}
 		t.Fatal("a clean corpus must not report a failure")
 	}
-	if report.Leaves != 26 {
-		t.Fatalf("inspected %d leaves, want 26", report.Leaves)
+	if report.Leaves != 27 {
+		t.Fatalf("inspected %d leaves, want 27", report.Leaves)
 	}
 
 	// Plant the retired format's shape inside a leaf: a chunk directory where a
@@ -1137,5 +1137,34 @@ func TestTelemetryFallsBackToLegacy(t *testing.T) {
 	}
 	if telemetry.Tools == nil || telemetry.ToolsSource != registry.SourceLegacy {
 		t.Fatalf("tools = %+v source = %q", telemetry.Tools, telemetry.ToolsSource)
+	}
+}
+
+// TestCurrentAttemptIsSeparateFromTheLastStep pins Eland's projection in the
+// corpus: the leaf still carries the stopped route it finished, and the newest
+// @attempts row is the ticket that runs now.
+func TestCurrentAttemptIsSeparateFromTheLastStep(t *testing.T) {
+	root := build(t)
+	leaf, found, err := root.Leaf(issue(t, corpus.Issues.CurrentAttempt))
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	attempt, err := leaf.CurrentAttempt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt == nil {
+		t.Fatal("the corpus leaf has no current-attempt row")
+	}
+	if attempt.Ticket != 78 || attempt.Kind != "author" || attempt.State != records.PendingLeaseActive ||
+		attempt.Phase != "running" {
+		t.Fatalf("attempt = %+v", attempt)
+	}
+	route, err := leaf.LastRouteState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route == nil || route.Outcome != records.RouteStopped || route.Reason == "" {
+		t.Fatalf("route = %+v, want the last completed step", route)
 	}
 }

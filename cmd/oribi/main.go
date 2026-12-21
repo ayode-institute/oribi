@@ -467,14 +467,90 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		document.Instances = append(document.Instances, render.Instance{
 			Key: key, Issue: entry.Issue, Verdict: string(records.VerdictUnmeasured),
 			State: string(entry.State), Idle: "-",
-			Reason:   fmt.Sprintf("queue ticket %d · %s", entry.Ticket, entry.State),
-			Queue:    &copy,
-			Workflow: workflowFromPendingLease(entry),
+			Reason:         fmt.Sprintf("queue ticket %d · %s", entry.Ticket, entry.State),
+			Queue:          &copy,
+			Workflow:       workflowFromPendingLease(entry),
+			WorkflowSource: "queue",
 		})
 		// A queued issue owns exactly one synthetic row.
 		matched[entry.Issue] = true
 	}
+	attachCurrentAttempts(document.Instances, leaves)
 	return document, leaves, nil
+}
+
+// attachCurrentAttempts resolves Eland's current-attempt projection against each
+// instance's workflow record. Both are writer records; the newest one wins, so a
+// stale `@state` or `state/workflow.json` from the previous attempt cannot mask a
+// ticket admitted after it. The leaf's `@state` is still shown as the last
+// completed step in its own fields.
+func attachCurrentAttempts(instances []render.Instance, leaves map[string]*registry.Leaf) {
+	for index := range instances {
+		instance := &instances[index]
+		if instance.Issue == "" {
+			continue
+		}
+		leaf := leaves[instance.Key]
+		if leaf == nil {
+			continue
+		}
+		workflow, source, attempt, err := resolveCurrentAttempt(leaf, instance.Issue, instance.Workflow)
+		instance.Attempt = attempt
+		if err != nil {
+			instance.AttemptError = err.Error()
+			continue
+		}
+		if source != "" {
+			instance.Workflow = workflow
+			instance.WorkflowSource = source
+		}
+	}
+}
+
+// resolveCurrentAttempt reads one leaf's projection and decides whether it
+// outranks the workflow record already held. A projection with an unparseable or
+// absent timestamp is the current attempt by definition; a leaf record with no
+// timestamp loses to it. The returned source is empty when the existing record
+// stays.
+func resolveCurrentAttempt(leaf *registry.Leaf, issue string, workflow *records.Workflow) (*records.Workflow, string, *records.Attempt, error) {
+	attempt, err := leaf.CurrentAttempt()
+	if err != nil {
+		return workflow, "", nil, err
+	}
+	if attempt == nil {
+		return workflow, "", nil, nil
+	}
+	if attempt.Issue != "" && attempt.Issue != issue {
+		return workflow, "", attempt, fmt.Errorf(
+			"attempt row names issue %s, but the leaf serves %s", attempt.Issue, issue)
+	}
+	if !attemptOutranksWorkflow(workflow, *attempt) {
+		return workflow, "", attempt, nil
+	}
+	return workflowFromAttempt(*attempt), "attempt", attempt, nil
+}
+
+// attemptOutranksWorkflow compares two writer records. A missing timestamp is
+// not a later one: the projection is the current attempt, so it wins the doubt.
+func attemptOutranksWorkflow(workflow *records.Workflow, attempt records.Attempt) bool {
+	if workflow == nil || strings.TrimSpace(workflow.TS) == "" {
+		return true
+	}
+	attemptAt, attemptErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(attempt.TS))
+	workflowAt, workflowErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(workflow.TS))
+	if attemptErr != nil || workflowErr != nil {
+		return true
+	}
+	return !workflowAt.After(attemptAt)
+}
+
+// workflowFromAttempt renders the projection as the workflow record the rest of
+// the reader already understands. The ticket stays on Instance.Attempt.
+func workflowFromAttempt(attempt records.Attempt) *records.Workflow {
+	return &records.Workflow{
+		V: 1, TS: attempt.TS, Issue: attempt.Issue,
+		State: records.WorkflowState(attempt.State), Phase: attempt.Phase,
+	}
 }
 
 // bucketInstance renders a leaf from a canonical writer bucket. The leaf's own
@@ -524,6 +600,7 @@ func workflowFromPendingLease(entry records.PendingLease) *records.Workflow {
 		return nil
 	}
 	return &records.Workflow{
+		V: 1, TS: entry.UpdatedAt, Issue: entry.Issue,
 		State: state, LegacyState: entry.LegacyState, Phase: entry.Phase,
 		Gate: entry.Gate, GateResult: entry.GateResult, LastError: entry.LastError,
 		RetryCount: entry.RetryCount, PendingLease: entry.PendingLease,
@@ -1214,6 +1291,11 @@ func hartebeestRecord(leaf *registry.Leaf, instance render.Instance) []string {
 			lines = append(lines, "          blocked by "+strings.Join(instance.Queue.Blockers, ", "))
 		}
 	}
+	if instance.AttemptError != "" {
+		lines = append(lines, "attempt   refused: "+instance.AttemptError)
+	} else if instance.Attempt != nil {
+		lines = append(lines, "attempt   "+render.AttemptSummary(instance.Attempt))
+	}
 	if line := convergenceLine(leaf); line != "" {
 		lines = append(lines, line)
 	}
@@ -1718,8 +1800,24 @@ func showCommand(args []string) error {
 		instance := instanceOf(leaf.Rel, decision)
 		document.Decision = &instance
 		document.Workflow = current.Workflow
+		document.WorkflowSource = "snapshot"
 		if document.Workflow == nil {
 			document.Workflow = records.WorkflowFromLease(current.Lease)
+			document.WorkflowSource = ""
+			if document.Workflow != nil {
+				document.WorkflowSource = "lease"
+			}
+		}
+		workflow, source, attempt, attemptErr := resolveCurrentAttempt(leaf, issue.String(), document.Workflow)
+		document.Attempt = attempt
+		if attemptErr != nil {
+			document.AttemptError = attemptErr.Error()
+		}
+		if source != "" {
+			document.Workflow = workflow
+			document.WorkflowSource = source
+			instance.Workflow = workflow
+			instance.WorkflowSource = source
 		}
 		document.WorkflowError = current.WorkflowError
 		document.StateDir = current.StateDir
@@ -2034,14 +2132,18 @@ func workflowFromRouteState(row *records.RouteState) *records.Workflow {
 	if row == nil {
 		return nil
 	}
+	stamp := func(workflow *records.Workflow) *records.Workflow {
+		workflow.TS = row.Timestamp()
+		return workflow
+	}
 	if row.Terminal {
 		if row.To == "abandoned" {
-			return &records.Workflow{
+			return stamp(&records.Workflow{
 				State:          records.WorkflowAbandoned,
 				AuthorityError: "abandoned without an authorized actor; the writer recorded no abandonedBy",
-			}
+			})
 		}
-		return &records.Workflow{State: records.WorkflowCompleted}
+		return stamp(&records.Workflow{State: records.WorkflowCompleted})
 	}
 	if row.Outcome != records.RouteStopped {
 		return nil
@@ -2050,19 +2152,19 @@ func workflowFromRouteState(row *records.RouteState) *records.Workflow {
 	lower := strings.ToLower(reason)
 	switch {
 	case strings.Contains(lower, "lease pending deadline expired"):
-		return &records.Workflow{State: records.WorkflowFailed, LastError: reason}
+		return stamp(&records.Workflow{State: records.WorkflowFailed, LastError: reason})
 	case strings.Contains(lower, "lease: acquire"), strings.Contains(lower, "lease pending"),
 		strings.Contains(lower, "resources are held"):
-		return &records.Workflow{
+		return stamp(&records.Workflow{
 			State: records.WorkflowWaitingForLease, LegacyState: "blocked",
 			PendingLease: leaseKeysFromReason(reason), LastError: reason,
-		}
+		})
 	default:
-		return &records.Workflow{
+		return stamp(&records.Workflow{
 			State:    records.WorkflowNeedsHuman,
 			Question: "The route stopped; decide whether to continue, revise the plan, or abandon.",
 			Finding:  reason,
-		}
+		})
 	}
 }
 
