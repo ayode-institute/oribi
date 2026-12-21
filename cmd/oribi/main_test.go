@@ -16,6 +16,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/registry"
 	"github.com/ayode-institute/oribi/internal/render"
+	"github.com/ayode-institute/oribi/internal/tui"
 )
 
 // TestRecordsCallbackSeesEveryRefresh pins the wiring defect that left the details
@@ -404,6 +405,18 @@ func TestKlipspringerRecordKeepsHistoryWithoutSupervision(t *testing.T) {
 	}
 	if !strings.Contains(joined, "history   1 instance(s), newest first") || !strings.Contains(joined, "fixing-1") {
 		t.Fatalf("record = %q, want the history below the process", joined)
+	}
+	marker, history := -1, -1
+	for index, line := range lines {
+		if line == tui.LogStripMarker {
+			marker = index
+		}
+		if strings.HasPrefix(line, "history   ") {
+			history = index
+		}
+	}
+	if marker < 0 || history < 0 || marker > history {
+		t.Fatalf("record = %q, want the strip immediately above the history line", joined)
 	}
 }
 

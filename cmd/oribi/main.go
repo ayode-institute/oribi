@@ -1413,8 +1413,9 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		spans, total, err := leaf.Sessions(0)
 		switch {
 		case err != nil:
-			lines = append(lines, "history   unreadable: "+err.Error())
+			lines = append(lines, tui.LogStripMarker, "history   unreadable: "+err.Error())
 		case total > 0:
+			lines = append(lines, tui.LogStripMarker)
 			lines = append(lines, historyLines(spans, total, instance, spanServers(leaf, spans))...)
 		}
 	}
