@@ -37,6 +37,7 @@ of which touches a leaf or any index.
 - [Configuration files](#configuration-files)
 - [Install](#install)
 - [Commands](#commands)
+- [AI Assistant](#ai-assistant-opt-in)
 - [The interactive view](#the-interactive-view)
 - [The job line](#the-job-line)
 - [The liveness decision](#the-liveness-decision)
@@ -195,7 +196,9 @@ because it is the path the writer recorded.
 
 ## Configuration files
 
-Oribi has no configuration file. `--root` names the registry and `--storage-root` names the storage tree; every other input is a flag or an environment variable (`NO_COLOR`; `XDG_STATE_HOME`/`XDG_CACHE_HOME` for local reader state).
+Oribi needs no configuration file to read a registry. `--root` names the registry and `--storage-root` names the storage tree; every other reader input is a flag or an environment variable (`NO_COLOR`; `XDG_STATE_HOME`/`XDG_CACHE_HOME` for local reader state).
+
+The optional AI Assistant is the one configured feature: `$XDG_CONFIG_HOME/oribi/config.json` (or `~/.config/oribi/config.json`), overridden by `--config`. It is disabled when the file is absent. The assistant role document and routing document live beside it under `assistant/`; see [AI Assistant](#ai-assistant-opt-in).
 
 ## Install
 
@@ -519,7 +522,8 @@ Oribi surfaces these where it reads them:
 - `oribi questions` is the list: one row per correlation, with the question,
   decision, response and record paths;
 - the interactive board opens the same list with `e`: `↑`/`↓` move, `Enter`
-  selects the issue, and `a` answers an open escalation;
+  selects the issue, `a` answers an open escalation, and `A` opens the AI
+  Assistant for an open escalation;
 - a suspended job is `⚠` on the live board, and its **selected details** state
   the queue ticket, the suspension, the question and finding, the `decisionRef`,
   and the escalation correlation and owner; `a` opens the answer prompt there
@@ -605,6 +609,129 @@ lease-pending case with no key; and the legacy leaves that still carry
 `oribi version` prints the build's version (`devel` for a plain `make build`;
 `install.sh` stamps the revision).
 
+## AI Assistant (opt-in)
+
+Oribi can launch a separate Klipspringer instance for an open, answerable
+escalation. It is an assistant, not a route actor: it explains the question,
+proposes answer options, and converses with the operator. Only the operator can
+submit an option.
+
+```sh
+oribi live --root /srv/registry --storage-root /srv/eland --config ~/.config/oribi/config.json
+```
+
+The config is optional. Without it, `A` is not offered.
+
+```json
+{
+  "version": 1,
+  "assistant": {
+    "enabled": true,
+    "role": "oribi-assistant",
+    "model": "example/assistant-model",
+    "effort": "high",
+    "agents": "/home/operator/.config/oribi/assistant/agents.json",
+    "report": "/home/operator/.config/oribi/assistant/model-validation-report.json",
+    "roleDocument": "/home/operator/.config/oribi/assistant/role.md",
+    "access": "mirror",
+    "turnTimeout": "10m",
+    "maxTurns": 24,
+    "klipspringer": "/home/operator/projects/klipspringer/bin/klipspringer"
+  }
+}
+```
+
+The default path is `$XDG_CONFIG_HOME/oribi/config.json`, or
+`~/.config/oribi/config.json`. `--config` overrides it. `roleDocument` defaults
+to `assistant/role.md` beside the config.
+
+`model` and `effort` are the Oribi chooser. Oribi does not name a provider:
+Blesbok selects among the providers in the dedicated `oribi-assistant` role.
+The routing document (`agents`) and its live `validate-models` report must
+already contain that role. Oribi refuses the launch when any role choice does not
+resolve to the configured model and effort, and it never rewrites the routing
+document or report.
+
+```json
+{
+  "agents": {
+    "oribi-assistant": {
+      "selection": "price",
+      "choices": [
+        {"provider": "provider-a", "model": "assistant-model-high"},
+        {"provider": "provider-b", "model": "assistant-model-high"}
+      ]
+    }
+  }
+}
+```
+
+The role document is the assistant's standing behaviour. Oribi writes a
+Blesbok-v1 manifest beside it at launch, hashing the exact bytes.
+
+**Why the routing document and report are required.** Klipspringer does not
+choose a model; its instruction manifest names a role. Blesbok resolves that
+role against the routing document, which declares each provider, each model's
+API id, context window and request parameters, and the role's ordered choices.
+The live `validate-models` report binds a launch to a clean validation of the
+exact routing-document bytes. A model name alone is not enough: without a role
+choice the gateway has nothing to resolve, and without a matching report it
+would be launching against unvalidated bytes. Oribi therefore verifies that the
+dedicated role's choices all resolve to the configured model and effort; it
+never edits the routing document or manufactures a report.
+
+### What the assistant receives
+
+The requesting step's `launch.json` is the source of access and directories:
+
+- the same `projectDirectory`, `sassaby-root`, `storage-root`, `registry-leaf`
+  and `issue-ref`;
+- the same `child-environment`, `permissions`, MCP declaration and capture
+  roots;
+- its own `state-root`, `state-dir`, `log-dir`, `ready-file`, `prompt-file` and
+  `oribi-assistant-...` step.
+
+It runs as a Klipspringer **observer**, so it publishes its own `@session`
+ready, bound and stop rows and its own journal in the same leaf — it is logged
+like any other agent — without replacing the requesting instance's liveness or
+telemetry. Oribi also writes `conversation.jsonl` in the assistant's state
+directory with the question, user messages, assistant turns, options and the
+selected option.
+
+### Protocol
+
+The assistant is instructed to answer each turn with one JSON object:
+
+```json
+{
+  "message": "What I understand and the trade-offs.",
+  "options": [
+    {"label": "Short name", "answer": "The exact text to submit.", "rationale": "Why."}
+  ]
+}
+```
+
+Oribi shows `message` as conversation and `options` as selectable rows. Prose
+remains prose; malformed or incomplete options are not invented.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `A` | on an open answerable escalation in the questions view, start or reopen the assistant |
+| `Tab` | move between the message input and the options |
+| `Enter` | send a message, or choose the selected option |
+| `v` | while an option is selected, show its exact `answer` text before submitting |
+| `y` / `n` | confirm or cancel submitting the selected option as the answer |
+| `Esc` | return to the questions list; the assistant keeps running |
+| `x` | stop the assistant |
+
+Selecting an option submits its `answer` through the same Eland
+`answer_queue_entry` path as the manual prompt. The assistant never writes the
+answer or the queue. The assistant view is offered only for an open, answerable
+escalation; disposition, repair and revision decisions remain in
+`oribi answer`.
+
 ## The interactive view
 
 `--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
@@ -661,7 +788,9 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
 
 While the **questions list** is open (`e`), row 8's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body becomes the list and the selected
-question's full detail. The header band itself does not change.
+question's full detail. While the **AI Assistant** is open (`A`), row 8 becomes
+`AI ASSISTANT` and the body becomes the conversation, options and message input.
+The header band itself does not change.
 
 The last row is the **control legend**, and it follows the cursor: every pane
 names `↑/↓` and `PgUp/Dn page`, while `←/→ log` is named in the log
@@ -916,7 +1045,8 @@ keeps its previous value until a real interval has passed.
 | `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
-| `e` | open the **questions** list: every escalation, question and response the live rows record; `↑`/`↓` move, `Enter` selects the issue, `a` answers an open escalation, and `Esc` closes the list |
+| `e` | open the **questions** list: every escalation, question and response the live rows record; `↑`/`↓` move, `Enter` selects the issue, `a` answers an open escalation, `A` starts the AI Assistant for an open escalation, and `Esc` closes the list |
+| `A` | in the questions list, start or reopen the AI Assistant for the selected open escalation |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 
@@ -968,6 +1098,8 @@ that will move on its own is never mistaken for one that will stay where it is.
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
 the selection marker. `--eland` names the MCP endpoint the answer prompt submits
 to and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
+`--config` names the optional AI Assistant config; without it, `A` is not
+offered.
 
 A job line suspended on a human escalation names the correlation, owner,
 question, finding and record path in the selection details, and the control

@@ -766,6 +766,8 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"F", "F", "follow"},
 		{"e", "e", "escalations"},
 		{"E", "E", "escalations"},
+		{"a", "a", "answer"},
+		{"A", "A", "assistant"},
 		{"q", "q", "quit"},
 		{"j", "j", "down"},
 		{"k", "k", "up"},

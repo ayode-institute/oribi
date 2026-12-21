@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/assistant"
 	"golang.org/x/term"
 )
 
@@ -111,6 +112,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	journalWanted := ""
 	journalReads := make(chan journalMsg, 1)
 	answers := make(chan answerMsg, 1)
+	var assistantEvents <-chan assistant.Event
+	if model.AssistantPort != nil {
+		assistantEvents = model.AssistantPort.Events()
+	}
 
 	request := func() {
 		if fetching {
@@ -352,9 +357,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				}
 				wantLog()
 			}
+		case event := <-assistantEvents:
+			model.applyAssistant(event)
+			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
 		case result := <-answers:
 			model.applyAnswer(result)
-			textMode.Store(model.AnswerPrompt != nil)
+			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
 		case <-refreshTicker.C:
 			request()
 		case <-cpuPrime:
@@ -387,7 +395,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if !model.key(key) {
 				return nil
 			}
-			textMode.Store(model.AnswerPrompt != nil)
+			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
 				go func(request AnswerRequest) {
 					summary, err := model.Answer(request)
@@ -508,6 +516,9 @@ func (m *Model) key(pressed string) bool {
 			m.RemoveNotice = "remove cancelled"
 		}
 		return true
+	}
+	if m.Assistant != nil {
+		return m.assistantKey(pressed)
 	}
 	if m.QuestionsOpen {
 		return m.questionsKey(pressed)
@@ -888,8 +899,10 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "remove"
 		case 'R':
 			output <- "refresh"
-		case 'a', 'A':
+		case 'a':
 			output <- "answer"
+		case 'A':
+			output <- "assistant"
 		case 'e', 'E':
 			output <- "escalations"
 		case 'y', 'Y':

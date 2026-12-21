@@ -99,6 +99,7 @@ func (s liveState) questionsOf() []render.Question {
 		queue := *instance.Queue
 		base.Ticket = queue.Ticket
 		base.State = queue.State
+		base.RunDir = queue.RunDir
 
 		if queue.Suspension != nil && (queue.Suspension.Reason == records.ReasonQuestion || queue.Suspension.Reason == records.ReasonDecision) {
 			question := base
@@ -225,6 +226,9 @@ func addRunQuestions(runDir, issue, key string, base render.Question, add func(r
 	for stepDir := range stepDirs {
 		stepBase := base
 		stepBase.Step = filepath.Base(stepDir)
+		stepBase.RunDir = runDir
+		stepBase.StepDir = stepDir
+		stepBase.LaunchFile = filepath.Join(stepDir, "launch.json")
 		stepEntryName := filepath.Base(stepDir)
 
 		questionPath := filepath.Join(stepDir, "question.json")
@@ -438,6 +442,15 @@ func mergeQuestion(target *render.Question, source render.Question) {
 	}
 	if target.ResponseRecord == "" {
 		target.ResponseRecord = source.ResponseRecord
+	}
+	if target.RunDir == "" {
+		target.RunDir = source.RunDir
+	}
+	if target.StepDir == "" {
+		target.StepDir = source.StepDir
+	}
+	if target.LaunchFile == "" {
+		target.LaunchFile = source.LaunchFile
 	}
 	if target.DecisionRef == "" {
 		target.DecisionRef = source.DecisionRef
