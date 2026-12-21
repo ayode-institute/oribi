@@ -198,6 +198,13 @@ type Show struct {
 	AttemptError string `json:"attemptError,omitempty"`
 	// Workflow is the writer-read canonical workflow state for this issue.
 	Workflow *records.Workflow `json:"workflow,omitempty"`
+	// Escalation is the versioned record a human-decision suspension points at,
+	// when it can be read.
+	Escalation *records.Escalation `json:"escalation,omitempty"`
+	// EscalationRef is the record path the suspension names.
+	EscalationRef string `json:"escalationRef,omitempty"`
+	// EscalationError is a named escalation record that exists but cannot be read.
+	EscalationError string `json:"escalationError,omitempty"`
 	// WorkflowSource names which writer record supplied it: snapshot, lease or
 	// attempt.
 	WorkflowSource string `json:"workflowSource,omitempty"`
@@ -734,6 +741,30 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	for _, line := range WorkflowLines(document.Workflow, at) {
 		fmt.Fprintln(w, line)
+	}
+	if document.Escalation != nil {
+		escalation := document.Escalation
+		fmt.Fprintln(w, "escalation correlation "+escalation.CorrelationID)
+		if escalation.Owner != "" {
+			fmt.Fprintln(w, "           owner "+escalation.Owner)
+		}
+		fmt.Fprintln(w, "           decision "+escalation.Decision)
+		fmt.Fprintln(w, "           question "+escalation.Question)
+		if escalation.Reason != "" {
+			fmt.Fprintln(w, "           reason "+escalation.Reason)
+		}
+		if escalation.Step != "" {
+			fmt.Fprintln(w, "           step "+escalation.Step)
+		}
+		if escalation.At != "" {
+			fmt.Fprintln(w, "           at "+escalation.At)
+		}
+		if document.EscalationRef != "" {
+			fmt.Fprintln(w, "           record "+document.EscalationRef)
+		}
+	}
+	if document.EscalationError != "" {
+		fmt.Fprintf(w, "escalation refused: %s\n", document.EscalationError)
 	}
 	if !document.Found {
 		fmt.Fprintf(w, "leaf  (no data for this issue)\n")
