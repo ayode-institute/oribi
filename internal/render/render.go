@@ -243,6 +243,9 @@ type Question struct {
 	Record         string   `json:"record,omitempty"`
 	QuestionRecord string   `json:"questionRecord,omitempty"`
 	ResponseRecord string   `json:"responseRecord,omitempty"`
+	RunDir         string   `json:"runDir,omitempty"`
+	StepDir        string   `json:"stepDir,omitempty"`
+	LaunchFile     string   `json:"launchFile,omitempty"`
 	DecisionRef    string   `json:"decisionRef,omitempty"`
 	DecisionFile   string   `json:"decisionFile,omitempty"`
 	Error          string   `json:"error,omitempty"`

@@ -16,6 +16,7 @@ import (
 // pane: the board's rows and records are left untouched and return on Escape.
 func (m *Model) openQuestions() {
 	m.QuestionsOpen = true
+	m.QuestionNotice = ""
 	m.clampQuestionCursor()
 	m.ensureQuestionVisible()
 }
@@ -67,6 +68,10 @@ func (m *Model) questionsKey(pressed string) bool {
 				Question: question.Question,
 			}
 			m.QuestionsOpen = false
+		}
+	case "assistant":
+		if !m.startAssistant() {
+			m.QuestionNotice = "assistant is available only for an open escalation"
 		}
 	}
 	return true
@@ -164,8 +169,18 @@ func (m *Model) questionHintBar() string {
 	answer := ""
 	if question, ok := m.selectedQuestion(); ok && m.questionCanAnswer(question) {
 		answer = " · a)nswer"
+		if m.AssistantPort != nil && question.LaunchFile != "" {
+			answer += " · A)ssistant"
+		}
 	}
-	return "questions | ↑/↓ · PgUp/Dn page · Home/End · Enter open issue" + answer + " · Esc close · R refresh · q quit"
+	notice := ""
+	if m.QuestionNotice != "" {
+		notice = " · " + m.QuestionNotice
+	}
+	if m.AnswerNotice != "" {
+		notice = " · " + m.AnswerNotice
+	}
+	return "questions | ↑/↓ · PgUp/Dn page · Home/End · Enter open issue" + answer + " · Esc close · R refresh · q quit" + notice
 }
 
 // questionsBody renders the full-body question list. It returns exactly rows

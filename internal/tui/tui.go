@@ -390,6 +390,12 @@ type Model struct {
 	QuestionSelected int
 	QuestionOffset   int
 	questionListRows int
+	QuestionNotice   string
+	// Assistant is the open AI Assistant conversation, and AssistantPort owns
+	// the process behind it. Nil AssistantPort means the config does not enable
+	// the assistant.
+	Assistant     *AssistantView
+	AssistantPort AssistantPort
 	// RecordPending reports that a read for the selected job is outstanding, so the
 	// pane may be showing its previous answer.
 	RecordPending bool
@@ -2826,7 +2832,9 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		line(m.detailsHeading(), center),
 		line("SELECTION DETAILS", right),
 	}
-	if m.QuestionsOpen {
+	if m.Assistant != nil {
+		titleBar = []string{line("AI ASSISTANT", width)}
+	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	}
 	return []string{
@@ -2874,6 +2882,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	selectedKey := m.selectedEntryKey()
 	m.entries = m.flatten(left, now)
 	m.restoreSelected(selectedKey)
+	if m.Assistant != nil {
+		lines = append(lines, m.assistantBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
 	if m.QuestionsOpen {
 		lines = append(lines, m.questionsBody(width, rows, now, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
@@ -3168,6 +3181,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // only the collection strip chooses a collection, and the details cursor must
 // be on that row. The two legends are not keys, so they stay wherever the cursor is.
 func (m *Model) hintBar() string {
+	if m.Assistant != nil {
+		return m.assistantHintBar()
+	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
 	}

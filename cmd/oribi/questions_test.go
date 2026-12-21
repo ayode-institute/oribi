@@ -70,6 +70,8 @@ func TestQuestionsOfMergesOneCorrelation(t *testing.T) {
 		row.Status != "open" || row.CorrelationID != "q-1" || row.Step != "implemented-1" ||
 		row.Question != "Which path should the route take?" ||
 		row.QuestionRecord != questionPath || row.DecisionRef != escalationPath ||
+		row.StepDir != filepath.Dir(questionPath) ||
+		row.LaunchFile != filepath.Join(filepath.Dir(questionPath), "launch.json") ||
 		row.Owner != "human:operator" {
 		t.Fatalf("row = %+v", row)
 	}

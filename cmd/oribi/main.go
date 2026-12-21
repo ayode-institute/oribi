@@ -27,6 +27,7 @@ import (
 
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/answer"
+	"github.com/ayode-institute/oribi/internal/assistant"
 	"github.com/ayode-institute/oribi/internal/corpus"
 	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -120,7 +121,7 @@ A leading flag names a live option, so "oribi --mode=tui --root DIR" and
 Usage:
   oribi live    --root DIR [--storage-root DIR] [--mode console|tui] [--json]
                                                        what is running now
-                                                       tui: [--interval 15s] [--no-color] [--eland URL]
+                                                       tui: [--interval 15s] [--no-color] [--eland URL] [--config PATH]
   oribi show    --root DIR [--storage-root DIR] --issue OWNER/REPO#N [--json]
                                                        one issue's leaf
   oribi check   --root DIR [--storage-root DIR] --issue OWNER/REPO#N
@@ -691,6 +692,7 @@ func liveCommand(args []string) error {
 	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
 	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit (for review and CI)")
 	elandURL := flags.String("eland", "http://127.0.0.1:18090/mcp", "Eland MCP endpoint used by the interactive answer prompt; loopback only")
+	configPath := flags.String("config", "", "Oribi assistant configuration (default: $XDG_CONFIG_HOME/oribi/config.json)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -713,7 +715,7 @@ func liveCommand(args []string) error {
 		if *printFrame {
 			return printOneFrame(root, *noColour)
 		}
-		return runTUI(root, *interval, *noColour, *elandURL)
+		return runTUI(root, *interval, *noColour, *elandURL, *configPath)
 	}
 	store := transitionStorePath(root)
 	memory := loadTransitions(store, transitionWindow, time.Now().UTC())
@@ -757,10 +759,44 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 	return nil
 }
 
+// assistantManager loads the optional assistant config. An absent default file
+// leaves the assistant off; an explicitly named or malformed file is refused.
+func assistantManager(path string) (*assistant.Manager, error) {
+	if strings.TrimSpace(path) == "" {
+		defaultPath, err := assistant.DefaultPath()
+		if err != nil {
+			return nil, nil
+		}
+		path = defaultPath
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("assistant configuration %q must be a clean absolute path", path)
+	}
+	config, err := assistant.Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !config.Assistant.Enabled {
+		return nil, nil
+	}
+	return assistant.NewManager(config), nil
+}
+
 // runTUI hands the live view to the terminal, refreshing it on the interval.
-func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL string) error {
+func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL, assistantConfigPath string) error {
 	current := liveState{}
 	model := &tui.Model{Root: root.Path()}
+	manager, err := assistantManager(assistantConfigPath)
+	if err != nil {
+		return err
+	}
+	if manager != nil {
+		model.AssistantPort = manager
+		defer manager.Close()
+	}
 	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := current.instances[key]
 		return analyseIssue(current.leaves[key], key, instance.Issue, instance)
