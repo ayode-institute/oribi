@@ -19,16 +19,20 @@ oribi is a small, shy antelope of African grassland, and the species uses high
 ground to watch the grassland without walking it. Photograph: Bernard DUPONT,
 CC BY-SA 2.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg).*
 
-Oribi is a reader. It derives nothing and repairs nothing. Every conclusion it
-prints is a conclusion a writer already recorded, cited to the row that recorded
-it. Its one mutation is the operator-confirmed removal of a single `_succeeded`
-index link; it unlinks exactly that entry and writes nothing else.
+Oribi is a reader. It repairs nothing. Every conclusion it prints is a conclusion
+a writer already recorded, cited to the row that recorded it, except the
+short-lived `transitioning...` state described below. Its only mutation of the
+registry is the operator-confirmed removal of a single `_succeeded` index link;
+it unlinks exactly that entry. It also writes local reader state outside the
+registry — a `transitions.json` memory for the live view and an on-disk usage
+cache — neither of which touches a leaf or any index.
 
 ## Contents
 
 - [The contract this reads](#the-contract-this-reads)
 - [Two writers, one vocabulary](#two-writers-one-vocabulary)
 - [The root is a launch parameter](#the-root-is-a-launch-parameter)
+- [Configuration files](#configuration-files)
 - [Install](#install)
 - [Commands](#commands)
 - [The interactive view](#the-interactive-view)
@@ -41,12 +45,13 @@ index link; it unlinks exactly that entry and writes nothing else.
 - [Build and validate](#build-and-validate)
 - [Status](#status)
 - [License](#license)
+- [About ĀYŌDÈ](#about-āyōdè)
 
 ## The contract this reads
 
 Storage v2 is two trees under one storage root. The registry holds the issue leaf
 and its three v2 collections; the raw journal, telemetry, plans, evidence and the
-two current-state snapshots live beside it under the storage root:
+current-state snapshots live beside it under the storage root:
 
 ```
 <storage-root>/
@@ -59,7 +64,8 @@ two current-state snapshots live beside it under the storage root:
     ├── plans/<run-id>/             plan/session/route/handoff documents
     ├── evidence/<run-id>/          verdicts, validation logs, diffs, attachments
     └── state/                      ready/launch/config, liveness.json,
-                                    supervision.json, lease.json, opencode.db
+                                    supervision.json, lease.json,
+                                    workflow.json, opencode.db
 ```
 
 The registry leaf is addressed **by issue first**: one leaf per issue, holding
@@ -67,7 +73,7 @@ every agent that ever worked on it, regardless of host or date.
 
 ```
 <root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-<8 digits>/
-        @session              ready/bound/stop identity, with storage references
+        @session              ready/stop identity, with storage references
         @state                append-only route history for the issue (one or more runs)
         @interventions        wake/start/stop/adopt attempts — delivered or not
         @pointer              only when covered by an umbrella issue
@@ -98,9 +104,10 @@ A leaf written before the v2 reset still carries `@liveness`, `@supervision`,
 `@provider`, `@tools` and `@summary`. Oribi reads those leaves through the
 legacy fallback, and `verify` accepts their collections rather than failing
 them; only a **new** leaf is required to keep the three-collection shape. The
-current liveness and supervision records are the local snapshots
-`state/liveness.json`, `state/supervision.json` and the route-level
-`state/lease.json`; the last `@state` row is the current route state and result.
+current liveness, supervision and workflow records are the local snapshots
+`state/liveness.json`, `state/supervision.json` and `state/workflow.json`;
+`state/lease.json` is the route-level lease, and the last `@state` row is the
+current route state and result.
 That collection is history for the **issue**, not for one run: an issue can be
 re-run, and each run's rows chain only within that
 run while `seq` stays monotonic across the leaf.
@@ -136,9 +143,10 @@ does not: the model identity and message shape; the full progress counter
 including `frames`; a tool call's phase and in-flight input, with the record its
 count came from; the summary's totals and tokens; the stop row's reason, exit
 code, wall time and tree kill; the ready row's instruction digest, declared
-environment names and storage references; the route row's decision and evidence;
-and the supervision row's process table, including the journal age — the
-independent witness to progress that the instance's own record cannot supply.
+environment names and storage references; the route row's decision (and, for a
+parked route, the archivist's evidence path); and the supervision row's process
+table, including the journal age — the independent witness to progress that the
+instance's own record cannot supply.
 
 Two states are refusals rather than absorptions. A collection that does not exist
 is not an empty one (see [What was done to help](#what-was-done-to-help)), and a
@@ -178,25 +186,27 @@ has. That distinction is the difference between a diagnosis and a false refusal.
 `--storage-root` names the tree that holds the local state. It is absolute and
 optional; when it is absent, a registry root named `registry` derives the parent
 as the storage root. The flag never changes the registry address: the leaf is
-still found from the issue string, and the storage tree is read only for the
-issue's `state/` directory. A `@session.storage` reference is preferred over a
-derived path, because it is the path the writer recorded.
+still found from the issue string, and the storage tree is read for the issue's
+`state/` and `logs/` directories (and the storage references the writer
+published). A `@session.storage` reference is preferred over a derived path,
+because it is the path the writer recorded.
 
 ## Configuration files
 
-Oribi has no configuration file. `--root` names the registry and `--storage-root` names the storage tree; every other input is a flag.
+Oribi has no configuration file. `--root` names the registry and `--storage-root` names the storage tree; every other input is a flag or an environment variable (`NO_COLOR`; `XDG_STATE_HOME`/`XDG_CACHE_HOME` for local reader state).
 
 ## Install
 
 Requirements: Go 1.27.4 or newer on Linux. The reading, console output and
 conformance suite need nothing beyond the standard library; the interactive view
 additionally uses `golang.org/x/term`, `github.com/mattn/go-runewidth` and
-`github.com/clipperhouse/uax29` for terminal raw mode and grapheme width. See
+`github.com/clipperhouse/uax29/v2` for terminal raw mode and grapheme width. See
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 Oribi reads whatever path it is given, so it works against a mounted store or a
-plain directory holding the same bytes. Nothing here needs FUSE, credentials or
-network access.
+plain directory holding the same bytes. No network access is required to read the
+registry; the interactive view may fetch a provider price page to price a charge
+the writer did not report, and shows the cost as unknown if that fetch fails.
 
 ```sh
 git clone https://github.com/ayode-institute/oribi.git
@@ -214,11 +224,13 @@ Oribi does not install dependencies, mount anything or start anything.
 ```sh
 oribi live --root /srv/registry               # --mode=console, the default
 oribi live --root /srv/registry --mode=tui    # the interactive view
+oribi live --root /srv/registry --json        # the same read as JSON
 oribi live --root ~/eland/registry --storage-root ~/eland
 ```
 
-The live view has two output modes, and nothing else in oribi does: every other
-command prints one document and exits.
+The live view has three output forms — `console` (default), `tui`, and `--json`
+— while every other command prints either its text document or `--json` and
+exits.
 
 | Mode | Output |
 |---|---|
@@ -242,18 +254,28 @@ example-project-00005002: refused: agent declared stalled — idle 20m0s since 0
 ```
 
 The enumeration is `ls _live`, plus `_waiting`, `_attention`, `_abandoned`,
-`_suspended` and `_succeeded` for routes that have left the live set: the links
-**are** the enumeration, so no index is read, no path is computed and no tree is
-walked. A refresh is one bounded read per listed leaf — `state/liveness.json`,
-`state/supervision.json` and `state/workflow.json` for a live instance, the
-newest `@state` row for a finished one — which is the cheapest read the state
-offers. Eland's active `_index/@pendingLeases` tickets are added as queued rows,
-so a launch waiting for a resource is visible before it ever appears in `_live`.
-The table is live-only: Eland moves a ticket's settled (`completed`/`abandoned`)
-history to `<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it
-from the table. A settled row that is still present during that transition is
-not shown, because its state is not active; an active `failed` ticket is shown
-with its ticket and last error.
+`_suspended` and `_succeeded` for routes that have left the live set, plus
+Eland's active `_index/@pendingLeases` tickets as queued rows. The links are the
+primary enumeration; the only index read is `_index/@pendingLeases`, and a queued
+ticket's leaf is resolved from its issue string. A refresh is one bounded read
+per listed leaf — `state/liveness.json`, `state/supervision.json` and
+`state/workflow.json` for a live instance, the newest `@state` row for a finished
+one — which is the cheapest read the state offers. A launch waiting for a
+resource is visible before it ever appears in `_live`. The table is live-only:
+Eland moves a ticket's settled (`completed`/`abandoned`) history to
+`<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it from the
+table. A settled row that is still present during that transition is not shown,
+because its state is not active; an active `failed` ticket is shown with its
+ticket and last error.
+
+**A job that just left the live set is still shown.** A job admitted by `_live`
+within the last 60 seconds and now in no index is re-added with its state shown
+as `transitioning...`. The memory is local reader state, not a registry row: it
+is persisted at `<storage-root>/oribi/transitions.json` (or the reader's XDG
+state directory, `$XDG_STATE_HOME/oribi/transitions.json`) so single-shot console
+reads minutes apart still know what was live. Nothing else about the row is
+altered. If the memory cannot be written, the read still succeeds; the next read
+starts without it.
 
 **A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
 with no live or finished row is drawn with its canonical workflow state
@@ -303,13 +325,15 @@ refreshes.
 ```sh
 oribi show --root /srv/registry --issue ayode-institute/blesbok#1
 oribi show --root ~/eland/registry --storage-root ~/eland --issue ayode-institute/blesbok#1
+oribi show --root /srv/registry --issue ayode-institute/blesbok#1 --json
 ```
 
 Resolves the address, follows at most one `@pointer`, and prints the leaf's
 verdict, route history, session, interventions, local state and the
-classification of its last turn. The route section is the `@state` history
-newest first; each row carries its `run`, and the first row is the current route
-state and result. A leaf may hold several runs, so `from`/`to` continuity is read
+classification of its last turn. The route section is the newest 50 `@state`
+rows, newest first; each row carries its `run`, and the first row is the current
+route state and result. When the leaf holds more, the section states the total
+and `… N older`. A leaf may hold several runs, so `from`/`to` continuity is read
 within each run and `seq` is the issue's global counter. When a leaf has no
 `@state` the section is absent rather than empty, and the legacy collections fill
 the rest of the record.
@@ -319,9 +343,9 @@ The tool, turn and summary detail is read from the run's local telemetry first �
 resolved through `@session.storage.logDir` or derived from the issue and
 `@state.run`. A legacy leaf with no local directory keeps reading
 `@tools`/`@provider`/`@summary`. The report states the telemetry directory it
-resolved, so a reader can see which store the detail came from. When the current
-step launched MCP servers, each one is stated with its commit, pid, CPU share
-and process state, from the record the launcher wrote beside the declaration.
+resolved, so a reader can see which store the detail came from. `show` prints the
+leaf's last tool row; the MCP servers a step launched are stated in the
+interactive record pane, not in `show`.
 
 The umbrella relation reads from either end: a covered issue answers from the
 umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
@@ -337,8 +361,10 @@ ticket, state, required resources, blockers and attempts. The row is read from
 oribi check --root /srv/registry --issue ayode-institute/blesbok#1
 ```
 
-`0` working, `3` stalled, `4` dead, `5` unmeasured, `2` usage error. This is the
-shape a launcher needs: the refusal text it prints is the text the contract
+`0` working or **lease-pending** (a route status); `1` error (including an
+invalid issue, an unreadable root or a missing `--issue`); `2` flag/usage parse
+error; `3` stalled; `4` dead or an issue with no data; `5` unmeasured. This is
+the shape a launcher needs: the refusal text it prints is the text the contract
 requires.
 The current state comes from the local snapshots through `--storage-root` (or
 `@session.storage`), with the legacy collections as the fallback for a leaf that
@@ -349,12 +375,15 @@ has not moved yet.
 ```sh
 oribi agents --root /srv/registry --agent merge-reviewer
 oribi runs   --root /srv/registry --run 20261205T182655Z-7aeda88813ee614a
+oribi agents --root /srv/registry --json
+oribi runs   --root /srv/registry --json
 ```
 
 ### `oribi interventions` — what was done to help
 
 ```sh
 oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1
+oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1 --limit 0
 ```
 
 ```
@@ -365,10 +394,11 @@ newest: tried: nudge (harness) at 00:00:00Z — refused: no live instance —
         the step was never helped, so the refusal is about the attempt
 ```
 
-Every recorded row is listed, including the attempts that never arrived and
-Eland's lifecycle actions. The `newest:` line cites the newest **help** row, not
-the newest row: a later `start-issued`/`stop-issued`/`adopted` cannot become the
-attempt a refusal is about. An empty
+The newest 10 rows are listed by default, including the attempts that never
+arrived and Eland's lifecycle actions; `--limit N` chooses another count and
+`--limit 0` prints every row. The `newest:` line cites the newest **help** row,
+not the newest row: a later `start-issued`/`stop-issued`/`adopted` cannot become
+the attempt a refusal is about. An empty
 collection prints the sentence that goes with it — *nothing tried to help* —
 rather than an empty table, because that is the answer to the only question the
 collection exists to answer.
@@ -425,15 +455,23 @@ contract names: the registry at `<out>/registry`, the local snapshots at
 collection and plain JSON for the snapshots. Open it with
 `--root <out>/registry`; the storage root is derived as `<out>`.
 
-It covers: the refusal that must not happen; a silent turn; a nudge delivered and
-ignored; a nudge refused with a reason; a step nothing tried to help; the two
-opposite duties (an upstream terminal error, and a caller cancellation); the
-umbrella cross-link; a pointer to a pointer; the killed instance whose link
-survives its dead target; a healthy leaf; a v2 leaf with a three-row terminal
-route history; a rerun leaf where a second run starts at `triaged` after the
-first run's terminal row; a leaf whose local state is absent and reads
-unmeasured; and the
-legacy leaves that still carry `@liveness`/`@supervision`.
+Among others, it covers: the refusal that must not happen; a silent turn; a nudge
+delivered and ignored; a nudge refused with a reason; a step nothing tried to
+help; the two opposite duties (an upstream terminal error, and a caller
+cancellation); the umbrella cross-link; a pointer to a pointer; the killed
+instance whose link survives its dead target; a healthy leaf; a v2 leaf with a
+three-row terminal route history; a rerun leaf where a second run starts at
+`triaged` after the first run's terminal row; a leaf whose local state is absent
+and reads unmeasured; a supervisor-wins case; a gateway-shape case; a
+supervisor-only case; a route-history case; a refused wake counted as a help
+attempt; lifecycle actions that are not help; a lease-pending case; a
+lease-pending case with no key; and the legacy leaves that still carry
+`@liveness`/`@supervision`.
+
+### `oribi version`
+
+`oribi version` prints the build's version (`devel` for a plain `make build`;
+`install.sh` stamps the revision).
 
 ## The interactive view
 
@@ -524,7 +562,14 @@ recent    01:05:06  disposition-2          completed
           01:00:40  feature-reviewed-2     completed
           00:41:27  implemented-2          completed
 usage     203.0M tokens · 4,646 calls · 154 agents · $30.67*
+
+LEASES
+lease     no lease held
 ```
+
+A `LEASES` block states the route's lease snapshot. When Eland has an active
+ticket, a `QUEUE` block follows with its ticket, state, resources, blockers and
+attempts.
 
 It reports where the run is, not what it has been through. `live` states the
 running instance's verdict, idle time, refusal and whether a wake reached it —
@@ -603,8 +648,9 @@ pane.
 After `STEP` the job line carries the job's measured use, summed over **every
 agent log** the leaf records — every session that has worked the issue, across
 every step and every route, not only the current instance. Each agent's
-completion summary (`@summary`) supplies its counts; an older instance without
-one is read from its raw journal, and that measurement is cached.
+completion summary supplies its counts when the leaf carries `@summary`; a new
+leaf keeps its summary under `logs/<run-id>/telemetry/summary.jsonl`, so its
+counts are measured from the raw journal, and that measurement is cached.
 `TTOK` is total tokens: input plus output, because cached tokens are part of
 input and reasoning is reported beside output, so adding either again would
 count it twice. `TOOL` is the number of tool calls across those logs. `COST` is
@@ -648,9 +694,9 @@ inverse line, like the cursor in every other pane; `↑`/`↓` move it a line an
 scrolls to keep the cursor visible. A **scrollbar** appears in the last cell when
 the text is taller than the body; the thumb shows where the window sits. Moving
 the centre selection starts the new text with the cursor on its first line.
-Three paragraphs add one instance fact each, all described below: the purpose of
-a role the selected line names, why a suspended job is parked, and the measured
-metrics of a selected history instance.
+Four paragraphs add one instance fact each, all described below: the purpose of
+a role the selected line names, why a suspended job is parked, why a blocked job
+is waiting for a lease, and the measured metrics of a selected history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -668,6 +714,9 @@ named instead, together with the archivist's evidence path when the row names
 one. The note ends with how the job is acknowledged: a new run, or removing the
 `_suspended` link.
 
+A **blocked** job carries `Why this job is blocked:` followed by the step, agent
+and recorded lease reason.
+
 The first column is the **workflow** state, read from `state/workflow.json`;
 the liveness verdict is stated separately in the gateway record (`verdict
 working`, `verdict stalled`, `verdict dead`, `verdict unmeasured`). A leaf whose
@@ -682,8 +731,9 @@ or `needs-human`, never a `gate-failed` state.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
-screen renders exactly one line, `Unable to render with screen width < 143
-characters`, and the board returns as soon as the terminal is wide enough again.
+screen renders `Unable to render with screen width < 143 characters`, a shorter
+one renders `oribi TUI requires at least 14 rows (current N)`, and the board
+returns as soon as the terminal is large enough again.
 
 Every chart states its scale in its label, and is drawn on that fixed scale so a
 column's height means a value rather than a position in whatever the window
@@ -701,8 +751,8 @@ baseline, and a counter that moved backwards — an interface reset — records 
 rate rather than a negative one.
 
 Host metrics are **whole local host** metrics, and they stay live when the
-registry is stale or unreadable — an unreadable registry marks the view `STALE`
-and keeps its rows, because an unreadable registry is not an empty fleet. Each
+registry is stale or unreadable — an unreadable registry marks the view `STALE`;
+the next successful read restores the rows. Each
 history character is one five-second interval; `·` means no sample for that
 interval, never zero. All seven percentage gauges share the 80% and 90%
 thresholds for colour and draw both as `|` scale marks; they are scale
@@ -724,9 +774,9 @@ keeps its previous value until a real interval has passed.
 | Key | Action |
 |---|---|
 | `↑`/`↓` or `k`/`j` | move the job-list selection, the records' cursor, the log's line cursor, or the selection details cursor |
-| `Page Up`/`Page Down` | move one page (the pane's visible height) |
+| `Page Up`/`Page Down` | move one page in the records, log and selection panes; move ten rows in the job list |
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
-| `←` / `→` | on the `LOGS` strip, choose the collection; on a history row, walk its MCP-server nodes |
+| `←` / `→` | on the `LOGS` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
 | `r` | on the job list's successfully completed job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
@@ -785,13 +835,13 @@ the selection marker.
 ## The job line
 
 Each live instance is **one line**: its status glyph, the writer-recorded
-workflow state, its idle time, its current state, the measured use summed over
-every agent log, and the key. Nothing hangs under it, and no key expands it.
+workflow state, its idle time, the step it is serving, the measured use summed
+over every agent log, and the key. Nothing hangs under it, and no key expands it.
 
 ```
-▶  [active        5s      tool_input       -     -        - …-00000002]
-▶   active        20m0s   thinking         -     -        - …-00000003
-✖   failed        1h0m0s  idle             -     -        - …-00000011
+▶  [active        5s      implemented-1      -     -        - …-00000002]
+▶   active        20m0s   feature-reviewed-3 -     -        - …-00000003
+✖   failed        1h0m0s  fixing-6           -     -        - …-00000011
 ```
 
 The three producers — Hartebeest (the route), Klipspringer (the session and its
@@ -835,7 +885,8 @@ history   2 instance(s), newest first
 The process line is the supervisor's own sample, in the units a reader can use:
 `rss` is resident memory, `cpu` is elapsed CPU time — the row's `cpuTicks` at
 USER_HZ, so 11532 ticks read as `115.320s` — and `openFiles` is a descriptor
-count. A field the row omits shows `-`, never zero.
+count. `rss` and `cpu` show `-` when the row omitted them; `alive` and
+`openFiles` print their decoded `false`/`0`.
 
 Every producer's record states what that producer recorded, after the job's
 gateway status, and nothing more:
@@ -847,9 +898,10 @@ gateway status, and nothing more:
 | Blesbok | `state/liveness.json`, `@session`, and on a legacy leaf `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
 
 Eland's `_index/@pendingLeases` row is shown in the record when the issue has an
-active ticket: `queue ticket <n> <state>`, the required resources, the blockers
-and the attempt count. A missing collection is not an empty queue; a row that
-cannot be decoded is refused with its reason.
+active ticket: `queue ticket <n> <state>` and its blockers. The analysis and
+`show` add the required resources, pending-lease keys and attempt count. A
+missing collection is not an empty queue; a row that cannot be decoded is
+refused with its reason.
 
 The session record carries the job's **history**, not only its present. A leaf is
 per issue, so every instance that ever worked it appended its own `ready` row, and
@@ -889,9 +941,9 @@ of the leaf; they belong to the row, and another leaf's node is never carried
 over. A legacy
 instance whose ready row records no storage has no log to read.
 
-A tool row carries the call's progress while its input streams
-(`chars=… elapsed=…`) and its outcome when it ends (`status=… duration=… in=…B
-out=…B`, plus `truncated` or `exit` when recorded). The tool's **arguments** are
+A tool log row states its `phase`, its `status` and `inputChars` while input
+streams. The details column adds `status`, `durationMs`, `outputBytes`, `exit`
+and `truncated` when the row records them. The tool's **arguments** are
 not in `tools.jsonl`; they live in the run's raw capture journal. Tab to the log
 pane and the details column reads that journal entry for the selected call: the
 tool, its status, the permission decisions, the input (the patch text, the shell
@@ -951,13 +1003,14 @@ registry is issue-addressed — `<root>/<project>/<dd>/<dd>/<dd>/<dd>/<project>-
 — so a leaf is found from an issue and never from a host or a date. Klipspringer's
 raw evidence tree is not addressed that way and never was: it lives at
 `<state-root>/raw/<host>/<date>/<time>-<pid>-<role>/`, in its own store, which the
-registry contract does not govern. `@supervision.run` and the ready row's
-`storage.runDir` are the pointers from the registry to that directory, so they
-are printed in the details pane, where a long path can wrap, and not in the job
-line, where it reads like an address it is not.
+registry contract does not govern. `@supervision.run` is printed in the details
+pane as `evidence`; the ready row's `storage.runDir` is carried in `show --json`
+and used to resolve telemetry, but is not printed in the details pane.
 
-Only the selected job's record is read; reading it for every job would mean
-reading every leaf, which is the cost this view exists to avoid.
+The job list reads each live leaf's current state and its measured use; the
+selected job's full record — the tool, turn and summary detail — is read only for
+the selection. Reading every leaf for the rows nobody is looking at is the cost
+this view avoids.
 
 Finding a job's last turn means walking back through `@provider` from the newest
 row, because a mid-turn instance writes deltas after its last `finish` — up to 64
@@ -967,8 +1020,8 @@ proof the cached turn is still current, and moving the cursor back to a job cost
 one cheap read instead of repeating the walk. Everything above is a summary
 built from the reads the list already needs.
 
-**The log pane.** The centre column is split horizontally: the records pane on
-top, and one collection of the selected job's leaf below it.
+**The log pane.** The lower half of the centre column shows one collection of the
+selected job's leaf (see the layout above).
 
 Which collection is chosen **explicitly**, not inferred from the selected line.
 The records pane's first row, in the record column, is the log strip: the leaf's
@@ -978,12 +1031,12 @@ strip and the record's own lines. With the strip selected, the description
 column explains the strip rather than a field.
 
 ```
-LOGS  [@state]  @interventions  @session  local/liveness.json  local/supervision.json
+LOGS  @interventions  @session  [@state]  local/liveness.json  local/supervision.json
 issue     ayode-institute/blesbok#2
 leaf      blesbok/00/00/00/02/blesbok-00000002
 ...
 ── LOGS · @state ──────────────────────────────────────────────────────────────
-03:18:45 state feature-reviewed→fixing completed seq=7 decision=request_changes
+03:18:45 state feature-reviewed→fixing completed run=… seq=7 decision=request_changes
 02:57:05 state implemented-1→feature-reviewed completed seq=6
 ```
 
@@ -1054,16 +1107,18 @@ elapsed seconds. `@interventions` is read in either spelling the writers use —
 contract's `kind` rows and the supervisor's `action` rows — rather than reporting
 one vocabulary as unreadable, and a `@pointer` is printed as the address it is.
 
-The details pane shows the same rows the console view prints, in the same order,
-so the two views cannot disagree about an instance.
+The record pane states the producers' records in the order gateway, route,
+session; the console prints one table row per instance plus its refusal, queue
+and workflow summaries.
 
 What the view reads is deliberately narrow. The job list needs one current-state
-read per live instance — the local `state/liveness.json` and
-`state/supervision.json`, or the legacy collections when those files are absent;
-the details pane is filled for the **selected** instance only, on
+read and one measured-use read per live instance — the local
+`state/liveness.json`, `state/supervision.json` and `state/workflow.json`, or the
+legacy collections when those files are absent, plus the usage totals the row
+shows; the details pane is filled for the **selected** instance only, on
 startup and whenever the selection moves. Its tool, turn and summary detail comes
 from the run's local telemetry (`logs/<run-id>/telemetry/*.jsonl`), with the
-legacy collections as the fallback. Reading every leaf to fill the rows
+legacy collections as the fallback. Filling every leaf's full record for the rows
 nobody is looking at cost 1.4 seconds to open a 300-instance registry, and a
 details pane shows one record. On a legacy leaf, the last `finish` row is found
 by walking back at most 64 rows with the store's index selectors where the mount
@@ -1089,11 +1144,11 @@ writer's current record and wins over a legacy row when both exist.
 | Reading | Action |
 |---|---|
 | `verdict:"working"` | **Do not refuse.** Elapsed time is irrelevant; only idleness is. |
-| `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt`, every `sinceStart` counter, and what was done to help. |
+| `verdict:"stalled"` | Refuse. The message must carry `idleMs`, `lastProgressAt`, every `sinceStart` counter it prints (`reasoning`, `content`, `toolArgs`, `endedToolCalls`, `turns`), and what was done to help. |
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 | no liveness record, no supervision record | **Unmeasured.** A missing record is not a death, and the reader does not fall back to guessing. Exit code `5`. |
-| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. A parked route whose newest stop row records a lease wait is shown as **blocked**, not `suspended`. |
+| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. A parked route whose newest stop row records a lease wait keeps the `suspended` verdict and carries the canonical workflow state `waiting-for-lease`; the lease wait is a workflow state, not a separate liveness verdict. |
 | no liveness record, `supervision.alive:true` | **Unmeasured.** The instance is not dead, and nothing recorded whether it is working. Exit code `5`. |
 | no liveness record, `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 
@@ -1213,7 +1268,11 @@ a journal it did not parse.
 
 | Terminal | Outcome |
 |---|---|
+| `{kind:"stop"}` or `{kind:"done"}` | **final answer** |
+| `{kind:"tool_calls"}` or `{kind:"tool_use"}` | **turn boundary** — the work continues |
+| `{kind:"length"}`, `{kind:"truncated"}` or `{kind:"response_limit"}` | **truncated** |
 | `{kind:"error", source:"upstream"}` | **provider failure** — not a stall, not our failure; waiting cannot fix it. Reports `frameId`, `provider`, `model`. |
+| `{kind:"error"}` with another source | **unrecognized** |
 | `{kind:"none"}` | **caller cancellation** — never a provider failure. |
 | otherwise | the `outcome`/`finishReason` pair, or `unrecognized`. |
 
@@ -1262,16 +1321,20 @@ change.
 
 1. **Read-only, with one confirmed exception.** Oribi never writes to a leaf,
    never repairs a stale `_live` link and never replays a journal. Link repair
-   belongs to the next launch on that issue. The one mutation is the operator's
-   confirmed removal of one `_succeeded` index link (`r` in the TUI): it unlinks
-   exactly that entry and alters nothing else.
+   belongs to the next launch on that issue. Its only mutation of the registry is
+   the operator's confirmed removal of one `_succeeded` index link (`r` in the
+   TUI): it unlinks exactly that entry and alters nothing else. It also writes
+   local reader state outside the registry (the `transitioning...` memory and the
+   usage cache), which touches no leaf and no index.
 2. **No second opinion.** Verdicts, counters and classifications are read, not
    recomputed.
 3. **No silent absence.** A dangling link is reported as a link; an unreadable
    leaf is reported with its reason; a collection past the read bound is
    refused rather than truncated.
-4. **Every report names its tree and its instant.** Each document carries the
-   root it was read from and the time it was read at.
+4. **Every report names its tree and its instant.** Every JSON document carries
+   the root it was read from and the time it was read at. The text forms name the
+   root where they report one: `live`, `show`, `interventions` and `verify`;
+   `check` prints only the verdict and refusal.
 5. **The selector is an optimization, not a different answer.** Where a mount
    serves `[_last]`, Oribi asks for one row; where a plain directory holds the
    same bytes, Oribi reads the collection and takes the same row. There is one
@@ -1296,11 +1359,11 @@ than about a fixture.
 
 ## Status
 
-`v0.x`, pre-release. The storage v2 contract this reads is being implemented
-upstream; until those implementations land, this repository is the contract's
-executable form — the reader and the conformance suite it will be judged
-against. No compatibility promise is published yet: a breaking change may land
-in a minor release, and its commit message says so.
+`v0.x`, pre-release. Oribi reads both the storage-v2 contract and the legacy
+leaves; the writers now publish v2, and this repository carries the reader and
+the conformance suite the contract is judged against. No compatibility promise
+is published yet: a breaking change may land in a minor release, and its commit
+message says so.
 
 Everything outside `cmd/` is under `internal/` and may change in any release.
 
@@ -1308,3 +1371,15 @@ Everything outside `cmd/` is under `internal/` and may change in any release.
 
 MIT. Source headers carry the ĀYŌDÈ notice and `SPDX-License-Identifier: MIT`.
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## About ĀYŌDÈ
+
+ĀYŌDÈ is a public benefit corporation dedicated to advancing youth through
+opportunities in digital education. As part of that public mission, we develop our
+internal tooling in the open and release it under the [MIT License](LICENSE), so
+that what we build for our own programs can be inspected, reused and improved by
+anyone.
+
+This project is one of the components we have chosen to release; our educational
+platform and client applications are proprietary. Learn more at
+[ayode.institute](https://ayode.institute).
