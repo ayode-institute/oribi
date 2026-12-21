@@ -783,6 +783,9 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"end", "\x1b[F", "end"},
 		{"home vt", "\x1b[1~", "home"},
 		{"end vt", "\x1b[4~", "end"},
+		{"enter", "\r", "enter"},
+		{"enter line feed", "\n", "enter"},
+		{"escape", "\x1b", "escape"},
 	} {
 		keys := make(chan string, 4)
 		go readKeys(strings.NewReader(tc.input), keys)
@@ -793,6 +796,37 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Errorf("%s: produced no key at all", tc.name)
+		}
+	}
+}
+
+// A lone ESC is a key, not the start of an escape sequence that never comes.
+// When a byte does follow it, the pair is an escape sequence or an escape plus
+// the next key, and the next key is not dropped.
+func TestReadKeysEmitsALoneEscape(t *testing.T) {
+	keys := make(chan string, 1)
+	go readKeys(strings.NewReader("\x1b"), keys)
+	select {
+	case got := <-keys:
+		if got != "escape" {
+			t.Fatalf("decoded %q, want escape", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("a lone ESC produced no key")
+	}
+}
+
+func TestReadKeysKeepsTheKeyAfterEscape(t *testing.T) {
+	keys := make(chan string, 2)
+	go readKeys(strings.NewReader("\x1be"), keys)
+	for index, want := range []string{"escape", "escalations"} {
+		select {
+		case got := <-keys:
+			if got != want {
+				t.Fatalf("key %d = %q, want %q", index, got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("key %d produced nothing", index)
 		}
 	}
 }

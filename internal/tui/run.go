@@ -786,10 +786,18 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 	reader := bufio.NewReader(input)
 	state := 0
 	text := func() bool { return textMode != nil && textMode.Load() }
+	var pending rune
+	hasPending := false
 	for {
-		character, _, err := reader.ReadRune()
-		if err != nil {
-			return
+		var character rune
+		if hasPending {
+			character, hasPending = pending, false
+		} else {
+			var err error
+			character, _, err = reader.ReadRune()
+			if err != nil {
+				return
+			}
 		}
 		switch state {
 		case 1: // saw ESC
@@ -797,9 +805,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				state = 2
 			} else {
 				state = 0
-				if text() {
-					output <- "escape"
-				}
+				output <- "escape"
+				pending, hasPending = character, true
 			}
 			continue
 		case 2: // saw ESC [
@@ -864,7 +871,13 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 		}
 		switch character {
 		case 0x1b:
-			state = 1
+			if reader.Buffered() == 0 {
+				output <- "escape"
+			} else {
+				state = 1
+			}
+		case '\r', '\n':
+			output <- "enter"
 		case 'q', 'Q':
 			output <- "quit"
 		case 'k':
