@@ -195,7 +195,7 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 	m.questionListRows = listRows
 	m.ensureQuestionVisible()
 
-	lines = append(lines, style(line(m.questionColumns(width, "STATUS", "ISSUE", "TICKET", "STEP", "AGE", "OWNER", "QUESTION"), width), boldStyle, colour))
+	lines = append(lines, style(line(m.questionColumns(" ", "STATUS", "ISSUE", "TICKET", "STEP", "AGE", "OWNER", "QUESTION"), width), boldStyle, colour))
 	if len(m.Questions) == 0 {
 		// The title already says zero; this is the statement that the live rows
 		// recorded no question, not an empty table.
@@ -211,7 +211,11 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 				continue
 			}
 			question := m.Questions[index]
-			row := line(m.questionColumns(width, questionStatus(question), question.Issue, questionTicket(question), question.Step, questionAge(question.At, now), question.Owner, questionSummary(question)), width)
+			marker := " "
+			if index == m.QuestionSelected {
+				marker = ">"
+			}
+			row := line(m.questionColumns(marker, questionStatus(question), question.Issue, questionTicket(question), questionStep(question), questionAge(question.At, now), question.Owner, questionSummary(question)), width)
 			if index == m.QuestionSelected {
 				row = style(row, selectStyle, colour)
 			}
@@ -245,14 +249,15 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 
 // questionColumns lays out the question list's fixed cells. The QUESTION cell
 // takes the rest of the width; a narrow screen truncates it, never the identity.
-func (m *Model) questionColumns(width int, status, issue, ticket, step, age, owner, question string) string {
-	const statusWidth = 9
+func (m *Model) questionColumns(marker, status, issue, ticket, step, age, owner, question string) string {
+	const statusWidth = 10
 	const issueWidth = 38
 	const ticketWidth = 6
 	const stepWidth = 18
 	const ageWidth = 8
 	const ownerWidth = 14
 	return strings.Join([]string{
+		line(marker, 1),
 		line(status, statusWidth),
 		padEllipsisTail(clean(issue), issueWidth),
 		fmt.Sprintf("%*s", ticketWidth, line(ticket, ticketWidth)),
@@ -298,6 +303,16 @@ func questionInstant(value string) (time.Time, bool) {
 	return instant, true
 }
 
+// questionStep is the step id when the run recorded one. The queue row can
+// only name the workflow state, so the state is the fallback rather than a
+// guessed step.
+func questionStep(question Question) string {
+	if strings.TrimSpace(question.Step) != "" {
+		return question.Step
+	}
+	return question.State
+}
+
 func questionStatus(question Question) string {
 	if question.Status == "" {
 		return "recorded"
@@ -319,7 +334,7 @@ func questionSummary(question Question) string {
 	switch {
 	case strings.TrimSpace(question.Question) != "":
 		return strings.TrimSpace(question.Question)
-	case question.Status == "in progress":
+	case question.Status == "arbiter":
 		return "(arbiter decision in progress)"
 	case strings.TrimSpace(question.Decision) != "":
 		return question.Decision
@@ -356,7 +371,7 @@ func (m *Model) questionDetailLines(width int, colour bool) []string {
 	switch {
 	case question.Answer != "":
 		add("response", "answer: "+question.Answer)
-	case question.Open:
+	case question.Open || question.Status == "asked" || question.Status == "arbiter":
 		add("response", "not recorded")
 	case question.Decision == "repair" || question.Decision == "disposition":
 		add("response", question.Decision+": "+question.Reason)

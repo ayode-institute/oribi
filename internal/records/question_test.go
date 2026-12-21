@@ -76,12 +76,12 @@ func TestDecodeQueryResponseRefusesAnUnusableRecord(t *testing.T) {
 }
 
 func TestDecodeDecision(t *testing.T) {
-	raw := []byte(`{"v":1,"correlationId":"q-1","issue":"o/p#1","decision":"answer","question":"Which path?","answer":"The narrow one.","decidedAt":"2026-12-21T10:02:00Z"}`)
+	raw := []byte(`{"v":1,"correlationId":"q-1","route":"/r","issue":"o/p#1","decision":"answer","question":"Which path?","answer":"The narrow one.","decidedAt":"2026-12-21T10:02:00Z"}`)
 	record, err := DecodeDecision(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.CorrelationID != "q-1" || record.Decision != "answer" ||
+	if record.CorrelationID != "q-1" || record.Route != "/r" || record.Decision != "answer" ||
 		record.Question != "Which path?" || record.Answer != "The narrow one." {
 		t.Fatalf("record = %+v", record)
 	}

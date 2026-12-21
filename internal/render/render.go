@@ -1061,7 +1061,7 @@ func WriteQuestions(w io.Writer, document Questions) {
 		switch {
 		case row.Answer != "":
 			writeQuestionField(w, "response", "answer: "+row.Answer)
-		case row.Open:
+		case row.Open || row.Status == "asked" || row.Status == "arbiter":
 			writeQuestionField(w, "response", "not recorded")
 		case row.Decision == "repair" || row.Decision == "disposition":
 			writeQuestionField(w, "response", row.Decision+": "+row.Reason)

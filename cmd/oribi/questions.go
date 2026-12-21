@@ -8,6 +8,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -90,7 +91,7 @@ func (s liveState) questionsOf() []render.Question {
 			continue
 		}
 		base := render.Question{
-			Key: instance.Key, Issue: issue, Step: stepOf(instance),
+			Key: instance.Key, Issue: issue,
 		}
 		if instance.Queue == nil {
 			continue
@@ -98,9 +99,6 @@ func (s liveState) questionsOf() []render.Question {
 		queue := *instance.Queue
 		base.Ticket = queue.Ticket
 		base.State = queue.State
-		if base.Step == "" {
-			base.Step = queue.State
-		}
 
 		if queue.Suspension != nil && (queue.Suspension.Reason == records.ReasonQuestion || queue.Suspension.Reason == records.ReasonDecision) {
 			question := base
@@ -136,8 +134,10 @@ func (s liveState) questionsOf() []render.Question {
 			question := base
 			question.DecisionFile = queue.DecisionFile
 			question.Record = queue.DecisionFile
-			raw, err := os.ReadFile(queue.DecisionFile)
-			if err != nil {
+			if !cleanAbsolute(queue.DecisionFile) {
+				question.Status = "unreadable"
+				question.Error = fmt.Sprintf("decision file %q must be a clean absolute path", queue.DecisionFile)
+			} else if raw, err := os.ReadFile(queue.DecisionFile); err != nil {
 				question.Status = "unreadable"
 				question.Error = err.Error()
 			} else if decision, err := records.DecodeDecision(raw); err != nil {
@@ -164,7 +164,15 @@ func (s liveState) questionsOf() []render.Question {
 			}
 		}
 		if runDir != "" {
-			addRunQuestions(runDir, issue, instance.Key, base, add)
+			if cleanAbsolute(runDir) {
+				addRunQuestions(runDir, issue, instance.Key, base, add)
+			} else {
+				question := base
+				question.Record = runDir
+				question.Status = "unreadable"
+				question.Error = fmt.Sprintf("run directory %q must be a clean absolute path", runDir)
+				add(question)
+			}
 		}
 	}
 
@@ -319,7 +327,11 @@ func addRunQuestions(runDir, issue, key string, base render.Question, add func(r
 				row := stepBase
 				row.CorrelationID = record.inFlight
 				row.Record = filepath.Join(stepDir, "arbiter", record.inFlight)
-				row.Status = "in progress"
+				row.Status = "arbiter"
+				if strings.Contains(record.inFlight, "unreadable") {
+					row.Status = "unreadable"
+					row.Error = record.inFlight
+				}
 				add(row)
 				continue
 			}
@@ -342,6 +354,13 @@ func addRunQuestions(runDir, issue, key string, base render.Question, add func(r
 			add(row)
 		}
 	}
+}
+
+// cleanAbsolute reports whether a writer-supplied path is absolute and already
+// clean. A relative path would be resolved against the reader's working
+// directory, which is not the tree the writer recorded.
+func cleanAbsolute(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
 
 // questionKey is the correlation when one is recorded, and the record path

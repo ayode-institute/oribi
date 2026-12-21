@@ -131,6 +131,7 @@ func DecodeQueryResponse(raw []byte) (QueryResponse, error) {
 type Decision struct {
 	V             int    `json:"v"`
 	CorrelationID string `json:"correlationId"`
+	Route         string `json:"route,omitempty"`
 	Issue         string `json:"issue,omitempty"`
 	Decision      string `json:"decision"`
 	Question      string `json:"question,omitempty"`

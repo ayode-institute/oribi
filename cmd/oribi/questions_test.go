@@ -67,7 +67,7 @@ func TestQuestionsOfMergesOneCorrelation(t *testing.T) {
 	}
 	row := rows[0]
 	if row.Ticket != 7 || !row.Open || !row.Answerable ||
-		row.Status != "open" || row.CorrelationID != "q-1" ||
+		row.Status != "open" || row.CorrelationID != "q-1" || row.Step != "implemented-1" ||
 		row.Question != "Which path should the route take?" ||
 		row.QuestionRecord != questionPath || row.DecisionRef != escalationPath ||
 		row.Owner != "human:operator" {
@@ -82,7 +82,7 @@ func TestQuestionsOfReadsAHumanDecision(t *testing.T) {
 	_, escalationPath := questionFixture(t, runDir)
 	decisionPath := filepath.Join(runDir, "decisions", "ticket-7-abc.json")
 	writeQuestionFile(t, decisionPath,
-		`{"v":1,"correlationId":"q-1","issue":"o/p#1","decision":"answer","question":"Which path should the route take?","answer":"The narrow one.","decidedAt":"2026-12-21T10:02:00Z"}`)
+		`{"v":1,"correlationId":"q-1","route":"/r","issue":"o/p#1","decision":"answer","question":"Which path should the route take?","answer":"The narrow one.","decidedAt":"2026-12-21T10:02:00Z"}`)
 	state := questionState(t, runDir, escalationPath, decisionPath)
 	// An answered ticket is no longer suspended; the decision file is the record
 	// that resumes it.
@@ -139,6 +139,21 @@ func TestQuestionsOfReportsAnUnreadableRecord(t *testing.T) {
 	if len(rows) != 1 || rows[0].Status != "unreadable" || rows[0].Error == "" ||
 		!strings.Contains(rows[0].Record, "question.json") {
 		t.Fatalf("rows = %+v, want the malformed question reported", rows)
+	}
+}
+
+// A writer-supplied relative path is refused before the reader opens anything
+// relative to its own working directory.
+func TestQuestionsOfRefusesARelativeDecisionFile(t *testing.T) {
+	state := questionState(t, t.TempDir(), "", "")
+	queue := state.document.Instances[0].Queue
+	queue.Suspension = nil
+	queue.Status = records.StatusQueued
+	queue.DecisionFile = "decisions/ticket-7.json"
+	rows := state.questionsOf()
+	if len(rows) != 1 || rows[0].Status != "unreadable" ||
+		!strings.Contains(rows[0].Error, "clean absolute path") {
+		t.Fatalf("rows = %+v, want the relative decision path refused", rows)
 	}
 }
 
