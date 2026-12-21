@@ -104,16 +104,19 @@ type Process struct {
 	SupervisingAgent string `json:"supervisingAgent,omitempty"`
 }
 
-// SuspendedVerdict is the board status of a route that left the live set without
-// finishing: it stopped, or reached the machine's negative terminal. It is a
-// status about the route, not a liveness verdict from a writer's row: the route
-// is parked, waiting for the operator, rather than running.
+// SuspendedVerdict is the board status of a route whose execution status is
+// suspended. It is a status about the route, not a liveness verdict from a
+// writer's row: the route is halted in its current state, waiting for a
+// question, decision, failure, completion, lease or dependency.
 const SuspendedVerdict = "suspended"
 
-// SucceededVerdict is the board status of a route that reached a terminal it did
-// not fail into. Like SuspendedVerdict it is the finished index's status, not a
-// liveness verdict; the terminal state itself is in the row's state field.
+// SucceededVerdict is the board status of a terminal route whose outcome is
+// delivered.
 const SucceededVerdict = "succeeded"
+
+// ClosedVerdict is the board status of a terminal route with an authorised
+// non-delivery outcome. It is a decided closure, never a failure to report.
+const ClosedVerdict = "closed"
 
 // QueuedVerdict is Eland's pending-launch status for a run or route that has not
 // started yet. Like SuspendedVerdict it is a route status, not a liveness verdict.
@@ -122,11 +125,6 @@ const QueuedVerdict = "queued"
 // FailedVerdict is Eland's terminal launch failure. It is distinct from the
 // liveness verdict "dead": the queue could not start the route.
 const FailedVerdict = "failed"
-
-// BlockedVerdict is a parked route whose writer recorded a lease wait. The
-// distinction matters to an operator: the route could not proceed for lack of a
-// lease, rather than stopping for some other reason.
-const BlockedVerdict = "blocked"
 
 // DisplayVerdict renders a verdict or route status for a human reader. The JSON
 // vocabulary stays the writer's (`lease-pending`); only the display carries the
@@ -140,15 +138,17 @@ func DisplayVerdict(verdict string) string {
 
 // Live is the document `oribi live` prints.
 type Live struct {
-	Root      string     `json:"root"`
-	ReadAt    string     `json:"readAt"`
-	Links     int        `json:"links"`
-	Succeeded int        `json:"succeeded"`
-	Suspended int        `json:"suspended"`
-	Blocked   int        `json:"blocked"`
-	Waiting   int        `json:"waiting"`
-	Attention int        `json:"attention"`
-	Abandoned int        `json:"abandoned"`
+	Root      string `json:"root"`
+	ReadAt    string `json:"readAt"`
+	Links     int    `json:"links"`
+	Succeeded int    `json:"succeeded"`
+	Closed    int    `json:"closed"`
+	Suspended int    `json:"suspended"`
+	Attention int    `json:"attention"`
+	Waiting   int    `json:"waiting"`
+	// Stale counts index entries whose workflow record is absent, unreadable or
+	// says the route is still running. They are reported, never silently dropped.
+	Stale     int        `json:"stale,omitempty"`
 	Instances []Instance `json:"instances"`
 	// QueueError reports an unreadable _index/@pendingLeases collection. The
 	// live rows still stand; the queue question is refused, not omitted.
@@ -254,100 +254,158 @@ type Verify struct {
 	Findings   []verify.Finding `json:"findings"`
 }
 
-// DisplayWorkflow renders the canonical workflow state for a reader. The
-// persisted vocabulary keeps hyphens; the display states the phrase.
-func DisplayWorkflow(state string) string {
-	switch state {
-	case string(records.WorkflowWaitingForLease):
-		return "waiting for lease"
-	case string(records.WorkflowWaitingForDependency):
-		return "waiting for dependency"
-	case string(records.WorkflowNeedsHuman):
-		return "needs human"
-	}
-	if state == "" {
+// DisplayWorkflow renders a version-2 workflow record for a reader. Running is
+// the current state. Suspended is `suspended <elapsed>`, with `holding: <state>`
+// when the state kind is holding; the elapsed time is display-only and never
+// changes the status. Terminal is `<state> <outcome>`.
+func DisplayWorkflow(workflow *records.Workflow, at time.Time) string {
+	if workflow == nil {
 		return "not recorded"
 	}
-	return state
+	switch workflow.Status {
+	case records.StatusQueued:
+		return "queued"
+	case records.StatusSuspended:
+		text := "suspended"
+		if elapsed, ok := suspensionElapsed(workflow.Suspension, at); ok {
+			text += " " + elapsed
+		}
+		if workflow.StateKind == records.StateKindHolding && workflow.State != "" {
+			text += " · holding: " + workflow.State
+		}
+		return text
+	case records.StatusTerminal:
+		outcome := ""
+		if workflow.Terminal != nil {
+			outcome = string(workflow.Terminal.Outcome)
+		}
+		switch {
+		case workflow.State != "" && outcome != "":
+			return workflow.State + " " + outcome
+		case workflow.State != "":
+			return workflow.State
+		default:
+			return "terminal " + outcome
+		}
+	case records.StatusRunning:
+		if workflow.State == "" {
+			return "running"
+		}
+		return workflow.State
+	}
+	if workflow.State != "" {
+		return workflow.State
+	}
+	return "not recorded"
 }
 
-// WorkflowLines renders the writer's canonical workflow record. A missing field
-// is stated as not recorded, never inferred from liveness or Kudu.
-func WorkflowLines(workflow *records.Workflow) []string {
+// suspensionElapsed renders how long a suspension has lasted. A missing or
+// unparseable timestamp has no age to show: the caller says `suspended` alone
+// rather than inventing a duration. The decoder refuses such a row, so this
+// branch is a last line of defense for a hand-built record, never a second
+// meaning.
+func suspensionElapsed(suspension *records.Suspension, at time.Time) (string, bool) {
+	if suspension == nil || strings.TrimSpace(suspension.Since) == "" {
+		return "", false
+	}
+	since, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(suspension.Since))
+	if err != nil || at.Before(since) {
+		return "", false
+	}
+	return compactElapsed(at.Sub(since)), true
+}
+
+// compactElapsed states a suspension's age in at most two units. It is display
+// only: no caller may use it to decide a status.
+func compactElapsed(d time.Duration) string {
+	total := int64(d / time.Second)
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	seconds := total % 60
+	switch {
+	case hours > 0 && minutes > 0:
+		return fmt.Sprintf("%dh %dm", hours, minutes)
+	case hours > 0:
+		return fmt.Sprintf("%dh", hours)
+	case minutes > 0 && seconds > 0:
+		return fmt.Sprintf("%dm %ds", minutes, seconds)
+	case minutes > 0:
+		return fmt.Sprintf("%dm", minutes)
+	default:
+		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+// WorkflowLines renders the writer's version-2 workflow record. A missing field
+// is stated as not recorded, never inferred from liveness, a lease or a route.
+func WorkflowLines(workflow *records.Workflow, at time.Time) []string {
 	if workflow == nil {
 		return []string{"workflow   not recorded"}
 	}
-	head := "workflow   " + DisplayWorkflow(string(workflow.State))
-	if workflow.State == records.WorkflowWaitingForDependency {
-		head = "workflow   parked on " + workflowValue(workflow.DependsOn, "not recorded")
+	lines := []string{"workflow   " + DisplayWorkflow(workflow, at)}
+	if workflow.Status != records.StatusQueued {
+		lines = append(lines, "           status "+string(workflow.Status))
+		lines = append(lines, "           state kind "+string(workflow.StateKind))
 	}
-	if workflow.LegacyState != "" {
-		head += " (legacy " + workflow.LegacyState + ")"
-	}
-	lines := []string{head}
-	if workflow.Phase != "" {
-		lines = append(lines, "           phase "+workflow.Phase)
-	}
-	if workflow.Gate != "" || workflow.GateResult != "" {
-		gate := workflowValue(workflow.Gate, "not recorded")
-		result := workflowValue(workflow.GateResult, "not recorded")
-		lines = append(lines, "           gate "+gate+" ("+result+")")
-	}
-	if workflow.State == records.WorkflowFailed {
-		lines = append(lines, "           last error "+workflowValue(workflow.LastError, "not recorded"))
-	} else if workflow.LastError != "" {
-		lines = append(lines, "           last error "+workflow.LastError)
-	}
-	if workflow.State == records.WorkflowWaitingForLease {
-		keys := "not recorded"
-		if len(workflow.PendingLease) > 0 {
-			keys = strings.Join(workflow.PendingLease, ", ")
+	if workflow.Status == records.StatusSuspended && workflow.Suspension != nil {
+		suspension := workflow.Suspension
+		lines = append(lines, "           reason "+string(suspension.Reason))
+		lines = append(lines, "           since "+workflowValue(suspension.Since, "not recorded"))
+		if suspension.Question != "" {
+			lines = append(lines, "           question "+suspension.Question)
 		}
-		lines = append(lines, "           pending lease "+keys)
-		lines = append(lines, "           held by "+workflowValue(workflow.HeldBy, "not recorded"))
-		lines = append(lines, "           expires "+workflowValue(workflow.ExpiresAt, "not recorded"))
-		lines = append(lines, fmt.Sprintf("           retry count %d", workflow.RetryCount))
+		if suspension.Finding != "" {
+			lines = append(lines, "           finding "+suspension.Finding)
+		}
+		if suspension.DecisionRef != "" {
+			lines = append(lines, "           decision "+suspension.DecisionRef)
+		}
+		if suspension.Lease != nil {
+			keys := "not recorded"
+			if len(suspension.Lease.Pending) > 0 {
+				keys = strings.Join(suspension.Lease.Pending, ", ")
+			}
+			lines = append(lines, "           pending lease "+keys)
+			lines = append(lines, "           held by "+workflowValue(suspension.Lease.HeldBy, "not recorded"))
+			lines = append(lines, "           expires "+workflowValue(suspension.Lease.ExpiresAt, "not recorded"))
+			lines = append(lines, fmt.Sprintf("           retry count %d", suspension.Lease.RetryCount))
+		}
+		if suspension.Dependency != nil {
+			lines = append(lines, "           parked on "+workflowValue(suspension.Dependency.DependsOn, "not recorded"))
+			lines = append(lines, "           wake when "+workflowValue(suspension.Dependency.WakeWhen, "not recorded"))
+		}
 	}
-	if workflow.State == records.WorkflowWaitingForDependency {
-		lines = append(lines, "           wake when "+workflowValue(workflow.WakeWhen, "not recorded"))
-		lines = append(lines, "           parked at "+workflowValue(workflow.ParkedAt, "not recorded"))
-	}
-	if workflow.State == records.WorkflowNeedsHuman {
-		lines = append(lines, "           question "+workflowValue(workflow.Question, "not recorded"))
-		lines = append(lines, "           finding "+workflowValue(workflow.Finding, "not recorded"))
-	}
-	if workflow.State == records.WorkflowAbandoned {
-		lines = append(lines, "           abandoned by "+workflowValue(workflow.AbandonedBy, "not recorded"))
-		lines = append(lines, "           reason "+workflowValue(workflow.AbandonReason, "not recorded"))
-		lines = append(lines, "           decided at "+workflowValue(workflow.DecidedAt, "not recorded"))
-	}
-	if workflow.AuthorityError != "" {
-		lines = append(lines, "           authority "+workflow.AuthorityError)
+	if workflow.Status == records.StatusTerminal && workflow.Terminal != nil {
+		terminal := workflow.Terminal
+		lines = append(lines, "           outcome "+string(terminal.Outcome))
+		lines = append(lines, fmt.Sprintf("           delivered %t", terminal.Delivered))
+		if terminal.AuthorizedBy != "" {
+			lines = append(lines, "           authorized by "+terminal.AuthorizedBy)
+		}
+		if terminal.Reason != "" {
+			lines = append(lines, "           reason "+terminal.Reason)
+		}
+		if terminal.DecidedAt != "" {
+			lines = append(lines, "           decided at "+terminal.DecidedAt)
+		}
 	}
 	return lines
-}
-
-// WorkflowState names the writer's canonical state, or "" when it recorded none.
-func WorkflowState(instance Instance) string {
-	if instance.Workflow == nil {
-		return ""
-	}
-	return string(instance.Workflow.State)
 }
 
 // AttemptSummary is the one-line current-attempt statement, cited to Eland's
 // `@attempts` projection. It names the ticket a reader should show, separately
 // from the leaf's last completed step.
-func AttemptSummary(attempt *records.Attempt) string {
+func AttemptSummary(attempt *records.Attempt, at time.Time) string {
 	if attempt == nil {
 		return ""
 	}
+	status := DisplayWorkflow(&records.Workflow{
+		Status: attempt.Status, State: attempt.State, StateKind: attempt.StateKind,
+		Suspension: attempt.Suspension, Terminal: attempt.Terminal,
+	}, at)
 	parts := []string{
 		fmt.Sprintf("current attempt ticket %d", attempt.Ticket),
-		attempt.Kind, string(attempt.State),
-	}
-	if attempt.Phase != "" {
-		parts = append(parts, "phase "+attempt.Phase)
+		attempt.Kind, status,
 	}
 	parts = append(parts, "requested "+attempt.RequestedAt)
 	if attempt.TS != "" && attempt.TS != attempt.RequestedAt {
@@ -357,48 +415,45 @@ func AttemptSummary(attempt *records.Attempt) string {
 }
 
 // WorkflowSummary is the one-line workflow statement used by the console view.
-func WorkflowSummary(workflow *records.Workflow) string {
+func WorkflowSummary(workflow *records.Workflow, at time.Time) string {
 	if workflow == nil {
 		return "workflow not recorded"
 	}
-	parts := []string{DisplayWorkflow(string(workflow.State))}
-	if workflow.LegacyState != "" {
-		parts = append(parts, "legacy "+workflow.LegacyState)
-	}
-	if workflow.State == records.WorkflowWaitingForLease {
-		if len(workflow.PendingLease) > 0 {
-			parts = append(parts, "pending "+strings.Join(workflow.PendingLease, ", "))
+	parts := []string{DisplayWorkflow(workflow, at)}
+	if workflow.Status == records.StatusSuspended && workflow.Suspension != nil {
+		suspension := workflow.Suspension
+		parts = append(parts, "reason "+string(suspension.Reason))
+		if suspension.Question != "" {
+			parts = append(parts, "question "+suspension.Question)
 		}
-		if workflow.HeldBy != "" {
-			parts = append(parts, "held by "+workflow.HeldBy)
+		if suspension.Finding != "" {
+			parts = append(parts, "finding "+suspension.Finding)
 		}
-		if workflow.ExpiresAt != "" {
-			parts = append(parts, "expires "+workflow.ExpiresAt)
+		if suspension.Lease != nil {
+			if len(suspension.Lease.Pending) > 0 {
+				parts = append(parts, "pending "+strings.Join(suspension.Lease.Pending, ", "))
+			}
+			if suspension.Lease.HeldBy != "" {
+				parts = append(parts, "held by "+suspension.Lease.HeldBy)
+			}
+			if suspension.Lease.ExpiresAt != "" {
+				parts = append(parts, "expires "+suspension.Lease.ExpiresAt)
+			}
 		}
-	}
-	if workflow.State == records.WorkflowWaitingForDependency {
-		parts = append(parts, "parked on "+workflowValue(workflow.DependsOn, "not recorded"))
-		parts = append(parts, "wake when "+workflowValue(workflow.WakeWhen, "not recorded"))
-	}
-	if workflow.GateResult != "" {
-		parts = append(parts, "gate "+strings.TrimSpace(workflow.Gate+" "+workflow.GateResult))
-	}
-	if workflow.LastError != "" {
-		parts = append(parts, "last error "+workflow.LastError)
-	}
-	if workflow.State == records.WorkflowNeedsHuman && workflow.Question != "" {
-		parts = append(parts, "question "+workflow.Question)
-	}
-	if workflow.State == records.WorkflowAbandoned {
-		if workflow.AbandonedBy != "" {
-			parts = append(parts, "by "+workflow.AbandonedBy)
-		}
-		if workflow.AbandonReason != "" {
-			parts = append(parts, "reason "+workflow.AbandonReason)
+		if suspension.Dependency != nil {
+			parts = append(parts, "parked on "+workflowValue(suspension.Dependency.DependsOn, "not recorded"))
+			parts = append(parts, "wake when "+workflowValue(suspension.Dependency.WakeWhen, "not recorded"))
 		}
 	}
-	if workflow.AuthorityError != "" {
-		parts = append(parts, "authority "+workflow.AuthorityError)
+	if workflow.Status == records.StatusTerminal && workflow.Terminal != nil {
+		terminal := workflow.Terminal
+		parts = append(parts, fmt.Sprintf("delivered %t", terminal.Delivered))
+		if terminal.AuthorizedBy != "" {
+			parts = append(parts, "authorized by "+terminal.AuthorizedBy)
+		}
+		if terminal.Reason != "" {
+			parts = append(parts, "reason "+terminal.Reason)
+		}
 	}
 	return strings.Join(parts, " · ")
 }
@@ -411,16 +466,30 @@ func workflowValue(value, fallback string) string {
 }
 
 // QueueSummary is the one-line queue statement used by the console view.
-func QueueSummary(entry *records.PendingLease) string {
+func QueueSummary(entry *records.PendingLease, at time.Time) string {
 	if entry == nil {
 		return "queue not recorded"
 	}
-	parts := []string{fmt.Sprintf("ticket %d %s", entry.Ticket, entry.State)}
-	if entry.DependsOn != "" {
-		parts = append(parts, "parked on "+entry.DependsOn)
+	parts := []string{fmt.Sprintf("ticket %d", entry.Ticket)}
+	if entry.Status == records.StatusQueued && entry.State == "" {
+		parts = append(parts, "queued")
+	} else {
+		parts = append(parts, DisplayWorkflow(queueWorkflow(entry), at))
 	}
-	if entry.WakeWhen != "" {
-		parts = append(parts, "wake when "+entry.WakeWhen)
+	if entry.Suspension != nil {
+		parts = append(parts, "reason "+string(entry.Suspension.Reason))
+	}
+	if entry.Suspension != nil && entry.Suspension.Dependency != nil {
+		parts = append(parts, "parked on "+entry.Suspension.Dependency.DependsOn)
+		parts = append(parts, "wake when "+entry.Suspension.Dependency.WakeWhen)
+	}
+	if entry.Suspension != nil && entry.Suspension.Lease != nil {
+		if len(entry.Suspension.Lease.Pending) > 0 {
+			parts = append(parts, "pending "+strings.Join(entry.Suspension.Lease.Pending, ", "))
+		}
+		if entry.Suspension.Lease.HeldBy != "" {
+			parts = append(parts, "held by "+entry.Suspension.Lease.HeldBy)
+		}
 	}
 	if len(entry.RequiredResources) > 0 {
 		parts = append(parts, "resources "+strings.Join(entry.RequiredResources, ", "))
@@ -435,13 +504,19 @@ func QueueSummary(entry *records.PendingLease) string {
 }
 
 // QueueLines renders Eland's newest pending-launch row in the reader's terms.
-// It states the recorded ticket and state, then the resources and blockers the
-// row names; it never computes a queue position the writer did not record.
-func QueueLines(entry *records.PendingLease) []string {
+// It states the recorded ticket, status and suspension or terminal attributes,
+// then the resources and blockers the row names; it never computes a queue
+// position the writer did not record.
+func QueueLines(entry *records.PendingLease, at time.Time) []string {
 	if entry == nil {
 		return []string{"queue   not recorded"}
 	}
-	line := fmt.Sprintf("queue   ticket %d %s", entry.Ticket, entry.State)
+	line := fmt.Sprintf("queue   ticket %d", entry.Ticket)
+	if entry.Status == records.StatusQueued && entry.State == "" {
+		line += " queued"
+	} else {
+		line += " " + DisplayWorkflow(queueWorkflow(entry), at)
+	}
 	if entry.Position > 0 {
 		line += fmt.Sprintf(" position %d", entry.Position)
 	}
@@ -449,14 +524,49 @@ func QueueLines(entry *records.PendingLease) []string {
 	if entry.Issue != "" {
 		lines = append(lines, "        issue "+entry.Issue)
 	}
-	if entry.DependsOn != "" {
-		lines = append(lines, "        parked on "+entry.DependsOn)
+	if entry.State != "" {
+		lines = append(lines, "        state "+entry.State)
+		lines = append(lines, "        state kind "+string(entry.StateKind))
 	}
-	if entry.WakeWhen != "" {
-		lines = append(lines, "        wake when "+entry.WakeWhen)
+	if entry.Suspension != nil {
+		suspension := entry.Suspension
+		lines = append(lines, "        reason "+string(suspension.Reason))
+		lines = append(lines, "        since "+workflowValue(suspension.Since, "not recorded"))
+		if suspension.Question != "" {
+			lines = append(lines, "        question "+suspension.Question)
+		}
+		if suspension.Finding != "" {
+			lines = append(lines, "        finding "+suspension.Finding)
+		}
+		if suspension.DecisionRef != "" {
+			lines = append(lines, "        decision "+suspension.DecisionRef)
+		}
+		if suspension.Dependency != nil {
+			lines = append(lines, "        parked on "+suspension.Dependency.DependsOn)
+			lines = append(lines, "        wake when "+suspension.Dependency.WakeWhen)
+		}
+		if suspension.Lease != nil {
+			if len(suspension.Lease.Pending) > 0 {
+				lines = append(lines, "        pending lease "+strings.Join(suspension.Lease.Pending, ", "))
+			}
+			lines = append(lines, "        held by "+workflowValue(suspension.Lease.HeldBy, "not recorded"))
+			lines = append(lines, "        expires "+workflowValue(suspension.Lease.ExpiresAt, "not recorded"))
+			lines = append(lines, fmt.Sprintf("        retry count %d", suspension.Lease.RetryCount))
+		}
 	}
-	if entry.ParkedAt != "" {
-		lines = append(lines, "        parked at "+entry.ParkedAt)
+	if entry.Terminal != nil {
+		terminal := entry.Terminal
+		lines = append(lines, "        outcome "+string(terminal.Outcome))
+		lines = append(lines, fmt.Sprintf("        delivered %t", terminal.Delivered))
+		if terminal.AuthorizedBy != "" {
+			lines = append(lines, "        authorized by "+terminal.AuthorizedBy)
+		}
+		if terminal.Reason != "" {
+			lines = append(lines, "        reason "+terminal.Reason)
+		}
+		if terminal.DecidedAt != "" {
+			lines = append(lines, "        decided at "+terminal.DecidedAt)
+		}
 	}
 	if len(entry.RequiredResources) > 0 {
 		lines = append(lines, "        resources "+strings.Join(entry.RequiredResources, ", "))
@@ -471,6 +581,19 @@ func QueueLines(entry *records.PendingLease) []string {
 		lines = append(lines, "        error "+entry.LastError)
 	}
 	return lines
+}
+
+// queueWorkflow renders a queue row as the workflow record the display
+// functions take. It copies only what the row recorded.
+func queueWorkflow(entry *records.PendingLease) *records.Workflow {
+	if entry == nil {
+		return nil
+	}
+	return &records.Workflow{
+		V: entry.Version, TS: entry.UpdatedAt, Issue: entry.Issue,
+		State: entry.State, StateKind: entry.StateKind, Status: entry.Status,
+		Suspension: entry.Suspension, Terminal: entry.Terminal,
+	}
 }
 
 // LeaseLines renders the writer's lease snapshot in the reader's terms. A
@@ -520,21 +643,18 @@ func WriteJSON(w io.Writer, document any) error {
 
 // WriteLive prints the default fleet view: one line per live instance.
 func WriteLive(w io.Writer, document Live) {
-	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d succeeded, %d suspended, %d blocked", document.Root, document.ReadAt, document.Links, document.Succeeded, document.Suspended, document.Blocked)
-	if document.Waiting > 0 {
-		fmt.Fprintf(w, ", %d waiting", document.Waiting)
-	}
-	if document.Attention > 0 {
-		fmt.Fprintf(w, ", %d attention", document.Attention)
-	}
-	if document.Abandoned > 0 {
-		fmt.Fprintf(w, ", %d abandoned", document.Abandoned)
+	fmt.Fprintf(w, "root %s at %s — %d live link(s), %d suspended (%d attention, %d waiting), %d succeeded, %d closed",
+		document.Root, document.ReadAt, document.Links, document.Suspended, document.Attention, document.Waiting,
+		document.Succeeded, document.Closed)
+	if document.Stale > 0 {
+		fmt.Fprintf(w, ", %d stale", document.Stale)
 	}
 	fmt.Fprintln(w)
 	if len(document.Instances) == 0 {
 		fmt.Fprintln(w, "no live or finished instances")
 		return
 	}
+	at := displayInstant(document.ReadAt)
 	fmt.Fprintf(w, "%-42s %-20s %-13s %-8s %-11s %s\n", "KEY", "WORKFLOW", "VERDICT", "IDLE", "STATE", "AGENT/STEP")
 	var refusals []string
 	for _, instance := range document.Instances {
@@ -543,7 +663,7 @@ func WriteLive(w io.Writer, document Live) {
 			continue
 		}
 		fmt.Fprintf(w, "%-42s %-20s %-13s %-8s %-11s %s/%s\n",
-			instance.Key, DisplayWorkflow(WorkflowState(instance)), DisplayVerdict(instance.Verdict),
+			instance.Key, DisplayWorkflow(instance.Workflow, at), DisplayVerdict(instance.Verdict),
 			orDash(instance.Idle), orDash(instance.State), orDash(instance.Agent), orDash(instance.Step))
 		if instance.Refusal != "" {
 			refusals = append(refusals, instance.Key+": "+instance.Refusal)
@@ -560,18 +680,18 @@ func WriteLive(w io.Writer, document Live) {
 			fmt.Fprintf(w, "\n%s: lease refused: %s\n", instance.Key, instance.LeaseError)
 		}
 		if instance.Queue != nil {
-			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, QueueSummary(instance.Queue))
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, QueueSummary(instance.Queue, at))
 		}
 		if instance.AttemptError != "" {
 			fmt.Fprintf(w, "\n%s: attempt refused: %s\n", instance.Key, instance.AttemptError)
 		} else if instance.Attempt != nil {
-			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, AttemptSummary(instance.Attempt))
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, AttemptSummary(instance.Attempt, at))
 		}
 		if instance.WorkflowError != "" {
 			fmt.Fprintf(w, "\n%s: workflow refused: %s\n", instance.Key, instance.WorkflowError)
 		}
 		if instance.Workflow != nil {
-			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, WorkflowSummary(instance.Workflow))
+			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, WorkflowSummary(instance.Workflow, at))
 		}
 	}
 	if document.QueueError != "" {
@@ -592,10 +712,11 @@ func WriteLive(w io.Writer, document Live) {
 
 // WriteShow prints one issue's leaf.
 func WriteShow(w io.Writer, document Show) {
+	at := displayInstant(document.ReadAt)
 	fmt.Fprintf(w, "issue %s\n", document.Issue)
 	fmt.Fprintf(w, "root  %s at %s\n", document.Root, document.ReadAt)
 	if document.Queue != nil {
-		for _, line := range QueueLines(document.Queue) {
+		for _, line := range QueueLines(document.Queue, at) {
 			fmt.Fprintln(w, line)
 		}
 	}
@@ -606,15 +727,12 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "attempt refused: %s\n", document.AttemptError)
 	}
 	if document.Attempt != nil {
-		fmt.Fprintln(w, AttemptSummary(document.Attempt))
-		if document.Attempt.AuthorityError != "" {
-			fmt.Fprintf(w, "attempt authority: %s\n", document.Attempt.AuthorityError)
-		}
+		fmt.Fprintln(w, AttemptSummary(document.Attempt, at))
 	}
 	if document.WorkflowError != "" {
 		fmt.Fprintf(w, "workflow refused: %s\n", document.WorkflowError)
 	}
-	for _, line := range WorkflowLines(document.Workflow) {
+	for _, line := range WorkflowLines(document.Workflow, at) {
 		fmt.Fprintln(w, line)
 	}
 	if !document.Found {
@@ -928,6 +1046,17 @@ func orDash(value string) string {
 		return "-"
 	}
 	return value
+}
+
+// displayInstant parses a document's read instant for a time-relative display.
+// A document whose stamp cannot be parsed is displayed at the process's current
+// instant; the elapsed text is display-only, so this cannot change a status.
+func displayInstant(stamp string) time.Time {
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(stamp))
+	if err != nil {
+		return time.Now()
+	}
+	return at
 }
 
 // short trims a digest to its first twelve characters, enough to recognise.

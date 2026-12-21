@@ -783,7 +783,7 @@ func Write(dir string) error {
 			{seq: 1, from: "planning", to: "planning", outcome: "stopped", reason: "the plan was refused"},
 		},
 		attempt: &attemptRow{
-			ticket: 78, kind: "author", state: "active", phase: "running",
+			ticket: 78, kind: "author", state: "implemented", stateKind: "work", status: "running",
 			requestedAt: stamp(1800), ts: stamp(1810),
 		},
 	})
@@ -893,7 +893,8 @@ type attemptRow struct {
 	ticket      uint64
 	kind        string
 	state       string
-	phase       string
+	stateKind   string
+	status      string
 	requestedAt string
 	ts          string
 }
@@ -1288,12 +1289,10 @@ func (t *tree) leaf(number int64, rows leaf) {
 	}
 	if rows.attempt != nil {
 		attempt := map[string]any{
-			"version": 1, "issue": issueString(number), "ticket": rows.attempt.ticket,
+			"version": 2, "issue": issueString(number), "ticket": rows.attempt.ticket,
 			"kind": rows.attempt.kind, "state": rows.attempt.state,
+			"stateKind": rows.attempt.stateKind, "status": rows.attempt.status,
 			"requestedAt": rows.attempt.requestedAt, "ts": rows.attempt.ts,
-		}
-		if rows.attempt.phase != "" {
-			attempt["phase"] = rows.attempt.phase
 		}
 		t.add(filepath.Join(rel, "@attempts"), attempt)
 	}

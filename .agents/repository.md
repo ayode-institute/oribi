@@ -45,6 +45,23 @@ gate as `make check`, so a green local check and a green PR agree.
 Go 1.27.4. Tests use no network, no credentials, and no FUSE. A test that needs a
 registry writes a temporary one.
 
+## Workflow records
+
+`state/workflow.json`, Eland's `_index/@pendingLeases` rows and the `@attempts`
+projection are version 2. They carry `state`, `stateKind` (`work`, `holding`,
+`terminal`) and `status` (`queued`, `running`, `suspended`, `terminal`), with a
+nested `suspension` or `terminal` object when one is recorded. Display follows
+`status`, never the state name or state kind: a refused question may suspend the
+route at `closed` with `stateKind: terminal`, and it is still suspended. A
+terminal row requires `status: terminal` **and** a terminal object. The elapsed
+time on a suspension is display-only; it never changes the status.
+
+The indexes are `_live` (running), `_attention` (suspended on a question,
+decision, failure or completion), `_waiting` (suspended on a lease or
+dependency), `_succeeded` (terminal, delivered) and `_closed` (terminal,
+authorised non-delivery). `_suspended` and `_abandoned` belong to the retired
+model and are not read.
+
 ## Invariants that must hold
 
 - A reader never forms a second opinion. Every conclusion printed is one a writer

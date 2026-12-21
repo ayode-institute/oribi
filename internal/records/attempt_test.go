@@ -7,48 +7,59 @@
 package records
 
 import (
-	"strings"
 	"testing"
 )
 
-func TestDecodeAttemptCanonical(t *testing.T) {
-	row, err := DecodeAttempt([]byte(`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","phase":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+func TestDecodeAttemptRunning(t *testing.T) {
+	row, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"implemented","stateKind":"work","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Ticket != 78 || row.Kind != "author" || row.State != PendingLeaseActive ||
-		row.Phase != "running" || row.RequestedAt == "" || row.TS == "" {
+	if row.Ticket != 78 || row.Kind != "author" || row.Status != StatusRunning ||
+		row.State != "implemented" || row.RequestedAt == "" || row.TS == "" {
 		t.Fatalf("row = %+v", row)
 	}
-	if row.AuthorityError != "" {
-		t.Fatalf("a non-abandoned row carries authority error %q", row.AuthorityError)
+}
+
+func TestDecodeAttemptQueued(t *testing.T) {
+	row, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":77,"kind":"route","status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:01Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != StatusQueued || row.State != "" {
+		t.Fatalf("row = %+v", row)
 	}
 }
 
-// The projection is a new record: a legacy token belongs to the admission log's
-// history, not here. Refusing it keeps the two contracts from blurring.
-func TestDecodeAttemptRefusesALegacyState(t *testing.T) {
-	_, err := DecodeAttempt([]byte(`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
-	if err == nil || !strings.Contains(err.Error(), "legacy") {
-		t.Fatalf("err = %v, want a legacy-token refusal", err)
+func TestDecodeAttemptSuspendedAndTerminal(t *testing.T) {
+	suspended, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"closed","stateKind":"terminal","status":"suspended","suspension":{"reason":"question","since":"2026-12-20T00:00:00Z","question":"confirm?"},"requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suspended.Status != StatusSuspended || suspended.Suspension == nil ||
+		suspended.StateKind != StateKindTerminal || suspended.Terminal != nil {
+		t.Fatalf("suspended = %+v", suspended)
+	}
+	terminal, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"closed","stateKind":"terminal","status":"terminal","terminal":{"outcome":"superseded","delivered":false,"authorizedBy":"policy:supersede","reason":"newer attempt","decidedAt":"2026-12-21T02:31:00Z"},"requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal.Status != StatusTerminal || terminal.Terminal == nil ||
+		terminal.Terminal.Outcome != TerminalSuperseded || terminal.Terminal.Delivered {
+		t.Fatalf("terminal = %+v", terminal)
 	}
 }
 
-func TestDecodeAttemptRefusesAnUnknownState(t *testing.T) {
-	_, err := DecodeAttempt([]byte(`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"paused","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
-	if err == nil || !strings.Contains(err.Error(), "not recognized") {
-		t.Fatalf("err = %v, want an unknown-state refusal", err)
-	}
-}
-
-func TestDecodeAttemptRequiresItsIdentity(t *testing.T) {
+func TestDecodeAttemptRefusals(t *testing.T) {
 	for name, body := range map[string]string{
-		"no ticket":    `{"version":1,"issue":"o/p#1","kind":"author","state":"active","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
-		"no issue":     `{"version":1,"ticket":78,"kind":"author","state":"active","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
-		"no kind":      `{"version":1,"issue":"o/p#1","ticket":78,"state":"active","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
-		"no requested": `{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","ts":"2026-12-21T02:30:05Z"}`,
-		"no updated":   `{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","requestedAt":"2026-12-21T02:30:00Z"}`,
-		"bad version":  `{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"version 1":      `{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","status":"running","state":"implemented","stateKind":"work","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"unknown field":  `{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","status":"queued","phase":"starting","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"unknown status": `{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","status":"active","state":"implemented","stateKind":"work","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"no ticket":      `{"version":2,"issue":"o/p#1","kind":"author","status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"no issue":       `{"version":2,"ticket":78,"kind":"author","status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"no kind":        `{"version":2,"issue":"o/p#1","ticket":78,"status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`,
+		"no requested":   `{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","status":"queued","ts":"2026-12-21T02:30:05Z"}`,
+		"no updated":     `{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","status":"queued","requestedAt":"2026-12-21T02:30:00Z"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := DecodeAttempt([]byte(body)); err == nil {
@@ -58,14 +69,24 @@ func TestDecodeAttemptRequiresItsIdentity(t *testing.T) {
 	}
 }
 
-// An abandoned attempt is shown, but the projection carries no actor. The
-// reader flags that rather than inventing authority or dropping the row.
-func TestDecodeAttemptFlagsAnAbandonedRowWithoutAuthority(t *testing.T) {
-	row, err := DecodeAttempt([]byte(`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"abandoned","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+// A state name is writer-defined; the version-2 reader does not special-case
+// the retired vocabulary. What it refuses is a status or kind it does not know.
+func TestDecodeAttemptDoesNotSpecialCaseAStateName(t *testing.T) {
+	row, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"needs-human","stateKind":"holding","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+	if err != nil {
+		t.Fatalf("a writer-defined state name must not be refused: %v", err)
+	}
+	if row.State != "needs-human" {
+		t.Fatalf("state = %q", row.State)
+	}
+}
+
+func TestDecodeAttemptSuspendedWithoutState(t *testing.T) {
+	row, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":79,"kind":"author","status":"suspended","suspension":{"reason":"failure","since":"2026-12-21T10:00:00Z","finding":"workflow not recorded"},"requestedAt":"2026-12-21T09:00:00Z","ts":"2026-12-21T10:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.AuthorityError == "" || !strings.Contains(row.AuthorityError, "abandonedBy") {
-		t.Fatalf("authority = %q", row.AuthorityError)
+	if row.Status != StatusSuspended || row.State != "" || row.StateKind != "" {
+		t.Fatalf("attempt = %+v, want a state-less suspension", row)
 	}
 }

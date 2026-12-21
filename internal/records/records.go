@@ -740,6 +740,17 @@ func DecodeIndexRun(raw []byte) (IndexRun, error) {
 // strict decodes one JSON object and refuses anything it cannot use: a value
 // that is not an object, or trailing content after it.
 func strict(raw []byte, target any) error {
+	return decodeStrict(raw, target, false)
+}
+
+// strictFields decodes a versioned row whose schema is closed: an unknown field
+// is refused rather than ignored, so a producer that adds a field without
+// bumping the version is caught at the read boundary.
+func strictFields(raw []byte, target any) error {
+	return decodeStrict(raw, target, true)
+}
+
+func decodeStrict(raw []byte, target any, closed bool) error {
 	if len(raw) == 0 {
 		return fmt.Errorf("empty row")
 	}
@@ -748,6 +759,9 @@ func strict(raw []byte, target any) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
+	if closed {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}

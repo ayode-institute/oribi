@@ -371,9 +371,9 @@ func TestPendingLeasesTakesTheNewestRowPerTicket(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(index), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"version":1,"ticket":2,"issue":"o/p#2","state":"pending","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
-		`{"version":1,"ticket":1,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
-		`{"version":1,"ticket":1,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" +
+	body := `{"version":2,"ticket":2,"issue":"o/p#2","status":"queued","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
+		`{"version":2,"ticket":1,"issue":"o/p#1","status":"queued","requiredResources":["build:global"],"action":"enqueue"}` + "\n" +
+		`{"version":2,"ticket":1,"issue":"o/p#1","status":"suspended","state":"pull-request","stateKind":"work","suspension":{"reason":"lease","since":"2026-12-18T18:00:00Z","lease":{"pending":["build:global"]}},"requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" +
 		`{"_metadata":{"fileVersion":"` + zeros() + `"}}` + "\n"
 	if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -389,7 +389,8 @@ func TestPendingLeasesTakesTheNewestRowPerTicket(t *testing.T) {
 	if len(rows) != 2 || rows[0].Ticket != 1 || rows[1].Ticket != 2 {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if rows[0].State != records.PendingLeaseWaitingForLease || len(rows[0].Blockers) != 1 {
+	if rows[0].Status != records.StatusSuspended || rows[0].Suspension == nil ||
+		rows[0].Suspension.Lease == nil || len(rows[0].Blockers) != 1 {
 		t.Fatalf("ticket 1 = %+v, want the newest row", rows[0])
 	}
 }
@@ -406,14 +407,16 @@ func TestCurrentReadsWorkflowSnapshot(t *testing.T) {
 	writePlain(t, filepath.Join(stateDir, "liveness.json"),
 		`{"v":1,"ts":"2026-12-18T20:00:05Z","state":"thinking","verdict":"working","idleMs":10}`)
 	writePlain(t, filepath.Join(stateDir, "workflow.json"),
-		`{"v":1,"ts":"2026-12-18T20:00:05Z","run":"r","state":"waiting-for-lease","pendingLease":["build:global"],"heldBy":"hartebeest:#9","expiresAt":"2026-12-18T20:45:00Z","retryCount":2}`)
+		`{"v":2,"ts":"2026-12-18T20:00:05Z","run":"r","state":"pull-request","stateKind":"work","status":"suspended","suspension":{"reason":"lease","since":"2026-12-18T20:00:00Z","lease":{"pending":["build:global"],"heldBy":"hartebeest:#9","expiresAt":"2026-12-18T20:45:00Z","retryCount":2}}}`)
 	leaf := openIssue(t, registryRoot, 27)
 	current, err := leaf.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.Workflow == nil || current.Workflow.State != records.WorkflowWaitingForLease ||
-		len(current.Workflow.PendingLease) != 1 || current.Workflow.RetryCount != 2 {
+	if current.Workflow == nil || current.Workflow.Status != records.StatusSuspended ||
+		current.Workflow.Suspension == nil || current.Workflow.Suspension.Lease == nil ||
+		len(current.Workflow.Suspension.Lease.Pending) != 1 ||
+		current.Workflow.Suspension.Lease.RetryCount != 2 {
 		t.Fatalf("workflow = %+v", current.Workflow)
 	}
 	if current.Liveness == nil || current.Liveness.Verdict != records.VerdictWorking {

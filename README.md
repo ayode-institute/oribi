@@ -80,13 +80,12 @@ every agent that ever worked on it, regardless of host or date.
         @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
-<root>/_index/@pendingLeases  Eland's append-only admission log: ticket, issue, resources, blockers, state
-<root>/_live/<key>        a relative symlink to a leaf, while that leaf is live
-<root>/_waiting/<key>     canonical waiting-for-lease and waiting-for-dependency bucket
-<root>/_attention/<key>   canonical needs-human or failed bucket
-<root>/_abandoned/<key>   canonical authorized negative-terminal bucket
-<root>/_suspended/<key>   legacy parked-route bucket, classified by reason for one release
-<root>/_succeeded/<key>   a relative symlink to a leaf whose route reached a successful terminal
+<root>/_index/@pendingLeases  Eland's append-only admission log: ticket, issue, resources, blockers, status
+<root>/_live/<key>        a relative symlink to a leaf whose route is running
+<root>/_attention/<key>   suspended routes needing a question, decision, failure or completion resolved
+<root>/_waiting/<key>     suspended routes waiting on a lease or a dependency
+<root>/_succeeded/<key>   terminal routes whose outcome is delivered
+<root>/_closed/<key>      terminal routes with an authorised non-delivery outcome
 ```
 
 The address is a pure function of one issue string:
@@ -242,33 +241,33 @@ A leading flag names a live option, so `oribi --mode=tui --root DIR` and
 `oribi live --mode=tui --root DIR` are the same command.
 
 ```
-root /srv/registry at 2026-12-05T22:57:55Z — 7 live link(s), 1 succeeded, 0 suspended, 0 blocked, 1 waiting, 1 attention, 1 abandoned
+root /srv/registry at 2026-12-05T22:57:55Z — 4 live link(s), 2 suspended (1 attention, 1 waiting), 1 succeeded, 1 closed
 KEY                       WORKFLOW            VERDICT    IDLE   STATE       AGENT/STEP
-example-project-00004979  active              working    5s     tool_input  implementer/implemented-1
-example-project-00005002  active              stalled    20m0s  thinking    merge-reviewer/reviewed-1
-example-project-00004117  abandoned           dead       -      abandoned   archivist/abandoned-2
-example-project-00004118  waiting for lease   dead       -      pull-request agent-delivery/pull-request-1
-example-project-00005011  completed           dead       -      delivered   deliverer/delivered-1
+example-project-00004979  implemented         working    5s     tool_input  implementer/implemented-1
+example-project-00005002  planned             stalled    20m0s  thinking    planner/planned-2
+example-project-00004117  closed superseded   closed     -      closed      archivist/closed-2
+example-project-00004118  suspended 28h 30m   suspended  -      pull-request agent-delivery/pull-request-1
+example-project-00005011  closed delivered    succeeded  -      delivered   deliverer/closed-1
 
 example-project-00005002: refused: agent declared stalled — idle 20m0s since 04:42:33Z
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
 ```
 
-The enumeration is `ls _live`, plus `_waiting`, `_attention`, `_abandoned`,
-`_suspended` and `_succeeded` for routes that have left the live set, plus
-Eland's active `_index/@pendingLeases` tickets as queued rows. The links are the
-primary enumeration; the only index read is `_index/@pendingLeases`, and a queued
-ticket's leaf is resolved from its issue string. A refresh is one bounded read
-per listed leaf — `state/liveness.json`, `state/supervision.json` and
-`state/workflow.json` for a live instance, the newest `@state` row for a finished
-one, and the newest `@attempts` row either way — which is the cheapest read the
-state offers. A launch waiting for a resource is visible before it ever appears
-in `_live`. The table is live-only:
-Eland moves a ticket's settled (`completed`/`abandoned`) history to
+The enumeration is `ls _live`, plus `_attention`, `_waiting`, `_succeeded` and
+`_closed` for routes that have left the live set, plus Eland's active
+`_index/@pendingLeases` tickets as queued rows. `_suspended` and `_abandoned`
+are not read: they belong to the retired model and give the reader no second
+meaning. The links are the primary enumeration; the only index read is
+`_index/@pendingLeases`, and a queued ticket's leaf is resolved from its issue
+string. A refresh is one bounded read per listed leaf — `state/liveness.json`,
+`state/supervision.json` and `state/workflow.json` for a live instance, the
+same workflow snapshot for a finished one, and the newest `@attempts` row either
+way — which is the cheapest read the state offers. A launch waiting for a
+resource is visible before it ever appears in `_live`. The table is live-only:
+Eland moves a ticket's terminal history to
 `<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it from the
-table. A settled row that is still present during that transition is not shown,
-because its state is not active; an active `failed` ticket is shown with its
-ticket and last error.
+table. A terminal row that is still present during that transition is not shown,
+because only `queued`, `running` and `suspended` are active.
 
 **A job that just left the live set is still shown.** A job admitted by `_live`
 within the last 60 seconds and now in no index is re-added with its state shown
@@ -279,56 +278,65 @@ reads minutes apart still know what was live. Nothing else about the row is
 altered. If the memory cannot be written, the read still succeeds; the next read
 starts without it.
 
-**A pending launch is an issue too.** A ticket from `_index/@pendingLeases`
-with no live or finished row is drawn with its canonical workflow state
-(`queued`, `active`, `waiting-for-lease`, `waiting-for-dependency`,
-`needs-human`, `failed`) and carries its ticket, resources and attributes. It is
-a workflow state, not a liveness verdict; a live claim for the same issue wins
-and the queue row is attached to it instead of creating a second row.
+**A pending launch is an issue too.** A version-2 ticket from
+`_index/@pendingLeases` with no live or finished row is drawn with its recorded
+status and state (`queued`, or `suspended <elapsed>` with its reason and
+attributes) and carries its ticket, resources and attributes. It is a queue
+record, not a liveness verdict; a live claim for the same issue wins and the
+queue row is attached to it instead of creating a second row.
 
 **A ticket is not the last step.** Eland appends `@attempts` rows to the issue
 leaf: a small projection of the issue's current attempt (`ticket`, `kind`,
-`state`, `phase`, `requestedAt`, `ts`). The newest row is the current
-attempt; `@state` and `state/workflow.json` remain the record of the last step
-that completed. When both describe an issue, the reader takes the newer writer
-record, so a new ticket is never masked by the previous attempt's terminal row,
-while a step that recorded `needs-human` after the ticket's last transition still
-wins. The projection is cited as the workflow source `attempt`; a leaf written
-before it existed falls back to the snapshot exactly as before.
+`state`, `stateKind`, `status`, the suspension or terminal object, `requestedAt`,
+`ts`). The newest row is the current attempt; `@state` and
+`state/workflow.json` remain the record of the last step that completed. When
+both describe an issue, the reader takes the newer writer record, so a new
+ticket is never masked by the previous attempt's terminal row, while a step that
+recorded a suspension after the ticket's last transition still wins. The
+projection is cited as the workflow source `attempt`.
 
-**Workflow state and liveness are separate columns.** The canonical workflow
-state is read from the newest writer record — `@attempts`, `state/workflow.json`,
-the newest `@state` row, or Eland's admission row — and the JSON names which one
-(`workflowSource`). The liveness verdict (`working`, `stalled`, `dead`,
-`unmeasured`) is read from the liveness and supervision rows. Neither is inferred
-from the other, from Kudu, or from a missing field. A writer that recorded no
-workflow state is shown as `not recorded`.
+**Workflow status and liveness are separate columns.** The version-2 workflow
+record is read from the newest writer record — `@attempts`, `state/workflow.json`,
+or Eland's admission row — and the JSON names which one (`workflowSource`). It
+carries `state`, `stateKind` (`work`, `holding` or `terminal`) and `status`
+(`running`, `suspended` or `terminal`). The liveness verdict (`working`,
+`stalled`, `dead`, `unmeasured`) is read from the liveness and supervision rows.
+Neither is inferred from the other, from Kudu, or from a missing field. A writer
+that recorded no workflow record is shown as `not recorded`.
 
-**No issue drops off the board.** The writer's canonical buckets are `_waiting`
-(waiting-for-lease or waiting-for-dependency), `_attention` (needs-human or
-failed), `_abandoned` (an authorized negative terminal), and `_succeeded` (a
-positive terminal awaiting acknowledgement). `_suspended` remains readable for
-one release: its newest route reason classifies it as `waiting-for-lease` for a
-lease stop, `needs-human` for any other stop, or `abandoned` for the negative
-terminal, with an authority warning when the old row named no actor. A live
-claim for the same leaf always wins. A resume or a new run clears the marks —
-the operator acting on the issue is the acknowledgement.
+Display follows the recorded status, never the state name:
 
-Legacy tokens are accepted at the read boundary: `pending` -> `queued`,
-`starting`/`running` -> `active` (with `phase`), `lease-pending`/`lease pending`
--> `waiting-for-lease`, `done` -> `completed`, `cancelled` -> `abandoned`.
-`blocked` is refused as ambiguous and must be classified as `needs-human` (a
-review or external block), `waiting-for-dependency` (another issue or route) or
-`waiting-for-lease` (a lease hold) by its recorded reason; `gate-failed` is not a
-state, and a failed gate is `gateResult=failed` on `active` or `needs-human`.
-The legacy token that was mapped is shown as `legacy <token>`.
+| status | display |
+|---|---|
+| `running` | the current state, e.g. `implemented` |
+| `suspended` | `suspended <elapsed>`, e.g. `suspended 28h 30m`, with `holding: <state>` when `stateKind` is `holding` |
+| `terminal` | `<state> <outcome>`, e.g. `closed delivered` or `closed superseded` |
+
+A suspension can occur at any state, including a terminal state: a refused
+question leaves the route suspended at `closed` with `stateKind: terminal`. It is
+still suspended, not terminal. A terminal row requires `status: "terminal"` **and**
+a terminal object; terminality is never inferred from the state name or the state
+kind. The elapsed time is display-only: age never changes a status and never
+closes a route.
+
+**No issue drops off the board.** The writer's buckets are `_attention`
+(suspended for a question, decision, failure or completion), `_waiting`
+(suspended on a lease or dependency), `_succeeded` (terminal, delivered) and
+`_closed` (terminal, authorised non-delivery). A live claim for the same leaf
+always wins; then attention before waiting before succeeded before closed, so a
+stale link cannot mask a more urgent one. A bucket that disagrees with the
+recorded status is reported, never obeyed. A resume or a new run clears the
+marks — the operator acting on the issue is the acknowledgement.
+
+No legacy token, alias or compatibility mapping is accepted. An unknown field,
+version, status, state kind, suspension reason or terminal outcome is refused.
 
 A refusal is printed in full, never folded into a column.
 
 The reader offers one mutation: with the job-list cursor on a **successfully
-completed** job line, `r` asks `remove _succeeded/<key>? y/n`. `y` unlinks
+delivered** job line, `r` asks `remove _succeeded/<key>? y/n`. `y` unlinks
 exactly that entry from `_succeeded`; `n` cancels. Nothing else is touched — the
-leaf, `_live`, `_suspended` and every other index entry stay where they are. The
+leaf, `_live` and every other index entry stay where they are. The
 option is not offered in another pane, or on a live, stalled, suspended or
 unfinished issue; there `r` keeps its usual refresh meaning, and `R` always
 refreshes.
@@ -365,10 +373,10 @@ umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
 pointer to a pointer is a defect and is refused — one hop only.
 
 When Eland has an active ticket for the issue, `show` also prints its queue row:
-ticket, state, required resources, blockers and attempts, and the leaf's
-`@attempts` projection as the current attempt. The rows are read from
-`_index/@pendingLeases` and the leaf; Oribi never queries Eland or Kudu for
-them.
+ticket, status, state, required resources, blockers and attempts, the suspension
+or terminal attributes when recorded, and the leaf's `@attempts` projection as
+the current attempt. The rows are read from `_index/@pendingLeases` and the leaf;
+Oribi never queries Eland or Kudu for them.
 
 ### `oribi check` — the liveness decision, as an exit code
 
@@ -505,14 +513,14 @@ Memory  [ 71.5% █████████████████████�
 Swap    [ 12.0% ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 95.0% ████████████████████|██|░] |                                           
 Processes 421/1000 (5s)   [··········································] | Disk    [ 33.0% ████████░░░░░░░░░░░░|░░|░] |                                           
 Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
-Net KB/s unavailable      [··········································] |                                            | 5 live · 2 working · 1 stalled · 1 dead ·…
-ST  WORKFLOW      IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS                         
-▶  [active        5s      api-checked-1      -     -        - …0000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane    
-▶   active        20m0s   …e-reviewed-3      -     -        - …0000003 | verdict   working (verdict-working)        | focused, Left and Right choose the        
-✖   failed        0s      fixing-6           -     -        - …0000006 | state     tool_input · idle 5s             | collection the log pane below shows; the  
-▶   active        1s      implemented-1      -     -        - …0000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.                     
-…   not recorded  -       -                  -     -        - …0000008 | ort=high                                   |                                           
-✖   failed        1h0m0s  …ll-request-2      -     -        - …0000011 | progress  reasoning=10963 content=0 toolAr |                                           
+Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
+ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
+▶  [implemented     5s      api-checked-1      -     -        - …0000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane
+▶   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | verdict   working (verdict-working)        | focused, Left and Right choose the
+⚠   suspended 28h   0s      fixing-6           -     -        - …0000006 | state     tool_input · idle 5s             | collection the log pane below shows; the
+▶   implemented     1s      implemented-1      -     -        - …0000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.
+…   not recorded    -       -                  -     -        - …0000008 | ort=high                                   |
+⚠   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | progress  reasoning=10963 content=0 toolAr |
                                                                        | gs=5579 endedToolCalls=6 turns=0 frames=0  |                                           
                                                                        | seq=412                                    |                                           
                                                                        | message   turns=1 bytes=1000 parts{reasoni |                                           
@@ -644,10 +652,11 @@ renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
 
-The left pane's first column is workflow status: `…` queued, `▶` active, `⏸`
-waiting for lease or a dependency, `⚠` needs-human, `✖` failed, `✔` completed,
-`⊘` abandoned, and `…` for a leaf whose writer recorded no workflow state. Every
-line carries the glyph, and the column's pad keeps the `ST` heading clear of the
+The left pane's first column is execution status: `…` queued, `▶` running,
+`⚠` suspended, `✔` terminal delivered, `⊘` terminal authorised non-delivery,
+and `…` for a leaf whose writer recorded no workflow. A suspended route shows
+`suspended <elapsed>`; a terminal route shows `<state> <outcome>`. Every line
+carries the glyph, and the column's pad keeps the `ST` heading clear of the
 `WORKFLOW` values. A finished route leaves the board only when the operator
 acknowledges it — a resume or a new run clears the mark, as does removing the
 link.
@@ -709,9 +718,9 @@ inverse line, like the cursor in every other pane; `↑`/`↓` move it a line an
 scrolls to keep the cursor visible. A **scrollbar** appears in the last cell when
 the text is taller than the body; the thumb shows where the window sits. Moving
 the centre selection starts the new text with the cursor on its first line.
-Four paragraphs add one instance fact each, all described below: the purpose of
-a role the selected line names, why a suspended job is parked, why a blocked job
-is waiting for a lease, and the measured metrics of a selected history instance.
+Three paragraphs add one instance fact each, all described below: the purpose of
+a role the selected line names, why a suspended job is halted, and the measured
+metrics of a selected history instance.
 
 A line that names a role carries one more paragraph: the purpose the agents
 configuration records for that role. The `role` line names it directly; each
@@ -722,27 +731,24 @@ configuration, or a configuration that carries no `description`, shows the
 field's gloss alone.
 
 A **suspended** job carries a paragraph of its own, whichever line is selected:
-`Why this job is suspended:` followed by the run, the step and agent that
-recorded the stop, the visit's duration and its reason. An abandoned terminal
-writes only `state is terminal` as its reason, so the stop that led into it is
-named instead, together with the archivist's evidence path when the row names
-one. The note ends with how the job is acknowledged: a new run, or removing the
-`_suspended` link.
+`Why this job is suspended:` followed by the recorded status, the state and
+agent, the elapsed time, and the suspension reason, question, finding and any
+lease or dependency attributes. A suspension at a terminal state is still
+suspended; terminality comes from `status` plus the terminal object, never from
+the state name. The note ends by saying that a recorded decision or a new run
+resumes it, and that elapsed time never closes the route.
 
-A **blocked** job carries `Why this job is blocked:` followed by the step, agent
-and recorded lease reason.
-
-The first column is the **workflow** state, read from `state/workflow.json`;
-the liveness verdict is stated separately in the gateway record (`verdict
-working`, `verdict stalled`, `verdict dead`, `verdict unmeasured`). A leaf whose
-writer recorded no workflow state says `not recorded`. The waiting-for-lease
-record names `pendingLease`, `heldBy`, `expiresAt` and `retryCount`; a
-waiting-for-dependency record is shown as `parked on <dependsOn>` and names
-`wakeWhen` and `parkedAt`; a needs-human record names its question and finding;
-an abandoned record names `abandonedBy`, `abandonReason` and `decidedAt`, and
-flags a missing authorized actor. A field the writer did not record is printed as
-`not recorded`, never inferred. A gate failure is `gateResult=failed` on `active`
-or `needs-human`, never a `gate-failed` state.
+The first column is the **execution status**, read from the version-2 workflow
+record (`state`, `stateKind`, `status`); the liveness verdict is stated
+separately in the gateway record (`verdict working`, `verdict stalled`, `verdict
+dead`, `verdict unmeasured`). A leaf whose writer recorded no workflow says `not
+recorded`. A suspended record names its `reason` and `since`; a lease wait names
+`lease.pending`, `lease.heldBy`, `lease.expiresAt` and `lease.retryCount`; a
+dependency wait names `dependency.dependsOn` and `dependency.wakeWhen` and is
+displayed as `parked on <dependsOn>`; a terminal record names `outcome`,
+`delivered`, and, for an authorised non-delivery, `authorizedBy`, `reason` and
+`decidedAt`. A field the writer did not record is printed as `not recorded`,
+never inferred.
 
 The band is fixed so that moving the selection can never move the resource
 graphs. The terminal must be at least **143 columns by 14 rows**; a narrower
@@ -794,7 +800,7 @@ keeps its previous value until a real interval has passed.
 | `←` / `→` | on the `LOGS` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
-| `r` | on the job list's successfully completed job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
+| `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
@@ -850,14 +856,20 @@ the selection marker.
 ## The job line
 
 Each live instance is **one line**: its status glyph, the writer-recorded
-workflow state, its idle time, the step it is serving, the measured use summed
+execution status, its idle time, the step it is serving, the measured use summed
 over every agent log, and the key. Nothing hangs under it, and no key expands it.
 
 ```
-▶  [active        5s      implemented-1      -     -        - …-00000002]
-▶   active        20m0s   feature-reviewed-3 -     -        - …-00000003
-✖   failed        1h0m0s  fixing-6           -     -        - …-00000011
+▶  [implemented     5s      implemented-1      -     -        - …-00000002]
+▶   implemented     20m0s   feature-reviewed-3 -     -        - …-00000003
+⚠   suspended 28h   1h0m0s  fixing-6           -     -        - …-00000011
+⊘   closed superseded 1h0m0s closed-2          -     -        - …-00000012
 ```
+
+The fixed column fits the status and the first unit of a suspension's age; the
+record pane states the full `suspended <elapsed>`, the holding state and the
+reason. An outcome too long for the column is elided there; the record pane
+states it in full.
 
 The three producers — Hartebeest (the route), Klipspringer (the session and its
 processes) and Blesbok (the gateway) — are **records of the selected job**, not
@@ -908,14 +920,15 @@ gateway status, and nothing more:
 
 | Producer | Source | Shows |
 |---|---|---|
-| Hartebeest | `@state`, `state/lease.json`, the leaf's identity | the issue the job serves, the current route state and the result the last transition recorded, and the lease the route holds or is waiting for |
+| Hartebeest | `@state`, `state/workflow.json`, `state/lease.json`, the leaf's identity | the issue the job serves, its execution status with any suspension or terminal completion, the current route state and result, and the lease the route holds or is waiting for |
 | Klipspringer | `state/supervision.json`, `state/liveness.json` (legacy: `@supervision`, `@liveness`) | the role and step, the process table — the one record a wedged agent cannot write for itself — the OpenCode session the gateway is speaking to, and the run's instance history |
 | Blesbok | `state/liveness.json`, `@session`, and on a legacy leaf `@provider`, `@tools` | state, verdict and idleness, then the model, the counters and the last turn |
 
 Eland's `_index/@pendingLeases` row is shown in the record when the issue has an
-active ticket: `queue ticket <n> <state>` and its blockers. The analysis and
-`show` add the required resources, pending-lease keys and attempt count. A
-missing collection is not an empty queue; a row that cannot be decoded is
+active ticket: `queue ticket <n> <status>` with the suspension or terminal
+attributes and its blockers. The analysis and `show` add the required resources,
+pending-lease keys and attempt count. A missing collection is not an empty queue;
+a row that cannot be decoded is
 refused with its reason.
 
 The session record carries the job's **history**, not only its present. A leaf is
@@ -1066,7 +1079,7 @@ formatter as the legacy collections, so the two cannot state different units.
 
 The archivist's report is **not** a collection in the strip. It is reached from
 the archivist's history row, one record per instance, read from the step evidence
-the leaf's `@state` row names, so a suspended or abandoned job carries the record
+the leaf's `@state` row names, so a suspended, stopped or closed job carries the record
 of why it stopped without a single `local/archivist.md` claiming to be the whole
 issue's archive.
 
@@ -1163,7 +1176,7 @@ writer's current record and wins over a legacy row when both exist.
 | `verdict:"dead"` | Fail immediately, regardless of `idleMs`, naming the record that said so. |
 | `"working"` but `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 | no liveness record, no supervision record | **Unmeasured.** A missing record is not a death, and the reader does not fall back to guessing. Exit code `5`. |
-| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce it to `working`, `stalled`, `dead` or `suspended`. A parked route whose newest stop row records a lease wait keeps the `suspended` verdict and carries the canonical workflow state `waiting-for-lease`; the lease wait is a workflow state, not a separate liveness verdict. |
+| `state/lease.json` says `lease-pending` | **Lease pending.** This is a route status, not a liveness verdict: the writer recorded that acquisition is blocked by another holder. Report the pending key and holder; do not coerce the liveness verdict to `working`, `stalled`, `dead` or `suspended`. The workflow record beside it is `status: suspended` with `suspension.reason: lease`; the lease wait is a suspension reason, not a separate workflow status or a second liveness verdict. |
 | no liveness record, `supervision.alive:true` | **Unmeasured.** The instance is not dead, and nothing recorded whether it is working. Exit code `5`. |
 | no liveness record, `supervision.alive:false` | Treat as **dead** — the supervisor wins. |
 

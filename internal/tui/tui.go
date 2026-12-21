@@ -56,7 +56,7 @@ const (
 	WarnPercent  = 80.0
 	AlertPercent = 90.0
 
-	verdictWidth = 13
+	verdictWidth = 17
 	idleWidth    = 7
 	stepWidth    = 13
 	// The measured-use columns sit between STATE and KEY. They are right aligned
@@ -70,7 +70,7 @@ const (
 	wallWidth   = 9
 	keyFloor    = 10
 
-	minJobsWidth = 70
+	minJobsWidth = 74
 )
 
 const (
@@ -226,16 +226,12 @@ type Record struct {
 	// description column: absent when the run recorded no configuration, or the
 	// configuration carries no purpose for that role.
 	RoleDescriptions map[string]string
-	// Suspension is why a parked route is suspended: the run, the step and agent
-	// that stopped it, the duration, the recorded reason and the archive when the
-	// route reached the negative terminal. It belongs to the job, so the pane shows
-	// it whichever line is selected. Empty for a route that is not suspended.
+	// Suspension is why a route is suspended: the recorded reason, the elapsed
+	// time, the question and finding and any lease or dependency attributes. It
+	// belongs to the job, so the pane shows it whichever line is selected. Empty
+	// for a route that is not suspended.
 	Suspension string
-	// Blocked is why a parked route is waiting on a lease: the step, the agent and
-	// the reason the writer recorded. It is kept apart from Suspension so the pane
-	// never calls a lease wait a suspension.
-	Blocked string
-	// Workflow is the writer-read canonical workflow state and its attributes.
+	// Workflow is the writer-read version-2 workflow record and its attributes.
 	// It is reference text for the selection pane, not a liveness verdict.
 	Workflow []string
 	// HistoryLogs are the per-instance logs the history rows can select, named
@@ -268,7 +264,13 @@ type Row struct {
 	Key      string
 	Verdict  string
 	Workflow string
-	Idle     string
+	// WorkflowStatus is the version-2 execution status: running, suspended,
+	// terminal or queued. Empty means the writer recorded no workflow.
+	WorkflowStatus string
+	// Outcome is the terminal outcome when the status is terminal. It is empty
+	// for a running or suspended route.
+	Outcome string
+	Idle    string
 	// Step is the step the job's newest instance served: the liveness row's
 	// step, or the supervisor's when the liveness row recorded none. It is the
 	// same first field the record's history row shows.
@@ -562,7 +564,7 @@ const statusWidth = 4
 func (m *Model) flatten(left int, now time.Time) []entry {
 	out := make([]entry, 0, len(m.Rows))
 	for _, row := range m.Rows {
-		status := workflowGlyph(rowWorkflow(row))
+		status := workflowGlyph(row.WorkflowStatus, row.Outcome)
 		if row.Workflow == "" {
 			status = statusGlyph(row.Verdict)
 		}
@@ -891,16 +893,12 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 		lines = append(lines, "")
 	}
 	lines = append(lines, wrapWords(text, width)...)
-	// A suspended job is parked until the operator acts on it. The reason belongs
-	// to the job, not to the line under the cursor, so the pane states it whichever
-	// line is selected.
+	// A suspended job is halted in its current state until a decision or a new
+	// run resumes it. The reason belongs to the job, not to the line under the
+	// cursor, so the pane states it whichever line is selected.
 	if note := strings.TrimSpace(m.Records.Suspension); note != "" {
 		lines = append(lines, "")
 		lines = append(lines, wrapWords("Why this job is suspended: "+note, width)...)
-	}
-	if note := strings.TrimSpace(m.Records.Blocked); note != "" {
-		lines = append(lines, "")
-		lines = append(lines, wrapWords("Why this job is blocked: "+note, width)...)
 	}
 	// A selected history row carries the instance's measured metrics. The
 	// block is keyed by instance, so moving to another line cannot attribute
@@ -2283,8 +2281,8 @@ func usageStyle(v *float64) string {
 }
 
 // rowWorkflow is the workflow string a row displays. A caller that has not set
-// one (a synthetic test row) falls back to its legacy verdict; a real board row
-// always carries the writer-read workflow state, including "not recorded".
+// one (a synthetic test row) falls back to its verdict; a real board row always
+// carries the writer-read workflow record, including "not recorded".
 func rowWorkflow(row Row) string {
 	if strings.TrimSpace(row.Workflow) != "" {
 		return row.Workflow
@@ -2292,54 +2290,64 @@ func rowWorkflow(row Row) string {
 	return verdictLabel(row.Verdict)
 }
 
-// workflowLabel fits the canonical phrase into the fixed column.
+// workflowLabel fits the execution status into the fixed column. A suspended
+// display carries the status and the first elapsed unit; the full elapsed time
+// and a holding state stay in the record pane. A terminal display that cannot
+// fit keeps its state and as much of the outcome as the column allows.
 func workflowLabel(state string) string {
-	switch state {
-	case "waiting for lease":
-		return "waiting lease"
-	case "waiting for dependency":
-		return "waiting dep"
-	case "needs human":
-		return "needs human"
+	if len(state) <= verdictWidth {
+		return state
 	}
-	return state
+	if strings.HasPrefix(state, "suspended ") {
+		if fields := strings.Fields(state); len(fields) >= 2 {
+			return fields[0] + " " + fields[1]
+		}
+		return "suspended"
+	}
+	if cut := strings.Index(state, " · "); cut > 0 {
+		state = state[:cut]
+		if len(state) <= verdictWidth {
+			return state
+		}
+	}
+	return state[:verdictWidth-1] + "…"
 }
 
-// workflowStyle colours the workflow column. It is not a liveness colour: a
-// dead process can still have an active workflow record, and the details pane
-// states that separately.
-func workflowStyle(state string) string {
-	switch state {
-	case "queued", "waiting for lease", "not recorded":
+// workflowStyle is retained for the palette tests: the workflow column is
+// coloured from the recorded execution status, not a liveness verdict.
+func workflowStyle(status, outcome string) string {
+	switch status {
+	case "queued", "":
 		return cyanStyle
-	case "active", "completed":
+	case "running":
 		return greenStyle
-	case "needs human", "abandoned":
+	case "suspended":
 		return yellowStyle
-	case "failed":
-		return redStyle
+	case "terminal":
+		if outcome == "delivered" {
+			return greenStyle
+		}
+		return yellowStyle
 	}
 	return ""
 }
 
-// workflowGlyph is the status cell for a workflow state.
-func workflowGlyph(state string) string {
-	switch state {
-	case "queued", "not recorded":
+// workflowGlyph is the status cell for a recorded execution status. A terminal
+// route is distinguished by its outcome, never by the name of its state.
+func workflowGlyph(status, outcome string) string {
+	switch status {
+	case "":
 		return "…"
-	case "active":
+	case "queued":
+		return "…"
+	case "running":
 		return "▶"
-	case "waiting for lease":
-		return "⏸"
-	case "waiting for dependency":
-		return "⏸"
-	case "needs human":
+	case "suspended":
 		return "⚠"
-	case "failed":
-		return "✖"
-	case "completed":
-		return "✔"
-	case "abandoned":
+	case "terminal":
+		if outcome == "delivered" {
+			return "✔"
+		}
 		return "⊘"
 	}
 	return "?"
@@ -2355,10 +2363,10 @@ func verdictStyle(verdict string) string {
 		return yellowStyle
 	case "suspended":
 		return yellowStyle
-	case "blocked":
-		return cyanStyle
 	case "succeeded":
 		return greenStyle
+	case "closed":
+		return yellowStyle
 	case "queued":
 		return cyanStyle
 	case "failed":
@@ -2392,10 +2400,10 @@ func statusGlyph(verdict string) string {
 	switch verdict {
 	case "suspended":
 		return "⚠"
-	case "blocked":
-		return "⏸"
 	case "succeeded":
 		return "✔"
+	case "closed":
+		return "⊘"
 	case "lease-pending":
 		return "⏸"
 	case "queued":
@@ -2407,11 +2415,13 @@ func statusGlyph(verdict string) string {
 	}
 }
 
-// statusStyle colours the status glyph: a completion is green, a parked route is
-// yellow, and a live route keeps the terminal's own colour.
+// statusStyle colours the status glyph: a completion is green, a suspended or
+// closed route is yellow, and a live route keeps the terminal's own colour.
 func statusStyle(status string) string {
 	switch status {
 	case "⚠":
+		return yellowStyle
+	case "⊘":
 		return yellowStyle
 	case "⏸":
 		return cyanStyle
@@ -2494,18 +2504,18 @@ func (m *Model) tally() string {
 	for _, row := range m.Rows {
 		counts[row.Verdict]++
 	}
-	// A finished or parked route — succeeded, suspended or blocked — is not live;
+	// A finished or suspended route — succeeded, closed, suspended — is not live;
 	// it stays on the board until the operator acknowledges it.
-	live := len(m.Rows) - counts["suspended"] - counts["blocked"] - counts["succeeded"] - counts["queued"] - counts["failed"]
+	live := len(m.Rows) - counts["suspended"] - counts["succeeded"] - counts["closed"] - counts["queued"] - counts["failed"]
 	parts := []string{fmt.Sprintf("%d live", live)}
 	if counts["succeeded"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d succeeded", counts["succeeded"]))
 	}
+	if counts["closed"] > 0 {
+		parts = append(parts, fmt.Sprintf("%d closed", counts["closed"]))
+	}
 	if counts["suspended"] > 0 {
 		parts = append(parts, fmt.Sprintf("%d suspended", counts["suspended"]))
-	}
-	if counts["blocked"] > 0 {
-		parts = append(parts, fmt.Sprintf("%d blocked", counts["blocked"]))
 	}
 	for _, verdict := range []string{"working", "stalled", "dead", "unmeasured", "lease-pending", "queued", "failed"} {
 		if counts[verdict] > 0 {

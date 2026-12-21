@@ -102,7 +102,7 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 				head = head[:cut]
 			}
 			head += " · " + instance.Verdict
-			lines[at] = marked(head, instance.Verdict != "working" && instance.Verdict != render.BlockedVerdict)
+			lines[at] = marked(head, instance.Verdict != "working")
 		}
 		at := 2
 		if at > len(lines) {
@@ -146,62 +146,75 @@ func analyseIssue(leaf *registry.Leaf, key, issue string, instance render.Instan
 	if instance.AttemptError != "" {
 		lines = append(lines, plain(""), plain("ATTEMPT"), plain("refused: "+instance.AttemptError))
 	} else if instance.Attempt != nil {
-		lines = append(lines, plain(""), plain("ATTEMPT"), plain(render.AttemptSummary(instance.Attempt)))
-		if instance.Attempt.AuthorityError != "" {
-			lines = append(lines, plain("authority "+instance.Attempt.AuthorityError))
-		}
+		lines = append(lines, plain(""), plain("ATTEMPT"), plain(render.AttemptSummary(instance.Attempt, time.Now())))
 	}
 	return lines
 }
 
-// queueAnalysis states Eland's recorded admission row: ticket, state, resources
-// and blockers. It never computes a position the writer did not record.
+// queueAnalysis states Eland's recorded admission row: ticket, status, state,
+// the suspension or terminal attributes, resources and blockers. It never
+// computes a position the writer did not record.
 func queueAnalysis(entry *records.PendingLease) []tui.AnalysisLine {
 	if entry == nil {
 		return nil
 	}
-	lines := []tui.AnalysisLine{plain(fmt.Sprintf("ticket %d · %s", entry.Ticket, entry.State))}
-	if entry.LegacyState != "" {
-		lines = append(lines, plain("  legacy "+entry.LegacyState))
+	lines := []tui.AnalysisLine{plain(render.QueueSummary(entry, time.Now()))}
+	if entry.State != "" {
+		lines = append(lines, plain("  state "+entry.State+" · kind "+string(entry.StateKind)))
 	}
-	if entry.Phase != "" {
-		lines = append(lines, plain("  phase "+entry.Phase))
+	if entry.Suspension != nil {
+		suspension := entry.Suspension
+		lines = append(lines, plain("  since "+suspension.Since))
+		if suspension.Question != "" {
+			lines = append(lines, adverse("  question "+suspension.Question))
+		}
+		if suspension.Finding != "" {
+			lines = append(lines, plain("  finding "+suspension.Finding))
+		}
+		if suspension.DecisionRef != "" {
+			lines = append(lines, plain("  decision "+suspension.DecisionRef))
+		}
+		if suspension.Dependency != nil {
+			lines = append(lines, plain("  parked on "+suspension.Dependency.DependsOn))
+			lines = append(lines, plain("  wake when "+suspension.Dependency.WakeWhen))
+		}
+		if suspension.Lease != nil {
+			if len(suspension.Lease.Pending) > 0 {
+				lines = append(lines, plain("  pending lease "+strings.Join(suspension.Lease.Pending, ", ")))
+			}
+			if suspension.Lease.HeldBy != "" {
+				lines = append(lines, plain("  held by "+suspension.Lease.HeldBy))
+			}
+			if suspension.Lease.ExpiresAt != "" {
+				lines = append(lines, plain("  expires "+suspension.Lease.ExpiresAt))
+			}
+			if suspension.Lease.RetryCount > 0 {
+				lines = append(lines, plain(fmt.Sprintf("  retry count %d", suspension.Lease.RetryCount)))
+			}
+		}
+	}
+	if entry.Terminal != nil {
+		terminal := entry.Terminal
+		lines = append(lines, plain("  outcome "+string(terminal.Outcome)))
+		lines = append(lines, plain(fmt.Sprintf("  delivered %t", terminal.Delivered)))
+		if terminal.AuthorizedBy != "" {
+			lines = append(lines, plain("  authorized by "+terminal.AuthorizedBy))
+		}
+		if terminal.Reason != "" {
+			lines = append(lines, plain("  reason "+terminal.Reason))
+		}
+		if terminal.DecidedAt != "" {
+			lines = append(lines, plain("  decided at "+terminal.DecidedAt))
+		}
 	}
 	if len(entry.RequiredResources) > 0 {
 		lines = append(lines, plain("  resources "+strings.Join(entry.RequiredResources, ", ")))
-	}
-	if len(entry.PendingLease) > 0 {
-		lines = append(lines, plain("  pending lease "+strings.Join(entry.PendingLease, ", ")))
-	}
-	if entry.HeldBy != "" {
-		lines = append(lines, plain("  held by "+entry.HeldBy))
-	}
-	if entry.ExpiresAt != "" {
-		lines = append(lines, plain("  expires "+entry.ExpiresAt))
 	}
 	if len(entry.Blockers) > 0 {
 		lines = append(lines, adverse("  blocked by "+strings.Join(entry.Blockers, ", ")))
 	}
 	if entry.Attempts > 0 {
 		lines = append(lines, plain(fmt.Sprintf("  attempt %d", entry.Attempts)))
-	}
-	if entry.RetryCount > 0 {
-		lines = append(lines, plain(fmt.Sprintf("  retry count %d", entry.RetryCount)))
-	}
-	if entry.Question != "" {
-		lines = append(lines, adverse("  question "+entry.Question))
-	}
-	if entry.Finding != "" {
-		lines = append(lines, plain("  finding "+entry.Finding))
-	}
-	if entry.AbandonedBy != "" {
-		lines = append(lines, plain("  abandoned by "+entry.AbandonedBy))
-	}
-	if entry.AbandonReason != "" {
-		lines = append(lines, plain("  reason "+entry.AbandonReason))
-	}
-	if entry.AuthorityError != "" {
-		lines = append(lines, adverse("  authority "+entry.AuthorityError))
 	}
 	if entry.LastError != "" {
 		lines = append(lines, adverse("  error "+entry.LastError))
@@ -507,7 +520,7 @@ func liveLines(instance render.Instance) []tui.AnalysisLine {
 	if strings.TrimSpace(instance.Verdict) == "" {
 		return nil
 	}
-	bad := instance.Verdict != "working" && instance.Verdict != render.BlockedVerdict
+	bad := instance.Verdict != "working"
 	parts := make([]string, 0, 2)
 	if state := strings.TrimSpace(instance.State); state != "" && state != "idle" {
 		parts = append(parts, state)

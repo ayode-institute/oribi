@@ -22,6 +22,9 @@ does not say a thing, oribi does not infer it. Concretely:
   and the output names that row.
 - An invalid or unrecognized value is **refused**, never coerced into the nearest
   known one. A reader that guesses at a new value reports a fiction.
+- Version-2 workflow records are read by `status`, never by a state name: a
+  refusal can suspend a route at a terminal state, and only `status: terminal`
+  with a terminal object closes it. `_suspended` and `_abandoned` are not read.
 - A check that cannot be performed is reported as not performed. It is never
   omitted, because silence reads as a pass.
 - Absence is not a measurement. A dangling link, an unreadable leaf and a missing
