@@ -123,3 +123,32 @@ func TestWriteShowPrintsTheArbiterBlock(t *testing.T) {
 		t.Fatalf("show output = %q", out.String())
 	}
 }
+
+// An observer session (transition validator or arbiter) writes its own
+// @session row with its own storage. The worker's storage is the step's run,
+// even when the observer row is newer.
+func TestStorageRefsIgnoresAnObserverSession(t *testing.T) {
+	runDir := t.TempDir()
+	observerRun := t.TempDir()
+	leafDir := t.TempDir()
+	leafName := "codermerlin-academy-backend-00008751"
+	worker := `{"v":1,"ts":"2026-12-21T10:00:00Z","kind":"ready","issue":"o/proj#1","liveKey":"` + leafName + `","storage":{"runDir":"` + runDir + `"}}`
+	observer := `{"v":1,"ts":"2026-12-21T10:01:00Z","kind":"ready","issue":"o/proj#1","liveKey":"` + leafName + `-observer-0123456789abcdef","storage":{"runDir":"` + observerRun + `"}}`
+	if err := os.WriteFile(filepath.Join(leafDir, "@session"), []byte(worker+"\n"+observer+"\n"+attemptMeta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leaf := &registry.Leaf{Path: leafDir}
+	storage, err := leaf.StorageRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage == nil || storage.RunDir != runDir {
+		t.Fatalf("storage = %+v, want the worker run %q", storage, runDir)
+	}
+	writeArbiterFixture(t, runDir, "q-1",
+		`{"questionId":"q-1","role":"agent-arbiter","at":"2026-12-21T10:02:00Z","decision":"answer","answer":"A","artifacts":["x"]}`)
+	lines := arbiterLines(leaf, render.Instance{Step: "selected-1"}, 5)
+	if !strings.Contains(strings.Join(lines, "\n"), "question q-1") {
+		t.Fatalf("lines = %v, want the worker's arbiter decision", lines)
+	}
+}

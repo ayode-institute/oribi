@@ -31,6 +31,19 @@ func TestDecodeAttemptQueued(t *testing.T) {
 	}
 }
 
+// Eland claims a ticket before the first workflow snapshot, so a running
+// admission row may have no state yet. The state is not invented; it arrives
+// with the next row.
+func TestDecodeAttemptRunningWithoutState(t *testing.T) {
+	row, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"route","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != StatusRunning || row.State != "" || row.StateKind != "" {
+		t.Fatalf("attempt = %+v, want a state-less running row", row)
+	}
+}
+
 func TestDecodeAttemptSuspendedAndTerminal(t *testing.T) {
 	suspended, err := DecodeAttempt([]byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"closed","stateKind":"terminal","status":"suspended","suspension":{"reason":"question","since":"2026-12-20T00:00:00Z","question":"confirm?"},"requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`))
 	if err != nil {

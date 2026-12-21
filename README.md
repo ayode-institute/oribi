@@ -291,11 +291,13 @@ queue row is attached to it instead of creating a second row.
 leaf: a small projection of the issue's current attempt (`ticket`, `kind`,
 `state`, `stateKind`, `status`, the suspension or terminal object, `requestedAt`,
 `ts`). The newest row is the current attempt; `@state` and
-`state/workflow.json` remain the record of the last step that completed. When
-both describe an issue, the reader takes the newer writer record, so a new
-ticket is never masked by the previous attempt's terminal row, while a step that
-recorded a suspension after the ticket's last transition still wins. The
-projection is cited as the workflow source `attempt`.
+`state/workflow.json` remain the record of the last step that completed. A
+running admission row may have no state yet: Eland claims the ticket before the
+first workflow snapshot, and the state arrives with the next row. When both
+describe an issue, the reader takes the newer writer record, so a new ticket is
+never masked by the previous attempt's terminal row, while a step that recorded
+a suspension after the ticket's last transition still wins. The projection is
+cited as the workflow source `attempt`.
 
 **Workflow status and liveness are separate columns.** The version-2 workflow
 record is read from the newest writer record — `@attempts`, `state/workflow.json`,
