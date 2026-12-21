@@ -895,7 +895,7 @@ func (s liveState) rowsOf() []tui.Row {
 			Instance: instance.Instance,
 		}
 		if instance.Queue != nil && instance.Queue.Ticket > 0 {
-			if escalation, reference, escalationErr := escalationFor(instance.Workflow); escalationErr == nil && escalation != nil {
+			if escalation, reference, escalationErr := escalationFor(workflowFromPendingLease(*instance.Queue)); escalationErr == nil && escalation != nil {
 				row.Escalation = &tui.Escalation{
 					Ticket: instance.Queue.Ticket, CorrelationID: escalation.CorrelationID,
 					Owner: escalation.Owner, Question: escalation.Question,
@@ -1163,15 +1163,25 @@ func suspensionExplanation(instance render.Instance) string {
 			valueOr(instance.State), valueOr(instance.Agent), instance.Reason)
 	}
 	suspension := workflow.Suspension
-	escalation, _, escalationErr := escalationFor(workflow)
+	// The queue row is the authority Eland answers from. The route snapshot is
+	// the fallback when no active ticket is attached.
+	authority := workflow
+	if instance.Queue != nil && instance.Queue.Suspension != nil {
+		authority = workflowFromPendingLease(*instance.Queue)
+	}
+	escalation, _, escalationErr := escalationFor(authority)
 	var note strings.Builder
 	fmt.Fprintf(&note, "The route is %s at %s", render.DisplayWorkflow(workflow, time.Now()), valueOr(workflow.State))
 	if instance.Agent != "" {
 		fmt.Fprintf(&note, " (%s)", instance.Agent)
 	}
 	fmt.Fprintf(&note, ". Reason: %s.", suspension.Reason)
-	if suspension.Question != "" {
-		fmt.Fprintf(&note, " Question: %s.", suspension.Question)
+	question := suspension.Question
+	if escalation != nil {
+		question = escalation.Question
+	}
+	if question != "" {
+		fmt.Fprintf(&note, " Question: %s.", question)
 	}
 	if suspension.Finding != "" {
 		fmt.Fprintf(&note, " Finding: %s.", suspension.Finding)
@@ -2031,7 +2041,9 @@ func answerCommand(args []string) error {
 	default:
 		return fmt.Errorf("decision %q must be answer, revise, repair or disposition", *decision)
 	}
-	writeEscalation(os.Stdout, entry, escalation, reference)
+	if !*jsonFlag {
+		writeEscalation(os.Stdout, entry, escalation, reference)
+	}
 
 	if (*decision == "answer" || *decision == "revise") && strings.TrimSpace(*answerText) == "" {
 		label := "Answer: "

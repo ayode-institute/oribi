@@ -113,6 +113,33 @@ func TestAnswerCommandDisplaysAndSubmitsTheEscalation(t *testing.T) {
 	}
 }
 
+func TestAnswerCommandJSONPrintsOnlyTheTicket(t *testing.T) {
+	rootDir, _ := answerQueueRoot(t, 7)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ticket 7 queued"}],"structuredContent":{"ticket":7,"status":"queued"}}}`)
+	}))
+	defer server.Close()
+	output, err := captureStdout(t, func() error {
+		return answerCommand([]string{
+			"--root", rootDir, "--ticket", "7", "--answer", "A",
+			"--eland", server.URL, "--json",
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "correlation") || strings.Contains(output, "question") {
+		t.Fatalf("--json printed the human display: %q", output)
+	}
+	var ticket map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &ticket); err != nil {
+		t.Fatalf("--json output is not JSON: %v\n%s", err, output)
+	}
+	if ticket["ticket"] != float64(7) || ticket["status"] != "queued" {
+		t.Fatalf("ticket = %+v", ticket)
+	}
+}
+
 func TestAnswerCommandRefusesAForeignCorrelationBeforeCallingEland(t *testing.T) {
 	rootDir, _ := answerQueueRoot(t, 7)
 	called := false
@@ -161,7 +188,7 @@ func TestRowsOfCarriesAnAnswerableEscalation(t *testing.T) {
 	}
 	state := liveState{document: render.Live{Instances: []render.Instance{{
 		Key: "proj-00000001", Verdict: render.SuspendedVerdict, Issue: "o/proj#1",
-		Queue: &records.PendingLease{Ticket: 7}, Workflow: workflow,
+		Queue: &records.PendingLease{Ticket: 7, Status: records.StatusSuspended, Suspension: workflow.Suspension}, Workflow: workflow,
 	}}}}
 	rows := state.rowsOf()
 	if len(rows) != 1 || rows[0].Escalation == nil {
