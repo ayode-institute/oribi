@@ -495,10 +495,12 @@ func TestLogStripChoosesTheLog(t *testing.T) {
 	model.LogNames = []string{"@interventions", "@liveness", "@provider"}
 	model.LogName = "@liveness"
 	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.setDetailLineCursor(model.logStripRow())
 
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "LOGS  ") || !strings.Contains(rows[8], "[@liveness]") {
-		t.Fatalf("row 9 = %q, want the log strip as the pane's first row", rows[8])
+	if strip := rowContaining(rows, "[@liveness]"); !strings.Contains(strip, "logs  ") {
+		t.Fatalf("strip row = %q, want the log strip", strip)
 	}
 
 	model.key("right")
@@ -515,19 +517,20 @@ func TestLogStripChoosesTheLog(t *testing.T) {
 		t.Fatalf("log = %q, the first collection is the end of the row", got)
 	}
 
-	// Down leaves the strip for the record, and the choice stays with the reader.
-	model.key("down")
-	if model.DetailCursor != 1 {
-		t.Fatalf("cursor = %d, want the first record line", model.DetailCursor)
+	// Up leaves the strip for the record, and the choice stays with the reader.
+	strip := model.logStripRow()
+	model.key("up")
+	if model.DetailCursor != strip-1 {
+		t.Fatalf("cursor = %d, want the record line before the strip", model.DetailCursor)
 	}
 	model.key("right")
 	if got := model.SelectedLog(); got != "@interventions" {
 		t.Fatalf("log = %q, the arrows choose only on the strip", got)
 	}
-	// Home brings the cursor back to the strip, where the log is chosen.
-	model.key("home")
-	if model.DetailCursor != 0 {
-		t.Fatalf("cursor = %d, want the strip after Home", model.DetailCursor)
+	// End brings the cursor back to the strip, where the log is chosen.
+	model.key("end")
+	if model.DetailCursor != strip {
+		t.Fatalf("cursor = %d, want the strip after End", model.DetailCursor)
 	}
 }
 
@@ -553,6 +556,7 @@ func TestLogStripShowsTheCursor(t *testing.T) {
 	}
 
 	model.Focus = FocusDetails
+	model.setDetailLineCursor(model.logStripRow())
 	rows = render()
 	var strip string
 	for _, row := range rows {
@@ -608,13 +612,16 @@ func TestLogStripWindowsToTheChosenName(t *testing.T) {
 	}
 	model.LogName = "@tools"
 	model.Focus = FocusDetails
+	model.Render(MinimumWidth, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.setDetailLineCursor(model.logStripRow())
 	rows := split(model.Render(MinimumWidth, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "[@tools]") {
-		t.Fatalf("row 9 = %q, want the chosen collection on screen", rows[8])
+	strip := rowContaining(rows, "[@tools]")
+	if strip == "" {
+		t.Fatal("the chosen collection is not on screen")
 	}
-	parts := strings.SplitN(rows[8], " | ", 3)
+	parts := strings.SplitN(strip, " | ", 3)
 	if len(parts) != 3 {
-		t.Fatalf("row 9 = %q, want the three columns", rows[8])
+		t.Fatalf("strip = %q, want the three columns", strip)
 	}
 	_, want, _ := columnWidths(MinimumWidth)
 	if got := displayWidth(parts[1]); got != want {
@@ -840,23 +847,17 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 	if got := cursors(rows); got != 1 {
 		t.Fatalf("the pane must take over the cursor, not add a second: got %d", got)
 	}
-	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "LOGS") {
-		t.Fatalf("row 9 = %q, want the pane cursor on the log strip", rows[8])
+	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "alpha") {
+		t.Fatalf("row 9 = %q, want the pane cursor on the first record line", rows[8])
 	}
 
 	model.key("down")
 	rows = render()
-	if !strings.Contains(rows[9], "alpha") || !strings.Contains(rows[9], selectStyle) {
-		t.Fatalf("row 10 = %q, want the pane cursor on the first record line", rows[9])
+	if !strings.Contains(rows[9], "beta") || !strings.Contains(rows[9], selectStyle) {
+		t.Fatalf("row 10 = %q, want the pane cursor on the second record line", rows[9])
 	}
 	if strings.Contains(rows[8], selectStyle) {
 		t.Fatal("only the cursor line may be inverse")
-	}
-
-	model.key("down")
-	rows = render()
-	if !strings.Contains(rows[10], "beta") || !strings.Contains(rows[10], selectStyle) {
-		t.Fatalf("row 11 = %q, want the pane cursor on the second record line", rows[10])
 	}
 
 	// Tab cycles jobs → details → logs → selection → jobs.
@@ -905,7 +906,7 @@ func TestPaneShowsTheWholeRecord(t *testing.T) {
 	if !strings.Contains(rows[7], "SELECTED DETAILS") {
 		t.Fatalf("row 8 heading = %q, want SELECTED DETAILS", rows[7])
 	}
-	body := strings.Join(rows[9:], "\n")
+	body := strings.Join(rows[8:], "\n")
 	for _, want := range []string{"verdict   working", "issue     o/p#1", "role      implementer", "step      step-2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the pane lost %q", want)
@@ -990,28 +991,28 @@ func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
 	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
 	model.RecordAt = base.Add(2 * time.Second)
 	rows := render()
-	if !strings.Contains(rows[9], boldStyle) || !strings.Contains(textwidth.StripANSI(rows[9]), "reasoning=2") {
-		t.Fatalf("row 10 = %q, want the changed section bold", rows[9])
+	if !strings.Contains(rows[8], boldStyle) || !strings.Contains(textwidth.StripANSI(rows[8]), "reasoning=2") {
+		t.Fatalf("row 9 = %q, want the changed section bold", rows[8])
 	}
 	// The mark survives the palette's resets: bold is re-asserted after each one.
-	if !strings.Contains(rows[9], resetStyle+boldStyle) {
-		t.Fatalf("row 10 = %q, want bold re-asserted after a colour reset", rows[9])
+	if !strings.Contains(rows[8], resetStyle+boldStyle) {
+		t.Fatalf("row 9 = %q, want bold re-asserted after a colour reset", rows[8])
 	}
-	if strings.Contains(rows[10], boldStyle) {
-		t.Fatalf("row 11 = %q, the unchanged section must stay plain", rows[10])
+	if strings.Contains(rows[9], boldStyle) {
+		t.Fatalf("row 10 = %q, the unchanged section must stay plain", rows[9])
 	}
 
 	// The registry refreshing must not disturb the pane's marks.
 	model.ReadAt = base.Add(3 * time.Second)
-	if rows := render(); !strings.Contains(rows[9], boldStyle) {
+	if rows := render(); !strings.Contains(rows[8], boldStyle) {
 		t.Fatal("a registry read must not clear the pane's marks")
 	}
 
 	// The pane's next read finds it unchanged, so the mark clears.
 	model.RecordAt = base.Add(4 * time.Second)
 	rows = render()
-	if strings.Contains(rows[9], boldStyle) {
-		t.Fatalf("row 10 = %q, the mark must clear at the pane's next read", rows[9])
+	if strings.Contains(rows[8], boldStyle) {
+		t.Fatalf("row 9 = %q, the mark must clear at the pane's next read", rows[8])
 	}
 }
 
@@ -1026,16 +1027,17 @@ func TestRightPaneSplitsIntoDetailsAndLog(t *testing.T) {
 	model.Log = []string{"one", "two", "three"} // oldest first
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	if !strings.Contains(rows[8], "LOGS  [@liveness]") || !strings.Contains(rows[8], "@provider") {
-		t.Fatalf("row 9 = %q, want the log strip above the record", rows[8])
+	strip := rowContaining(rows, "[@liveness]")
+	if !strings.Contains(strip, "logs  ") || !strings.Contains(strip, "@provider") {
+		t.Fatalf("strip = %q, want the collections", strip)
 	}
-	if !strings.Contains(rows[9], "alpha") {
-		t.Fatalf("row 10 = %q, want the record under the strip", rows[9])
+	if !strings.Contains(strings.Join(rows[8:], "\n"), "alpha") {
+		t.Fatal("the record is not on screen")
 	}
 
 	heading := -1
 	for index, row := range rows {
-		if strings.Contains(row, "── LOGS · @liveness ") {
+		if strings.Contains(row, "── logs · @liveness ") {
 			heading = index
 		}
 	}
@@ -1061,13 +1063,13 @@ func TestRecordsPaneSplitsIntoRecordAndDescription(t *testing.T) {
 		"verdict   working (progress)",
 	}}
 	model.Focus = FocusDetails
-	model.DetailCursor = 2 // the verdict line; 0 is the log strip
+	model.DetailCursor = 1 // the verdict line
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	if !strings.Contains(rows[10], "verdict   working (progress)") {
-		t.Fatalf("row 11 = %q, want the verdict on the left", rows[10])
+	if !strings.Contains(rows[9], "verdict   working (progress)") {
+		t.Fatalf("row 10 = %q, want the verdict on the left", rows[9])
 	}
-	panel := strings.Join(rows[8:12], "\n")
+	panel := strings.Join(rows[8:11], "\n")
 	if !strings.Contains(panel, "The verdict the writer recorded") {
 		t.Fatalf("description column = %q, want the verdict description", panel)
 	}
@@ -1099,11 +1101,11 @@ func TestDescriptionFollowsTheDetailsCursor(t *testing.T) {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
 
-	model.DetailCursor = 1
+	model.DetailCursor = 0
 	if got := render(); !strings.Contains(got, "canonical owner/repository#number") {
 		t.Fatalf("issue description missing: %q", got)
 	}
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 	got := render()
 	if !strings.Contains(got, "The verdict the writer recorded") {
 		t.Fatalf("verdict description missing: %q", got)
@@ -1216,16 +1218,17 @@ func TestDescriptionColumnNamesTheStripAndUnknownLines(t *testing.T) {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
 
-	model.DetailCursor = 0
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.DetailCursor = model.logStripRow()
 	if got := render(); !strings.Contains(got, "The leaf's collections.") {
 		t.Fatalf("strip description missing: %q", got)
 	}
-	model.DetailCursor = 1
+	model.DetailCursor = 0
 	if got := render(); !strings.Contains(got, "No description is recorded") {
 		t.Fatalf("unknown label was given a description: %q", got)
 	}
 	// An indented continuation keeps the description of the section it continues.
-	model.DetailCursor = 3
+	model.DetailCursor = 2
 	if got := render(); !strings.Contains(got, "The instances that have worked this") {
 		t.Fatalf("continuation description missing: %q", got)
 	}
@@ -1257,7 +1260,7 @@ func TestDescriptionShowsARolesPurpose(t *testing.T) {
 		RoleDescriptions: map[string]string{"plan-reviewer": "Judges whether one plan is feasible, bounded and decidable."},
 	}
 	model.Focus = FocusDetails
-	model.DetailCursor = 1 // the role line
+	model.DetailCursor = 0 // the role line
 	got := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !strings.Contains(got, "The agent role the Klipspringer") {
 		t.Fatalf("role gloss missing: %q", got)
@@ -1284,11 +1287,11 @@ func TestDescriptionShowsTheRolesPurposeForAHistorySpan(t *testing.T) {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
 
-	model.DetailCursor = 1 // the history header
+	model.DetailCursor = 0 // the history header
 	if got := render(); strings.Contains(got, "Judges whether one plan is feasible.") {
 		t.Fatal("the history header was given a role purpose it does not name")
 	}
-	model.DetailCursor = 2 // the span
+	model.DetailCursor = 1 // the span
 	got := render()
 	if !strings.Contains(got, "The instances that have worked this") {
 		t.Fatalf("history gloss missing: %q", got)
@@ -1329,7 +1332,7 @@ func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
 
 	var heading string
 	for _, row := range rows {
-		if strings.Contains(row, "LOGS · @liveness") {
+		if strings.Contains(row, "logs · @liveness") {
 			heading = row
 		}
 	}
@@ -1368,7 +1371,7 @@ func TestLogPaneSurvivesTheMinimumHeight(t *testing.T) {
 	if !strings.Contains(joined, "alpha") {
 		t.Fatal("the record pane must keep at least one row at the minimum height")
 	}
-	if !strings.Contains(joined, "── LOGS · @liveness ") || !strings.Contains(joined, "one") {
+	if !strings.Contains(joined, "── logs · @liveness ") || !strings.Contains(joined, "one") {
 		t.Fatal("the log pane must keep its heading and a line at the minimum height")
 	}
 }
@@ -1477,25 +1480,22 @@ func TestScrollbarAppearsOnlyWhenTheRecordOverflows(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	rows := render()
-	if cell := detailRecordCell(t, rows[9]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
+	if cell := detailRecordCell(t, rows[8]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
 		t.Fatalf("a short record drew a scrollbar: %q", cell)
 	}
 
 	model.Records = Record{Whole: make([]string, 40)}
 	rows = render()
-	if cell := detailRecordCell(t, rows[9]); !strings.HasSuffix(cell, "█") {
+	if cell := detailRecordCell(t, rows[8]); !strings.HasSuffix(cell, "█") {
 		t.Fatalf("the first record row = %q, want the thumb at the top", cell)
 	}
-	if cell := detailRecordCell(t, rows[8+model.paneRows]); !strings.HasSuffix(cell, "│") {
+	if cell := detailRecordCell(t, rows[8+model.paneRows-1]); !strings.HasSuffix(cell, "│") {
 		t.Fatalf("the last record row = %q, want the track while the window is at the top", cell)
-	}
-	if cell := detailRecordCell(t, rows[8]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
-		t.Fatalf("the strip row carries a bar cell: %q", cell)
 	}
 
 	model.key("end")
 	rows = render()
-	if cell := detailRecordCell(t, rows[8+model.paneRows]); !strings.HasSuffix(cell, "█") {
+	if cell := detailRecordCell(t, rows[8+model.paneRows-1]); !strings.HasSuffix(cell, "█") {
 		t.Fatalf("after End the last record row = %q, want the thumb", cell)
 	}
 }
@@ -1523,14 +1523,14 @@ func TestDetailPagingAndBoundaries(t *testing.T) {
 		t.Fatalf("cursor = %d, want two pages (%d)", model.DetailCursor, 2*page)
 	}
 	model.key("end")
-	if model.DetailCursor != model.detailLines {
-		t.Fatalf("cursor = %d, want the last wrapped line (%d)", model.DetailCursor, model.detailLines)
+	if model.DetailCursor != model.detailLines-1 {
+		t.Fatalf("cursor = %d, want the last wrapped line (%d)", model.DetailCursor, model.detailLines-1)
 	}
 	if model.DetailOffset != model.detailLines-page {
 		t.Fatalf("offset = %d, want the last page (%d)", model.DetailOffset, model.detailLines-page)
 	}
 	model.key("down")
-	if model.DetailCursor != model.detailLines {
+	if model.DetailCursor != model.detailLines-1 {
 		t.Fatal("down past the last line moved the cursor")
 	}
 	model.key("home")
@@ -1562,7 +1562,7 @@ func TestScrollThumbMapsTheWindow(t *testing.T) {
 // name is wider than the two spaces the writer placed there. The role is still
 // the row's second field.
 func TestDescriptionReadsAPaddedHistorySpan(t *testing.T) {
-	model := &Model{DetailCursor: 3}
+	model := &Model{DetailCursor: 2}
 	details := []wrappedLine{
 		{label: "history", source: "history   2 instance(s), newest first"},
 		{source: "          feature-reviewed-3  reviewer  170047s922637Z-2154100-reviewer  stopped shutdown wall=23m25s"},
@@ -1610,7 +1610,7 @@ func TestMarkdownLogDrawsTopDown(t *testing.T) {
 	rows := render(false)
 	heading := -1
 	for index, row := range rows {
-		if strings.Contains(row, "── LOGS · history/20261208T000303Z-1-archivist.md ") {
+		if strings.Contains(row, "── logs · history/20261208T000303Z-1-archivist.md ") {
 			heading = index
 		}
 	}
@@ -1650,7 +1650,7 @@ func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
 	}
 	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !model.adoptHistoryLog() {
 		t.Fatal("selecting the history row did not select its log")
@@ -1660,7 +1660,7 @@ func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
 	}
 	// The header has no instance: keep the reader's current choice.
 	model.LogName = "@interventions"
-	model.DetailCursor = 1
+	model.DetailCursor = 0
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if model.adoptHistoryLog() || model.LogName != "@interventions" {
 		t.Fatalf("the header changed the log to %q", model.LogName)
@@ -1723,7 +1723,7 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 	}}
 	model.HistoryStat = &HistoryStat{InputTokens: 12456, CachedTokens: 12, ToolCalls: 15}
 	model.HistoryStatInstance = instance
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 	got := model.Render(220, 40, sampleStats(), &hostSampler{}, time.Now(), false)
 	for _, want := range []string{"Start time:", "Input tokens:", "12,456", "Tool calls:"} {
 		if !strings.Contains(got, want) {
@@ -1731,7 +1731,7 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 		}
 	}
 	// A different selected row must not inherit these numbers.
-	model.DetailCursor = 1
+	model.DetailCursor = 0
 	if got := model.Render(220, 40, sampleStats(), &hostSampler{}, time.Now(), false); strings.Contains(got, "12,456") {
 		t.Fatal("the header inherited the history row's metrics")
 	}
@@ -1834,7 +1834,7 @@ func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
 	}
 	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !model.adoptHistoryLog() {
 		t.Fatal("selecting the archivist history row did not select its report")
@@ -2037,16 +2037,23 @@ func TestDetailsColumnFollowsTheCentreSelection(t *testing.T) {
 	rightOf := func(row string) string {
 		parts := strings.SplitN(row, " | ", 3)
 		if len(parts) != 3 {
-			t.Fatalf("row = %q, want three columns", row)
+			return ""
 		}
 		return parts[2]
 	}
 
 	render()
 	model.key("tab") // records
+	model.setDetailLineCursor(model.logStripRow())
 	rows := render()
-	if got := rightOf(rows[8]); !strings.Contains(got, "leaf's collections") {
-		t.Fatalf("details = %q, want the records description while the records pane has the cursor", got)
+	found := false
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		if strings.Contains(rightOf(row), "leaf's collections") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the records description is not shown while the records pane has the cursor")
 	}
 
 	model.key("tab") // logs
@@ -2341,7 +2348,7 @@ func TestHintBarFollowsTheCursor(t *testing.T) {
 		notWant []string
 	}{
 		{FocusJobs, []string{"PgUp/PgDn page", "Home/End ends", "Tab→logs"}, []string{"←/→ log", "Space fold", "←/→ fold"}},
-		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log at top", "Tab→selection"}, []string{"Space fold", "←/→ fold"}},
+		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log", "Tab→selection"}, []string{"Space fold", "←/→ fold"}},
 		{FocusLogs, []string{"PgUp/PgDn page", "←/→ log", "Tab→details"}, []string{"Space fold", "←/→ fold"}},
 		{FocusSelection, []string{"PgUp/PgDn page", "⇧Tab→details"}, []string{"Space fold", "←/→ fold", "←/→ log"}},
 	}
@@ -2477,18 +2484,18 @@ func TestCursorStepsByLogicalLine(t *testing.T) {
 		t.Fatalf("the fixture line did not wrap: %q", model.details[first(1)].text)
 	}
 
-	model.DetailCursor = first(0) + 1
+	model.DetailCursor = first(0)
 	model.key("down")
-	if want := first(1) + 1; model.DetailCursor != want {
+	if want := first(1); model.DetailCursor != want {
 		t.Fatalf("down from alpha: cursor = %d, want %d (beta's first row)", model.DetailCursor, want)
 	}
 	model.key("down")
-	if want := first(2) + 1; model.DetailCursor != want {
+	if want := first(2); model.DetailCursor != want {
 		t.Fatalf("down from beta: cursor = %d, want %d (gamma's first row, past beta's %d rows)",
 			model.DetailCursor, want, last(1)-first(1)+1)
 	}
 	model.key("up")
-	if want := first(1) + 1; model.DetailCursor != want {
+	if want := first(1); model.DetailCursor != want {
 		t.Fatalf("up from gamma: cursor = %d, want %d (beta's first row)", model.DetailCursor, want)
 	}
 }
@@ -2518,7 +2525,7 @@ func TestScrollShowsTheWholeSelectedLine(t *testing.T) {
 	if end == start {
 		t.Fatalf("the fixture line did not wrap: %q", model.details[start].text)
 	}
-	for model.DetailCursor-1 != start {
+	for model.DetailCursor != start {
 		before := model.DetailCursor
 		model.key("down")
 		if model.DetailCursor == before {
@@ -2558,7 +2565,7 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 
 	start, end := -1, -1
 	for index, line := range model.details {
-		if line.line == 12 {
+		if strings.HasPrefix(line.source, "           beta ") {
 			if start < 0 {
 				start = index
 			}
@@ -2571,7 +2578,7 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 	if end-start+1 >= model.paneRows {
 		t.Fatalf("the fixture does not fit the window: %d rows of %d", end-start+1, model.paneRows)
 	}
-	for model.DetailCursor-1 != start {
+	for model.DetailCursor != start {
 		before := model.DetailCursor
 		model.key("down")
 		if model.DetailCursor == before {
@@ -2889,14 +2896,14 @@ func TestFollowDetailsMovesTheCursorToTheNewestRecordLine(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	render()
-	model.setDetailLineCursor(len(model.details) - 1)
+	model.setDetailLineCursor(model.detailNewestRow())
 	if !model.detailAtNewest() {
 		t.Fatalf("cursor is not on the newest records line: cursor %d of %d rows", model.DetailCursor, len(model.details))
 	}
 	model.FollowDetails = true
 	model.adoptRecords(Record{Whole: []string{"alpha", "beta", "gamma"}}, "job-1")
 	render()
-	if got := model.details[model.DetailCursor-1].source; got != "gamma" {
+	if got := model.details[model.DetailCursor].source; got != "gamma" {
 		t.Fatalf("cursor is on %q, want the newest line (%q)", got, "gamma")
 	}
 }
@@ -2914,13 +2921,13 @@ func TestANewRecordLeavesTheRecordsCursorOnItsLine(t *testing.T) {
 	}
 	render()
 	model.setDetailLineCursor(1)
-	before := model.details[model.DetailCursor-1].source
+	before := model.details[model.DetailCursor].source
 	if before != "beta" {
 		t.Fatalf("cursor starts on %q, want %q", before, "beta")
 	}
 	model.adoptRecords(Record{Whole: []string{"landed-above", "alpha", "beta"}}, "job-1")
 	render()
-	if got := model.details[model.DetailCursor-1].source; got != before {
+	if got := model.details[model.DetailCursor].source; got != before {
 		t.Fatalf("cursor moved from %q to %q after a read inserted a line above it", before, got)
 	}
 }
@@ -2982,7 +2989,7 @@ func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 	render()
-	model.setDetailLineCursor(len(model.details) - 1)
+	model.setDetailLineCursor(model.detailNewestRow())
 	model.FollowDetails = true
 	rows := render()
 	row := ""
@@ -3040,7 +3047,7 @@ func TestFollowStayOnTheNewestHistoryEntry(t *testing.T) {
 	if !model.FollowDetails {
 		t.Fatal("f did not enable follow on the records pane")
 	}
-	if at := model.DetailCursor - 1; at < 0 || at >= len(model.details) ||
+	if at := model.DetailCursor; at < 0 || at >= len(model.details) ||
 		!strings.Contains(model.details[at].source, "planned-1") {
 		t.Fatalf("cursor moved to %q, want it to stay on the newest history entry",
 			model.details[max(at, 0)].source)
@@ -3075,7 +3082,7 @@ func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
 		"          fixing-1   fixer    inst-3  stopped shutdown",
 	}}, "job-1")
 	rows := render()
-	at := model.DetailCursor - 1
+	at := model.DetailCursor
 	if at < 0 || at >= len(model.details) || !strings.Contains(model.details[at].source, "planned-2") {
 		t.Fatalf("cursor is on row %d, want the new top entry (planned-2)", at)
 	}
@@ -3376,5 +3383,49 @@ func TestDescriptionExplainsWhyASuspendedJobIsHeld(t *testing.T) {
 	}
 	if strings.Contains(got, "Why this job is blocked") {
 		t.Fatalf("a suspended route was described with the retired blocked note: %q", got)
+	}
+}
+
+// rowContaining returns the first rendered row containing text, or "".
+func rowContaining(rows []string, text string) string {
+	for _, row := range rows {
+		if strings.Contains(row, text) {
+			return row
+		}
+	}
+	return ""
+}
+
+// The collection strip sits immediately above the history header, in the same
+// record column, and its label is lowercase.
+func TestCollectionStripSitsImmediatelyAboveHistory(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{Whole: []string{
+		"verdict   working (verdict-working)",
+		LogStripMarker,
+		"history   1 instance(s), newest first",
+		"          planned-1  planner  inst-1  running",
+	}}
+	model.LogNames = []string{"@attempts", "@interventions", "@session"}
+	model.LogName = "@attempts"
+	model.Focus = FocusDetails
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	strip, history := -1, -1
+	for index, row := range rows {
+		if strings.Contains(row, "logs  [@attempts]") {
+			strip = index
+		}
+		if strings.Contains(row, "history   1 instance(s), newest first") {
+			history = index
+		}
+	}
+	if strip < 0 || history < 0 {
+		t.Fatalf("strip=%d history=%d rows=%q", strip, history, rows[8:12])
+	}
+	if strip+1 != history {
+		t.Fatalf("strip row %d, history row %d; want the strip immediately above history", strip, history)
+	}
+	if strings.Contains(rows[strip], "LOGS") {
+		t.Fatalf("strip = %q, want the lowercase label", rows[strip])
 	}
 }

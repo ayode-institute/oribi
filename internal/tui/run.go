@@ -587,8 +587,8 @@ func (m *Model) key(pressed string) bool {
 			delta = -1
 		}
 		switch {
-		case m.Focus == FocusDetails && m.DetailCursor == 0:
-			// The records pane's first row is the log strip: there the arrows run
+		case m.Focus == FocusDetails && m.detailIsStrip():
+			// The collection strip row is where the arrows run
 			// along the collections, because that is the list to choose from.
 			m.moveLogChoice(delta)
 		case m.Focus == FocusDetails:
@@ -627,7 +627,7 @@ func (m *Model) key(pressed string) bool {
 	case "home":
 		switch m.Focus {
 		case FocusDetails:
-			// The strip is the pane's first row, so Home is where the log is chosen.
+			// Home starts the record; the collection strip is reached by scrolling to it.
 			m.setDetailCursor(0)
 		case FocusLogs:
 			m.setLogCursor(0)
@@ -639,7 +639,7 @@ func (m *Model) key(pressed string) bool {
 	case "end":
 		switch m.Focus {
 		case FocusDetails:
-			m.setDetailCursor(m.detailLines)
+			m.setDetailCursor(m.detailLines - 1)
 		case FocusLogs:
 			m.setLogCursor(len(m.Log) - 1)
 		case FocusSelection:

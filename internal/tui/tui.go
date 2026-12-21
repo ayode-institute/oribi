@@ -168,7 +168,7 @@ func (m *Model) adoptLogNames(names []string) bool {
 // entry; the strip then has no chosen name and the cursor looks invisible. The
 // pane lands on the first collection instead, which is an actual log.
 func (m *Model) ensureLogChoice() {
-	if m.Focus != FocusDetails || m.DetailCursor != 0 || m.logNameIndex() >= 0 || len(m.LogNames) == 0 {
+	if m.Focus != FocusDetails || len(m.LogNames) == 0 || m.logNameIndex() >= 0 {
 		return
 	}
 	m.LogName = m.LogNames[0]
@@ -472,7 +472,7 @@ type Model struct {
 	// or the selection details.
 	Focus int
 	// LogNames are the collections the selected leaf has, which the records
-	// pane's first row lists. LogName is the chosen one, held by name so moving
+	// strip row lists. LogName is the chosen one, held by name so moving
 	// through the job list does not change which log is being read.
 	LogNames []string
 	LogName  string
@@ -646,7 +646,31 @@ func (m *Model) paneLines() []string {
 	if len(m.Rows) == 0 {
 		return nil
 	}
-	return m.Records.Whole
+	lines := m.Records.Whole
+	for _, line := range lines {
+		if line == LogStripMarker {
+			return lines
+		}
+	}
+	// A record that carries no history section still needs its collection
+	// selector. With no writer section to attach it to, it follows the record.
+	return append(lines, LogStripMarker)
+}
+
+// logStripRow is the row of the collection selector, or -1 when the record has
+// none.
+func (m *Model) logStripRow() int {
+	for at, row := range m.details {
+		if row.strip {
+			return at
+		}
+	}
+	return -1
+}
+
+// detailIsStrip reports whether the details cursor is on the collection line.
+func (m *Model) detailIsStrip() bool {
+	return m.DetailCursor >= 0 && m.DetailCursor < len(m.details) && m.details[m.DetailCursor].strip
 }
 
 // descriptionAt renders one row of the description column: the wrapped
@@ -929,7 +953,7 @@ func isInstant(field string) bool {
 func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time) []string {
 	text := logStripDescription
 	label := ""
-	if m.DetailCursor > 0 {
+	if !m.detailIsStrip() {
 		label = m.detailLabel(details)
 		text = detailDescription(label)
 	}
@@ -1109,8 +1133,8 @@ func commas(value int64) string {
 // The span is step, agent, instance and status; the third field is the instance
 // whose own log the pane can read. The header and a non-history line name none.
 func (m *Model) selectedHistoryInstance() string {
-	at := m.DetailCursor - 1
-	if at < 0 || at >= len(m.details) {
+	at := m.DetailCursor
+	if at < 0 || at >= len(m.details) || m.details[at].strip {
 		return ""
 	}
 	line := m.details[at]
@@ -1126,8 +1150,8 @@ func (m *Model) selectedHistoryInstance() string {
 
 // selectedHistoryStep is the step a selected history row records, or "".
 func (m *Model) selectedHistoryStep() string {
-	at := m.DetailCursor - 1
-	if at < 0 || at >= len(m.details) {
+	at := m.DetailCursor
+	if at < 0 || at >= len(m.details) || m.details[at].strip {
 		return ""
 	}
 	line := m.details[at]
@@ -1144,8 +1168,8 @@ func (m *Model) selectedHistoryStep() string {
 // selectedHistoryServers lists the MCP servers the selected history row names,
 // or nil when the cursor is not on a row that names any.
 func (m *Model) selectedHistoryServers() []string {
-	at := m.DetailCursor - 1
-	if at < 0 || at >= len(m.details) {
+	at := m.DetailCursor
+	if at < 0 || at >= len(m.details) || m.details[at].strip {
 		return nil
 	}
 	line := m.details[at].source
@@ -1237,8 +1261,8 @@ func (m *Model) adoptHistoryLog() bool {
 // selectedRole names the role the selected line is about: the value of a `role`
 // line, or the agent a history span records. Any other line names none.
 func (m *Model) selectedRole(details []wrappedLine, label string) string {
-	at := m.DetailCursor - 1
-	if at < 0 || at >= len(details) {
+	at := m.DetailCursor
+	if at < 0 || at >= len(details) || details[at].strip {
 		return ""
 	}
 	source := details[at].source
@@ -1264,7 +1288,10 @@ func (m *Model) selectedRole(details []wrappedLine, label string) string {
 // detailLabel names the field the details cursor is on. An indented continuation
 // has no label of its own, so it keeps the label of the section it continues.
 func (m *Model) detailLabel(details []wrappedLine) string {
-	for index := m.DetailCursor - 1; index >= 0 && index < len(details); index-- {
+	if m.DetailCursor >= 0 && m.DetailCursor < len(details) && details[m.DetailCursor].strip {
+		return ""
+	}
+	for index := m.DetailCursor; index >= 0 && index < len(details); index-- {
 		if label := details[index].label; label != "" {
 			return label
 		}
@@ -1281,8 +1308,8 @@ func detailDescription(label string) string {
 	return "No description is recorded for this line."
 }
 
-// logStripDescription describes the records pane's own first row, which chooses
-// the log below rather than naming a record field.
+// logStripDescription describes the collection strip above the history
+// section, which chooses the log below rather than naming a record field.
 const logStripDescription = "The leaf's collections. With this pane focused, Left and Right choose the collection the log pane below shows; the chosen one is marked."
 
 // detailDescriptions is the static gloss for each record field: what the writer
@@ -1751,11 +1778,11 @@ func bar(text string, width int, colour bool) string {
 	return titleBarStyle + fitted + resetStyle
 }
 
-// logStrip is the records pane's first row: the leaf's collections, with the one
-// being shown marked. Moving the cursor along this row changes the log, so the log
+// logStrip is the collection strip above the history section: the leaf's
+// collections, with the one being shown marked. Moving the cursor along this row changes the log, so the log
 // is chosen here rather than below, and does not follow the selected job.
 func (m *Model) logStrip(width int, colour bool) string {
-	const label = "LOGS "
+	const label = "logs "
 	names := m.LogNames
 	chosen := m.logNameIndex()
 	entries := make([]string, len(names))
@@ -1790,7 +1817,7 @@ func (m *Model) logStrip(width int, colour bool) string {
 		if used < width {
 			out.WriteString(strings.Repeat(" ", width-used))
 		}
-		if m.Focus == FocusDetails && m.DetailCursor == 0 {
+		if m.Focus == FocusDetails && m.detailIsStrip() {
 			return style(out.String(), selectStyle, colour)
 		}
 		return style(out.String(), selectionStyle, colour)
@@ -1809,7 +1836,7 @@ func (m *Model) logStrip(width int, colour bool) string {
 		// Inverse is the cursor, and only the focused pane shows one. The brackets
 		// carry the selection when the cursor is elsewhere, and without colour.
 		switch {
-		case index == chosen && m.Focus == FocusDetails && m.DetailCursor == 0:
+		case index == chosen && m.Focus == FocusDetails && m.detailIsStrip():
 			out.WriteString(style(text, selectStyle, colour))
 		case index == chosen:
 			out.WriteString(style(text, selectionStyle, colour))
@@ -1827,9 +1854,9 @@ func (m *Model) logStrip(width int, colour bool) string {
 // logHeading is the log pane's title bar: the pane and the collection it shows,
 // drawn in the same band as every other pane heading.
 func (m *Model) logHeading(width int) string {
-	label := " LOGS · nothing published "
+	label := " logs · nothing published "
 	if m.LogName != "" {
-		label = " LOGS · " + m.LogName + " "
+		label = " logs · " + m.LogName + " "
 	}
 	if m.LogPending && len(m.Log) == 0 {
 		label += "reading… "
@@ -1841,65 +1868,43 @@ func (m *Model) logHeading(width int) string {
 	return "──" + label + strings.Repeat("─", fill)
 }
 
-// moveDetailCursor moves the pane's cursor by delta wrapped lines and scrolls to
+// moveDetailCursor moves the pane's cursor by delta logical lines and scrolls to
 // keep it visible, so the highlight never leaves the screen while the pane has
-// focus.
-//
-// The cursor runs over the pane's own first row — the log strip — as well as the
-// record's lines: the strip is a list to be chosen from, so it takes the cursor
-// like any other row. DetailOffset is the first record line under the strip.
+// focus. A wrapped line is one step however many rows it occupies.
 func (m *Model) moveDetailCursor(delta int) {
 	total := len(m.details)
-	// The cursor's coordinate is the strip (0) followed by the record rows, so a
-	// page moves a page whether it starts on the strip or in the record.
+	if total == 0 {
+		m.DetailCursor, m.DetailOffset = 0, 0
+		return
+	}
 	position := m.DetailCursor
-	if position < 0 {
+	if position < 0 || position >= total {
 		position = 0
 	}
 	target := position + delta
 	if target < 0 {
 		target = 0
 	}
-	if target > total {
-		target = total
+	if target >= total {
+		target = total - 1
 	}
-	if target == 0 {
-		m.DetailCursor = 0
-		m.DetailOffset = 0
-		return
-	}
-	row := target - 1
-	if current := position - 1; current >= 0 && current < total {
-		// The cursor moves by logical line: landing inside the line it is already
-		// on means "past this line", and landing inside another line means "the
-		// start of that line". A wrapped line is one step however many rows it
-		// occupies.
-		start, end := detailSpan(m.details, current)
-		if row >= start && row <= end {
-			if delta > 0 {
-				row = end + 1
-			} else {
-				row = start - 1
-			}
-			if row < 0 {
-				m.DetailCursor = 0
-				m.DetailOffset = 0
-				return
-			}
-			if row >= total {
-				row = start
-			}
+	start, end := detailSpan(m.details, position)
+	if target >= start && target <= end {
+		if delta > 0 {
+			target = end + 1
+		} else {
+			target = start - 1
 		}
 	}
-	if row >= total {
-		row = total - 1
+	if target < 0 {
+		target = 0
 	}
-	if row < 0 {
-		row = 0
+	if target >= total {
+		target = total - 1
 	}
-	row, _ = detailSpan(m.details, row)
-	m.DetailCursor = row + 1
-	m.scrollDetailLineIntoView(row)
+	target, _ = detailSpan(m.details, target)
+	m.DetailCursor = target
+	m.scrollDetailLineIntoView(target)
 }
 
 // scrollDetailLineIntoView scrolls the records pane so the whole logical line
@@ -1959,6 +1964,9 @@ func (m *Model) detailNewestRow() int {
 		return -1
 	}
 	for at, row := range m.details {
+		if row.strip {
+			continue
+		}
 		if row.label != "history" {
 			continue
 		}
@@ -1967,16 +1975,21 @@ func (m *Model) detailNewestRow() int {
 		}
 		return at
 	}
-	return len(m.details) - 1
+	for at := len(m.details) - 1; at >= 0; at-- {
+		if !m.details[at].strip {
+			return at
+		}
+	}
+	return -1
 }
 
 // detailAtNewest reports whether the cursor is on the row new content lands on.
 func (m *Model) detailAtNewest() bool {
 	newest := m.detailNewestRow()
-	if newest < 0 || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
+	if newest < 0 || m.DetailCursor < 0 || m.DetailCursor >= len(m.details) || m.details[m.DetailCursor].strip {
 		return false
 	}
-	start, end := detailSpan(m.details, m.DetailCursor-1)
+	start, end := detailSpan(m.details, m.DetailCursor)
 	return newest >= start && newest <= end
 }
 
@@ -1995,7 +2008,7 @@ func (m *Model) setDetailLineCursor(row int) {
 		row = len(m.details) - 1
 	}
 	start, _ := detailSpan(m.details, row)
-	if want := start + 1; want != m.DetailCursor {
+	if want := start; want != m.DetailCursor {
 		m.setDetailCursor(want)
 	}
 	m.scrollDetailLineIntoView(start)
@@ -2009,10 +2022,10 @@ func (m *Model) adoptRecords(record Record, key string) {
 	m.Records, m.RecordKey = record, key
 	m.followDetailNewest = m.FollowDetails && m.detailAtNewest()
 	m.detailAnchor, m.detailAnchorLabel = "", ""
-	if m.followDetailNewest || m.DetailCursor <= 0 || m.DetailCursor-1 >= len(m.details) {
+	if m.followDetailNewest || m.DetailCursor < 0 || m.DetailCursor >= len(m.details) || m.details[m.DetailCursor].strip {
 		return
 	}
-	row := m.details[m.DetailCursor-1]
+	row := m.details[m.DetailCursor]
 	m.detailAnchor, m.detailAnchorLabel = row.source, row.label
 }
 
@@ -2794,7 +2807,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	rows := height - HeaderBandRows - 1
 	// The right side is split: the records on top, the log below it. The log gets a
 	// third of the body, never fewer than its heading and one line, and leaves the
-	// records enough for their own first row — the log strip — plus a line.
+	// records enough for their own rows plus a line.
 	logRows := rows / 3
 	if logRows < 2 {
 		logRows = 2
@@ -2818,9 +2831,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	selectedKey := m.selectedEntryKey()
 	m.entries = m.flatten(left, now)
 	m.restoreSelected(selectedKey)
-	// The records pane's first row is the log strip, so its record lines have one
-	// row fewer than the pane.
-	m.paneRows = detailRows - 1
+	m.paneRows = detailRows
 	if m.paneRows < 1 {
 		m.paneRows = 1
 	}
@@ -2869,9 +2880,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if m.LogCursor < 0 {
 		m.LogCursor = 0
 	}
-	// The cursor runs over the strip as well as the record's lines.
-	if m.DetailCursor > len(details) {
-		m.DetailCursor = len(details)
+	if m.DetailCursor >= len(details) {
+		m.DetailCursor = len(details) - 1
 	}
 	if m.DetailCursor < 0 {
 		m.DetailCursor = 0
@@ -3001,59 +3011,54 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			default:
 				centerText = logLine(text, center, colour)
 			}
-		case index == 0:
-			// The records pane's first row is the log strip: the leaf's
-			// collections, with the chosen one marked. The description column
-			// explains the strip when that row is the selected one.
-			record := m.logStrip(recordWidth, colour)
-			if scrollbar {
-				record += " "
-			}
-			centerText = padVisible(record, center)
 		default:
 			// Fit first, then style: line() sanitises control characters, which
 			// would strip an escape sequence applied before it.
 			record := line("", recordWidth)
-			at := m.DetailOffset + index - 1
+			at := m.DetailOffset + index
 			if at < len(details) {
-				record = line(details[at].text, recordWidth)
-				// A row carries its own label only when it is the first physical
-				// row of a non-indented source line. An indented section row and
-				// the continuation of a wrapped value have no label, so their
-				// first token is a value rather than a key.
-				first := at == 0 || details[at-1].line != details[at].line
-				label := first && details[at].text != "" && details[at].text[0] != ' '
-				historyMark := strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history"
-				// The cursor belongs to the logical line, not to one of its
-				// rows: a wrapped line is selected in full, bracketed from its
-				// first row's indent to its last row's end. The bracket stays
-				// when the cursor moves to another pane; inverse is only the
-				// cursor.
-				start, end := detailSpan(details, at)
-				selected := m.DetailCursor-1 >= start && m.DetailCursor-1 <= end
-				// The history cursor marks the node, the way the strip marks a
-				// chosen collection: the row's own instance when the row is the
-				// node, or the server the arrows walked to. Marking the whole line
-				// would say a line is one choice when it is several.
-				if selected && historyMark {
-					record = markHistoryNode(record, m.historyNodeLabel())
-				}
-				switch {
-				case selected && m.Focus == FocusDetails:
-					// The cursor is one surface: the line drops the jq palette,
-					// because colours inside an inverse line made the highlight
-					// look ragged rather than selected.
-					record = style(record, m.detailCursorStyle(), colour)
-				case selected && historyMark:
-					record = style(record, selectionStyle, colour)
-				case m.marks.detail[details[at].label] && colour:
-					record = boldColoured(recordColour(record, label))
-				case colour:
-					record = recordColour(record, label)
+				if details[at].strip {
+					record = m.logStrip(recordWidth, colour)
+				} else {
+					record = line(details[at].text, recordWidth)
+					// A row carries its own label only when it is the first
+					// physical row of a non-indented source line. An indented
+					// section row and the continuation of a wrapped value have no
+					// label, so their first token is a value rather than a key.
+					first := at == 0 || details[at-1].line != details[at].line
+					label := first && details[at].text != "" && details[at].text[0] != ' '
+					historyMark := strings.HasPrefix(details[at].source, " ") && m.detailLabel(m.details) == "history"
+					// The cursor belongs to the logical line, not to one of its
+					// rows: a wrapped line is selected in full, bracketed from its
+					// first row's indent to its last row's end. The bracket stays
+					// when the cursor moves to another pane; inverse is only the
+					// cursor.
+					start, end := detailSpan(details, at)
+					selected := m.DetailCursor >= start && m.DetailCursor <= end
+					// The history cursor marks the node, the way the strip marks a
+					// chosen collection: the row's own instance when the row is the
+					// node, or the server the arrows walked to. Marking the whole line
+					// would say a line is one choice when it is several.
+					if selected && historyMark {
+						record = markHistoryNode(record, m.historyNodeLabel())
+					}
+					switch {
+					case selected && m.Focus == FocusDetails:
+						// The cursor is one surface: the line drops the jq palette,
+						// because colours inside an inverse line made the highlight
+						// look ragged rather than selected.
+						record = style(record, m.detailCursorStyle(), colour)
+					case selected && historyMark:
+						record = style(record, selectionStyle, colour)
+					case m.marks.detail[details[at].label] && colour:
+						record = boldColoured(recordColour(record, label))
+					case colour:
+						record = recordColour(record, label)
+					}
 				}
 			}
 			if scrollbar {
-				record += scrollbarCell(index-1, barStart, barSize)
+				record += scrollbarCell(index, barStart, barSize)
 			}
 			centerText = padVisible(record, center)
 		}
@@ -3089,8 +3094,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 }
 
 // hintBar says what the keys do where the cursor is. Every pane moves and pages;
-// only the log strip chooses a collection, and only the records pane's first row
-// does. The two legends are not keys, so they stay wherever the cursor is.
+// only the collection strip chooses a collection, and the details cursor must
+// be on that row. The two legends are not keys, so they stay wherever the cursor is.
 func (m *Model) hintBar() string {
 	if m.AnswerPrompt != nil {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)
@@ -3132,7 +3137,7 @@ func (m *Model) hintBar() string {
 	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection" + refresh + answer + notice
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log" + follow + " · Tab→selection" + refresh + answer + notice
 	case FocusLogs:
 		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details" + refresh + answer + notice
 	case FocusSelection:

@@ -551,7 +551,7 @@ Processes 421/1000 (5s)   [··························�
 Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
 Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
 ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
-▶  [implemented     5s      api-checked-1      -     -        - …0000002]| LOGS  [@liveness]  @provider  @session     | The leaf's collections. With this pane
+▶  [implemented     5s      api-checked-1      -     -        - …0000002]| logs  [@liveness]  @provider  @session     | The leaf's collections. With this pane
 ▶   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | verdict   working (verdict-working)        | focused, Left and Right choose the
 ⚠   suspended 28h   0s      fixing-6           -     -        - …0000006 | state     tool_input · idle 5s             | collection the log pane below shows; the
 ▶   implemented     1s      implemented-1      -     -        - …0000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.
@@ -564,7 +564,7 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
                                                                        | session   ready                            |                                           
                                                                        | tools     bash phase=input callId=call_cor |                                           
                                                                        | pus inputCharsSoFar=2216                   |                                           
-                                                                       | ── LOGS · @liveness ────────────────────── |                                           
+                                                                       | ── logs · @liveness ────────────────────── |                                           
                                                                        | 00:00:00 liveness tool_input verdict=work… |                                           
                                                                        |                                            |                                           
                                                                        |                                            |                                           
@@ -583,12 +583,12 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
 | 6 | load history | disk-busy history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
 | 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
-| 9 … | one line per live or finished instance, with its status glyph | the selected instance's whole record on top and one collection of its log below; the log strip is the records pane's first row | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
+| 9 … | one line per live or finished instance, with its status glyph | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 The last row is the **control legend**, and it follows the cursor: every pane
-names `↑/↓ move` and `PgUp/PgDn page`, while `←/→ log` is named only in the log
-strip and the records pane's first row, `f)ollow` only in the records and log
+names `↑/↓ move` and `PgUp/PgDn page`, while `←/→ log` is named in the log
+strip and the collection strip row, `f)ollow` only in the records and log
 panes, and the `Tab` direction names the pane it reaches. The two non-key
 legends — the no-sample mark and the selection brackets — stay wherever the
 cursor is.
@@ -742,10 +742,10 @@ The **right column** follows the centre cursor. While the records pane holds it,
 right column is a **description** of the line the cursor is on. The description
 is chosen by the line's field label — its first word — and says what that field
 is, not what most of this instance's values happen to be, so it cannot be read as
-a second conclusion. The log strip is the pane's first line and has its own
-description; an indented continuation keeps the description of the section it
-continues; and a label the reader does not know is reported as having no
-description rather than given a plausible one. When the log pane holds the
+a second conclusion. The collection strip sits immediately above the history
+section and has its own description; an indented continuation keeps the
+description of the section it continues; and a label the reader does not know is
+reported as having no description rather than given a plausible one. When the log pane holds the
 cursor, the right column shows the selected log line **in full** — including the
 part the centre had to truncate — its named fields, and, for a tool call, the
 raw journal entry. `Tab` reaches the right column itself. Its cursor is the
@@ -833,7 +833,7 @@ keeps its previous value until a real interval has passed.
 | `↑`/`↓` or `k`/`j` | move the job-list selection, the records' cursor, the log's line cursor, or the selection details cursor |
 | `Page Up`/`Page Down` | move one page in the records, log and selection panes; move ten rows in the job list |
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
-| `←` / `→` | on the `LOGS` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
+| `←` / `→` | on the `logs` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
 | `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
 | `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
@@ -1044,7 +1044,7 @@ append-only `state/archivist.md`. The whole issue archive is never a strip entry
 
 Selection is marked with **brackets in bright white**: the selected job line
 keeps its brackets when the cursor moves to another pane, the chosen log in the
-`LOGS` strip is bracketed while it is shown, and a selected agent-history row is
+`logs` strip is bracketed while it is shown, and a selected agent-history row is
 bracketed in its indent and its pad so its step/agent/status columns do not
 shift. A row that wraps is selected as the **logical line** it came from: the
 opening bracket is on the first row's indent, the closing bracket on the last
@@ -1103,18 +1103,19 @@ built from the reads the list already needs.
 selected job's leaf (see the layout above).
 
 Which collection is chosen **explicitly**, not inferred from the selected line.
-The records pane's first row, in the record column, is the log strip: the leaf's
+The collection strip, in the record column immediately above the history
+section, is the log selector: the leaf's
 collections with the current one marked. `Tab` to that pane and the cursor lands
 on the strip, where `←`/`→` choose among the names; `↑`/`↓` move between the
 strip and the record's own lines. With the strip selected, the description
 column explains the strip rather than a field.
 
 ```
-LOGS  @interventions  @session  [@state]  local/liveness.json  local/supervision.json
+logs  @interventions  @session  [@state]  local/liveness.json  local/supervision.json
 issue     ayode-institute/blesbok#2
 leaf      blesbok/00/00/00/02/blesbok-00000002
 ...
-── LOGS · @state ──────────────────────────────────────────────────────────────
+── logs · @state ──────────────────────────────────────────────────────────────
 03:18:45 state feature-reviewed→fixing completed run=… seq=7 decision=request_changes
 02:57:05 state implemented-1→feature-reviewed completed seq=6
 ```
