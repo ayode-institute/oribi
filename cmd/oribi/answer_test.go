@@ -209,7 +209,7 @@ func TestSuspensionExplanationNamesTheEscalationAndTheAnswerPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := suspensionExplanation(render.Instance{
-		Queue: &records.PendingLease{Ticket: 7},
+		Queue: &records.PendingLease{Ticket: 7, Status: records.StatusSuspended},
 		Workflow: &records.Workflow{
 			State: "selected", StateKind: records.StateKindWork, Status: records.StatusSuspended,
 			Suspension: &records.Suspension{

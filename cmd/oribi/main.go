@@ -1213,7 +1213,7 @@ func suspensionExplanation(instance render.Instance) string {
 		fmt.Fprintf(&note, " Parked on %s; wake when %s.",
 			valueOr(suspension.Dependency.DependsOn), valueOr(suspension.Dependency.WakeWhen))
 	}
-	if escalation != nil && instance.Queue != nil && instance.Queue.Ticket > 0 {
+	if escalation != nil && instance.Queue != nil && instance.Queue.Ticket > 0 && instance.Queue.Status == records.StatusSuspended {
 		fmt.Fprintf(&note, " Answer with `oribi answer --ticket %d` or press a in the interactive view.", instance.Queue.Ticket)
 	} else {
 		note.WriteString(" A recorded decision or a new run resumes it; elapsed time never closes the route.")
