@@ -80,6 +80,7 @@ var Issues = struct {
 	LeasePending      int64
 	LeaseHeld         int64
 	LeasePendingNoKey int64
+	CurrentAttempt    int64
 }{
 	Umbrella:          7,
 	Covered:           1,
@@ -107,6 +108,7 @@ var Issues = struct {
 	LeasePending:      24,
 	LeaseHeld:         25,
 	LeasePendingNoKey: 26,
+	CurrentAttempt:    27,
 }
 
 // Expectation names what a correct reader must conclude about a leaf.
@@ -767,6 +769,25 @@ func Write(dir string) error {
 		},
 	})
 
+	// A new attempt on an issue whose last route stopped. The leaf's `@state` is
+	// the last completed step; `@attempts` is the ticket that is running now, and
+	// a reader must not let the stopped row mask it.
+	t.leaf(Issues.CurrentAttempt, leaf{
+		liveness: &livenessRow{
+			state: "thinking", progressSeq: 950, idleMs: 300,
+			sinceStart: map[string]int64{"reasoningChars": 800, "contentChars": 0, "endedToolCalls": 1, "turns": 0},
+			verdict:    "working",
+		},
+		session: &sessionRow{kind: "ready"},
+		states: []routeRow{
+			{seq: 1, from: "planning", to: "planning", outcome: "stopped", reason: "the plan was refused"},
+		},
+		attempt: &attemptRow{
+			ticket: 78, kind: "author", state: "active", phase: "running",
+			requestedAt: stamp(1800), ts: stamp(1810),
+		},
+	})
+
 	// The index is written by the launcher; every instance it names is indexed.
 	for _, number := range []int64{
 		Issues.Umbrella, Issues.Covered, Issues.ToolArgsTurn, Issues.SilentTurn,
@@ -774,7 +795,7 @@ func Write(dir string) error {
 		Issues.PointerChainHead, Issues.PointerChainMid, Issues.StaleLiveClaim, Issues.Healthy,
 		Issues.NudgeDelivered, Issues.NudgeRefused, Issues.NeverHelped, Issues.BlesbokShape, Issues.SupervisorOnly, Issues.LegacyShape, Issues.StoppedLeaf,
 		Issues.RouteHistory, Issues.ActionHelp, Issues.ActionOnly, Issues.RerunHistory,
-		Issues.LeasePending, Issues.LeaseHeld, Issues.LeasePendingNoKey,
+		Issues.LeasePending, Issues.LeaseHeld, Issues.LeasePendingNoKey, Issues.CurrentAttempt,
 	} {
 		rel := leafRel(number)
 		t.add(filepath.Join("_index", "@agents"), map[string]any{
@@ -804,6 +825,7 @@ func Write(dir string) error {
 	t.live(Issues.LeasePending, true)
 	t.live(Issues.LeaseHeld, true)
 	t.live(Issues.LeasePendingNoKey, true)
+	t.live(Issues.CurrentAttempt, true)
 
 	return t.flush(registryDir, dir)
 }
@@ -820,6 +842,7 @@ func allLeafRels() []string {
 		leafRel(Issues.LegacyShape), leafRel(Issues.StoppedLeaf), leafRel(Issues.RouteHistory),
 		leafRel(Issues.ActionHelp), leafRel(Issues.ActionOnly), leafRel(Issues.RerunHistory),
 		leafRel(Issues.LeasePending), leafRel(Issues.LeaseHeld), leafRel(Issues.LeasePendingNoKey),
+		leafRel(Issues.CurrentAttempt),
 	}
 }
 
@@ -864,6 +887,17 @@ type routeRow struct {
 	terminal   bool
 }
 
+// attemptRow is Eland's current-attempt projection for a corpus leaf. It is the
+// ticket that is queued or running now, not a route transition.
+type attemptRow struct {
+	ticket      uint64
+	kind        string
+	state       string
+	phase       string
+	requestedAt string
+	ts          string
+}
+
 type leaf struct {
 	liveness    *livenessRow
 	session     *sessionRow
@@ -878,6 +912,9 @@ type leaf struct {
 	// explicit history gets one transition, so the current route state is always
 	// recorded.
 	states []routeRow
+	// attempt is Eland's current-attempt projection: the ticket that is queued or
+	// running now, separate from the route history in states.
+	attempt *attemptRow
 	// legacy keeps this leaf on the pre-v2 contract, local state and @state
 	// absent and @liveness/@supervision written as before.
 	legacy bool
@@ -1248,6 +1285,17 @@ func (t *tree) leaf(number int64, rows leaf) {
 			}
 			t.add(filepath.Join(rel, "@state"), state)
 		}
+	}
+	if rows.attempt != nil {
+		attempt := map[string]any{
+			"version": 1, "issue": issueString(number), "ticket": rows.attempt.ticket,
+			"kind": rows.attempt.kind, "state": rows.attempt.state,
+			"requestedAt": rows.attempt.requestedAt, "ts": rows.attempt.ts,
+		}
+		if rows.attempt.phase != "" {
+			attempt["phase"] = rows.attempt.phase
+		}
+		t.add(filepath.Join(rel, "@attempts"), attempt)
 	}
 	for _, attempt := range rows.interventions {
 		intervention := map[string]any{

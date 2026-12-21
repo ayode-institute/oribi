@@ -1050,6 +1050,26 @@ func describeLogRow(collection string, raw []byte) (logRow, error) {
 			{name: "umbrella", value: row.Umbrella},
 			{name: "leaf", value: row.Leaf},
 		}}, nil
+	case "@attempts":
+		row, err := records.DecodeAttempt(raw)
+		if err != nil {
+			return logRow{}, err
+		}
+		words := []string{row.Kind, string(row.State)}
+		if row.Phase != "" {
+			words = append(words, row.Phase)
+		}
+		fields := []logField{
+			{name: "ticket", value: strconv.FormatUint(row.Ticket, 10)},
+			{name: "requested", value: row.RequestedAt},
+		}
+		if row.TS != "" {
+			fields = append(fields, logField{name: "updated", value: row.TS})
+		}
+		if row.AuthorityError != "" {
+			fields = append(fields, logField{name: "authority", value: row.AuthorityError})
+		}
+		return logRow{at: parseInstant(row.TS), subject: "attempt", words: words, fields: fields}, nil
 	}
 	return logRow{}, fmt.Errorf("no log format for %s", collection)
 }

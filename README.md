@@ -76,6 +76,7 @@ every agent that ever worked on it, regardless of host or date.
         @session              ready/stop identity, with storage references
         @state                append-only route history for the issue (one or more runs)
         @interventions        wake/start/stop/adopt attempts — delivered or not
+        @attempts             Eland's current-attempt projection (newest row wins)
         @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
@@ -260,8 +261,9 @@ primary enumeration; the only index read is `_index/@pendingLeases`, and a queue
 ticket's leaf is resolved from its issue string. A refresh is one bounded read
 per listed leaf — `state/liveness.json`, `state/supervision.json` and
 `state/workflow.json` for a live instance, the newest `@state` row for a finished
-one — which is the cheapest read the state offers. A launch waiting for a
-resource is visible before it ever appears in `_live`. The table is live-only:
+one, and the newest `@attempts` row either way — which is the cheapest read the
+state offers. A launch waiting for a resource is visible before it ever appears
+in `_live`. The table is live-only:
 Eland moves a ticket's settled (`completed`/`abandoned`) history to
 `<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it from the
 table. A settled row that is still present during that transition is not shown,
@@ -284,12 +286,23 @@ with no live or finished row is drawn with its canonical workflow state
 a workflow state, not a liveness verdict; a live claim for the same issue wins
 and the queue row is attached to it instead of creating a second row.
 
+**A ticket is not the last step.** Eland appends `@attempts` rows to the issue
+leaf: a small projection of the issue's current attempt (`ticket`, `kind`,
+`state`, `phase`, `requestedAt`, `ts`). The newest row is the current
+attempt; `@state` and `state/workflow.json` remain the record of the last step
+that completed. When both describe an issue, the reader takes the newer writer
+record, so a new ticket is never masked by the previous attempt's terminal row,
+while a step that recorded `needs-human` after the ticket's last transition still
+wins. The projection is cited as the workflow source `attempt`; a leaf written
+before it existed falls back to the snapshot exactly as before.
+
 **Workflow state and liveness are separate columns.** The canonical workflow
-state is read from the writer's `state/workflow.json`; the liveness verdict
-(`working`, `stalled`, `dead`, `unmeasured`) is read from the liveness and
-supervision rows. Neither is inferred from the other, from Kudu, or from a
-missing field. A writer that recorded no workflow state is shown as
-`not recorded`.
+state is read from the newest writer record — `@attempts`, `state/workflow.json`,
+the newest `@state` row, or Eland's admission row — and the JSON names which one
+(`workflowSource`). The liveness verdict (`working`, `stalled`, `dead`,
+`unmeasured`) is read from the liveness and supervision rows. Neither is inferred
+from the other, from Kudu, or from a missing field. A writer that recorded no
+workflow state is shown as `not recorded`.
 
 **No issue drops off the board.** The writer's canonical buckets are `_waiting`
 (waiting-for-lease or waiting-for-dependency), `_attention` (needs-human or
@@ -352,8 +365,10 @@ umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
 pointer to a pointer is a defect and is refused — one hop only.
 
 When Eland has an active ticket for the issue, `show` also prints its queue row:
-ticket, state, required resources, blockers and attempts. The row is read from
-`_index/@pendingLeases`; Oribi never queries Eland or Kudu for it.
+ticket, state, required resources, blockers and attempts, and the leaf's
+`@attempts` projection as the current attempt. The rows are read from
+`_index/@pendingLeases` and the leaf; Oribi never queries Eland or Kudu for
+them.
 
 ### `oribi check` — the liveness decision, as an exit code
 
@@ -1096,7 +1111,7 @@ as a selection.
 
 The chosen collection carries the inverse of the cursor while the strip
 has it, and the brackets mark it whether or not it does. The list is the leaf's own
-— `@interventions`, `@pointer`, `@session`, `@state`, and the legacy
+— `@attempts`, `@interventions`, `@pointer`, `@session`, `@state`, and the legacy
 `@liveness`, `@provider`, `@summary`, `@supervision`, `@tools`, whichever the
 writers produced, followed by `local/liveness.json` and `local/supervision.json`
 when the local state directory resolves and the file exists. A collection with no rows says
