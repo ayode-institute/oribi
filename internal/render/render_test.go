@@ -295,3 +295,46 @@ func TestQueueLinesShowAParkedDependency(t *testing.T) {
 		t.Fatalf("summary = %q", summary)
 	}
 }
+
+func TestWriteShowPrintsTheEscalation(t *testing.T) {
+	var out strings.Builder
+	WriteShow(&out, Show{
+		Issue: "o/p#1", Root: "/registry", ReadAt: "2026-12-21T10:00:00Z",
+		Workflow: &records.Workflow{
+			V: 2, TS: "2026-12-21T10:00:00Z", Run: "run-1", Issue: "o/p#1",
+			State: "selected", StateKind: records.StateKindWork, Status: records.StatusSuspended,
+			Suspension: &records.Suspension{
+				Reason: records.ReasonQuestion, Since: "2026-12-21T10:00:00Z",
+				Question: "Which approach?", DecisionRef: "/run/state/escalation.json",
+			},
+		},
+		Escalation: &records.Escalation{
+			Version: 1, CorrelationID: "esc-1", Step: "selected-1",
+			At: "2026-12-21T10:00:00Z", Question: "Which approach?",
+			Decision: "escalate", Reason: "needs a human", Owner: "human:operator",
+		},
+		EscalationRef: "/run/state/escalation.json",
+	})
+	text := out.String()
+	for _, want := range []string{
+		"escalation correlation esc-1", "owner human:operator",
+		"decision escalate", "question Which approach?",
+		"reason needs a human", "step selected-1",
+		"record /run/state/escalation.json",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("show output = %q, want %q", text, want)
+		}
+	}
+}
+
+func TestWriteShowPrintsAnUnreadableEscalation(t *testing.T) {
+	var out strings.Builder
+	WriteShow(&out, Show{
+		Issue: "o/p#1", Root: "/registry", ReadAt: "2026-12-21T10:00:00Z",
+		EscalationError: "open /run/state/escalation.json: no such file or directory",
+	})
+	if !strings.Contains(out.String(), "escalation refused: open /run/state/escalation.json") {
+		t.Fatalf("show output = %q", out.String())
+	}
+}
