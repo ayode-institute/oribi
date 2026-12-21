@@ -35,6 +35,7 @@ type PendingLease struct {
 	Status            Status              `json:"status"`
 	Suspension        *Suspension         `json:"suspension,omitempty"`
 	Terminal          *TerminalCompletion `json:"terminal,omitempty"`
+	DecisionFile      string              `json:"decisionFile,omitempty"`
 	Action            string              `json:"action,omitempty"`
 	RequestedAt       string              `json:"requestedAt"`
 	UpdatedAt         string              `json:"updatedAt,omitempty"`

@@ -764,6 +764,8 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"shift tab", "\x1b[Z", "back-tab"},
 		{"f", "f", "follow"},
 		{"F", "F", "follow"},
+		{"e", "e", "escalations"},
+		{"E", "E", "escalations"},
 		{"q", "q", "quit"},
 		{"j", "j", "down"},
 		{"k", "k", "up"},
@@ -2360,10 +2362,10 @@ func TestHintBarFollowsTheCursor(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{FocusJobs, []string{"PgUp/PgDn page", "Home/End ends", "Tab→logs"}, []string{"←/→ log", "Space fold", "←/→ fold"}},
-		{FocusDetails, []string{"PgUp/PgDn page", "←/→ log", "Tab→selection"}, []string{"Space fold", "←/→ fold"}},
-		{FocusLogs, []string{"PgUp/PgDn page", "←/→ log", "Tab→details"}, []string{"Space fold", "←/→ fold"}},
-		{FocusSelection, []string{"PgUp/PgDn page", "⇧Tab→details"}, []string{"Space fold", "←/→ fold", "←/→ log"}},
+		{FocusJobs, []string{"PgUp/Dn page", "Home/End", "Tab→logs"}, []string{"←/→ log", "Space fold", "←/→ fold"}},
+		{FocusDetails, []string{"PgUp/Dn page", "←/→ log", "Tab→selection"}, []string{"Space fold", "←/→ fold"}},
+		{FocusLogs, []string{"PgUp/Dn page", "←/→ log", "Tab→details"}, []string{"Space fold", "←/→ fold"}},
+		{FocusSelection, []string{"PgUp/Dn page", "⇧Tab→details"}, []string{"Space fold", "←/→ fold", "←/→ log"}},
 	}
 	for _, item := range cases {
 		model := testModel()

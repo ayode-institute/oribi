@@ -25,7 +25,10 @@
 // journal entry the telemetry measured but does not carry. Tab reaches that
 // column too; it has its own visible cursor, scrolls to keep it in view with the
 // arrow and page keys, and draws a scrollbar when its text is taller than the
-// body. Nothing here is decorated with data it did not read.
+// body. `e` replaces the body with the questions list: every escalation,
+// question and response the live rows and their current runs record, with the
+// selected row's full text below it. Nothing here is decorated with data it did
+// not read.
 package tui
 
 import (
@@ -35,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
@@ -211,6 +215,11 @@ func (m *Model) moveLogChoice(delta int) {
 	m.LogCursor, m.LogOffset = 0, 0
 }
 
+// Question is the presentation row `oribi questions` and the interactive
+// question list share. Every field is a writer record; an absent field is
+// absent, never inferred.
+type Question = render.Question
+
 // Record is one job's record: every producer's lines, gateway status first.
 //
 // The producers are not separate views: the record of a job already contains
@@ -274,6 +283,7 @@ type HistoryStat struct {
 // Row is one live instance: the one line the board shows for it.
 type Row struct {
 	Key      string
+	Issue    string
 	Verdict  string
 	Workflow string
 	// WorkflowStatus is the version-2 execution status: running, suspended,
@@ -372,6 +382,14 @@ type Model struct {
 	Err string
 	// Rows are the live instances.
 	Rows []Row
+	// Questions are the escalations, questions and responses the live rows and
+	// their current runs record. QuestionsOpen draws the full-body list instead of
+	// the board, and QuestionSelected/QuestionOffset are its cursor and window.
+	Questions        []Question
+	QuestionsOpen    bool
+	QuestionSelected int
+	QuestionOffset   int
+	questionListRows int
 	// RecordPending reports that a read for the selected job is outstanding, so the
 	// pane may be showing its previous answer.
 	RecordPending bool
@@ -2803,6 +2821,14 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	// The bar is an SGR attribute, so it is gated on colour exactly as the
 	// selection marker is.
 	blank := func(width int) string { return line("", width) }
+	titleBar := []string{
+		line("ST", statusWidth) + columnHeading(left-statusWidth),
+		line(m.detailsHeading(), center),
+		line("SELECTION DETAILS", right),
+	}
+	if m.QuestionsOpen {
+		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
+	}
 	return []string{
 		style(line(title, width), titleStyle, colour),
 		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), blank(right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), "", colour),
@@ -2815,11 +2841,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		// the live tally and nothing else, so the fleet's size is read at the edge
 		// of the band rather than under the filesystem gauges.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
-		titleBarRow([]string{
-			line("ST", statusWidth) + columnHeading(left-statusWidth),
-			line(m.detailsHeading(), center),
-			line("SELECTION DETAILS", right),
-		}, colour),
+		titleBarRow(titleBar, colour),
 	}
 }
 
@@ -2847,6 +2869,16 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	lines := m.headerBand(width, left, center, right, stats, sampler, now, colour)
 
 	rows := height - HeaderBandRows - 1
+	// Build the entries before either body: Enter in the questions view selects a
+	// row by index, and the runner must see the same key the board last drew.
+	selectedKey := m.selectedEntryKey()
+	m.entries = m.flatten(left, now)
+	m.restoreSelected(selectedKey)
+	if m.QuestionsOpen {
+		lines = append(lines, m.questionsBody(width, rows, now, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
 	// The right side is split: the records on top, the log below it. The log gets a
 	// third of the body, never fewer than its heading and one line, and leaves the
 	// records enough for their own rows plus a line.
@@ -2870,9 +2902,6 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	// Keep the cursor on the job it is on. The rows are rebuilt every frame, and a
 	// job that appeared above the selection would otherwise take the index and
 	// move the cursor to a different line.
-	selectedKey := m.selectedEntryKey()
-	m.entries = m.flatten(left, now)
-	m.restoreSelected(selectedKey)
 	m.paneRows = detailRows
 	if m.paneRows < 1 {
 		m.paneRows = 1
@@ -3139,6 +3168,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // only the collection strip chooses a collection, and the details cursor must
 // be on that row. The two legends are not keys, so they stay wherever the cursor is.
 func (m *Model) hintBar() string {
+	if m.QuestionsOpen {
+		return m.questionHintBar()
+	}
 	if m.AnswerPrompt != nil {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)
 	}
@@ -3151,6 +3183,7 @@ func (m *Model) hintBar() string {
 	if m.CanRemove() {
 		refresh = " · r)emove · R refresh · q quit"
 	}
+	escalations := " · e)questions"
 	answer := ""
 	if m.CanAnswer() {
 		answer = " · a)nswer"
@@ -3179,13 +3212,13 @@ func (m *Model) hintBar() string {
 	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log" + follow + " · Tab→selection" + refresh + answer + notice
+		return legends + " | ↑/↓ · PgUp/Dn page · Home/End · ←/→ log" + follow + " · Tab→selection" + escalations + refresh + answer + notice
 	case FocusLogs:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details" + refresh + answer + notice
+		return legends + " | ↑/↓ · PgUp/Dn page · ←/→ log · Home/End" + follow + " · Tab→details" + escalations + refresh + answer + notice
 	case FocusSelection:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details" + refresh + answer + notice
+		return legends + " | ↑/↓ · PgUp/Dn page · Home/End · ⇧Tab→details" + escalations + refresh + answer + notice
 	}
-	return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · Tab→logs" + refresh + answer + notice
+	return legends + " | ↑/↓ · PgUp/Dn page · Home/End · Tab→logs" + escalations + refresh + answer + notice
 }
 
 // reconcile keeps the selection and the job list scroll inside the visible window.

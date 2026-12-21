@@ -77,6 +77,8 @@ func main() {
 		err = runsCommand(os.Args[2:])
 	case "interventions":
 		err = interventionsCommand(os.Args[2:])
+	case "questions":
+		err = questionsCommand(os.Args[2:])
 	case "answer":
 		err = answerCommand(os.Args[2:])
 	case "verify":
@@ -127,6 +129,8 @@ Usage:
   oribi runs    --root DIR [--run ID] [--json]         the run index
   oribi interventions --root DIR --issue OWNER/REPO#N [--limit N] [--json]
                                                        what was done to help
+  oribi questions --root DIR [--storage-root DIR] [--json]
+                                                       escalations, questions and responses
   oribi answer  --root DIR (--ticket N | --issue OWNER/REPO#N)
                 [--decision answer|revise|repair|disposition]
                 [--answer TEXT] [--outcome OUTCOME] [--authorized-by ACTOR]
@@ -804,7 +808,9 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL
 		}
 		return current.rowsOf(), readAt, ""
 	}
-	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), journalFunc(&current), interval, noColour)
+	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), journalFunc(&current), func() []tui.Question {
+		return current.questionsOf()
+	}, interval, noColour)
 }
 
 // liveState is one read of the live view: the concluded rows, and the leaves and
@@ -887,7 +893,7 @@ func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
 	for _, instance := range s.document.Instances {
 		row := tui.Row{
-			Key: instance.Key, Verdict: instance.Verdict,
+			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Workflow:       workflowText(instance),
 			WorkflowStatus: workflowStatusOf(instance),
 			Outcome:        outcomeOf(instance),
