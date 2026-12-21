@@ -462,6 +462,41 @@ decision Hartebeest accepts, and requeues the ticket. `--eland` names the MCP
 endpoint and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is
 refused. `--json` prints Eland's structured ticket.
 
+### Where questions, escalations and responses are recorded
+
+A question is not a registry collection; it lives in the step that asked it,
+under `<run>/steps/<step>/`:
+
+| record | writer | what it holds |
+|---|---|---|
+| `question.json` | Klipspringer's question tool | the correlation id, step, time and the question |
+| `query.response.json` | Klipspringer's question tool | the arbiter's answer for that correlation, with the request |
+| `escalation.json` | Klipspringer, when the arbiter refuses, is unavailable, or none is configured | the same correlation, the question, the decision, reason and owner; the workflow's `decisionRef` points here |
+| `arbiter/<question-id>/decision.json` | Hartebeest | the arbiter's decision, answer or escalation, reason, owner and artifacts; the question it read is in `prompt.txt` beside it |
+
+The Eland queue row in `_index/@pendingLeases` (and the leaf's `@attempts`
+projection) carries the suspension: reason, since, question, finding and
+`decisionRef`. A human answer is written by Eland's `answer_queue_entry` as
+`<storageRoot>/<project>/<number>/decisions/ticket-<n>-<hash>.json`; the queue
+row keeps that path as `decisionFile` and passes it to Hartebeest on resume.
+
+Oribi surfaces these where it reads them:
+
+- the live board marks a suspended job `⚠`, and its **selected details** state
+  the queue ticket, the suspension, the question and finding, the `decisionRef`,
+  and the escalation correlation and owner; `a` opens the answer prompt;
+- `oribi show --issue …` prints the escalation block and, for the job's current
+  step, each arbiter decision with its question id, decision, answer and record
+  path;
+- `oribi live --json` carries the queue suspension and `decisionRef` under
+  `pendingLease`, so a script can list every suspended question across issues.
+
+There is no single cross-issue question list in Oribi today. `@interventions`
+is the help record — nudges, steers, wakes and lifecycle actions — not the
+question record. A past step's `question.json`, `query.response.json` and
+`escalation.json` remain in its run directory; the record pane adds arbiter
+decisions only for the job's current step.
+
 ### `oribi verify` — the writer invariants
 
 ```sh
@@ -551,19 +586,19 @@ Processes 421/1000 (5s)   [··························�
 Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
 Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
 ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
-▶  [implemented     5s      api-checked-1      -     -        - …0000002]| logs  [@liveness]  @provider  @session     | The leaf's collections. With this pane
-▶   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | verdict   working (verdict-working)        | focused, Left and Right choose the
-⚠   suspended 28h   0s      fixing-6           -     -        - …0000006 | state     tool_input · idle 5s             | collection the log pane below shows; the
-▶   implemented     1s      implemented-1      -     -        - …0000007 | model     openrouter/openai/gpt-6-luna eff | chosen one is marked.
-…   not recorded    -       -                  -     -        - …0000008 | ort=high                                   |
-⚠   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | progress  reasoning=10963 content=0 toolAr |
-                                                                       | gs=5579 endedToolCalls=6 turns=0 frames=0  |                                           
+▶  [implemented     5s      api-checked-1      -     -        - …0000002]| verdict   working (verdict-working)        | The details column follows the centre
+▶   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | state     tool_input · idle 5s             | cursor. With the records pane focused it
+⚠   suspended 28h   0s      fixing-6           -     -        - …0000006 | model     openrouter/openai/gpt-6-luna eff | describes the selected line; with the
+▶   implemented     1s      implemented-1      -     -        - …0000007 | ort=high                                   | strip selected it explains the strip.
+…   not recorded    -       -                  -     -        - …0000008 | progress  reasoning=10963 content=0 toolAr |
+⚠   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | gs=5579 endedToolCalls=6 turns=0 frames=0  |
                                                                        | seq=412                                    |                                           
                                                                        | message   turns=1 bytes=1000 parts{reasoni |                                           
                                                                        | ng=1}                                      |                                           
                                                                        | session   ready                            |                                           
                                                                        | tools     bash phase=input callId=call_cor |                                           
                                                                        | pus inputCharsSoFar=2216                   |                                           
+                                                                       | logs      [@liveness]  @provider  @session |
                                                                        | ── logs · @liveness ────────────────────── |                                           
                                                                        | 00:00:00 liveness tool_input verdict=work… |                                           
                                                                        |                                            |                                           
@@ -954,10 +989,10 @@ instance  000315s703402Z-251317-reviewer
 pid       251450 alive=true rss=304.4MiB cpu=115.320s openFiles=24
 journal   seq=16902 age=0s
 opencode  ses_dbbb00357ffe…
+logs      [@attempts]  @interventions  @session  [@state]
 history   2 instance(s), newest first
-          pull-request-2  deliverer  020500s000000Z-3027500  stopped shutdown
-            wall=10m0s  mcp api-check
-          implemented-1   reviewer  000315s703402Z-251317  running
+          pull-request-2  deliverer  stopped shutdown  wall=10m0s  mcp  api-check
+          implemented-1   reviewer   running
 ```
 
 The process line is the supervisor's own sample, in the units a reader can use:
@@ -990,10 +1025,10 @@ as the stopped visits' wall — the record is read again every second while the
 selected job is live, so the figure advances on screen. An instance with no stop
 row that is not the current one ended without recording an ending, and is
 reported that way rather than as stopped — that is what a killed process looks
-like. Every instance is listed, in
-aligned step, agent, instance and outcome columns; the record pane scrolls the
-whole list rather than truncating it, and a scrollbar appears at its right edge
-when the list overflows.
+like. Every instance is listed, in aligned step, agent and outcome columns; the
+instance id is not repeated in the row, because the log pane's title names it
+when the row is selected. The record pane scrolls the whole list rather than
+truncating it, and a scrollbar appears at its right edge when the list overflows.
 
 Each history row names the **MCP servers** its step was meant to have: the route's
 declaration for that step, then any server the step launched that the route does
@@ -1111,7 +1146,7 @@ strip and the record's own lines. With the strip selected, the description
 column explains the strip rather than a field.
 
 ```
-logs  @interventions  @session  [@state]  local/liveness.json  local/supervision.json
+logs      @interventions  @session  [@state]  local/liveness.json  local/supervision.json
 issue     ayode-institute/blesbok#2
 leaf      blesbok/00/00/00/02/blesbok-00000002
 ...

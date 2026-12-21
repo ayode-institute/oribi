@@ -418,6 +418,24 @@ func TestKlipspringerRecordKeepsHistoryWithoutSupervision(t *testing.T) {
 	if marker < 0 || history < 0 || marker > history {
 		t.Fatalf("record = %q, want the strip immediately above the history line", joined)
 	}
+	if strings.Contains(joined, "inst-1") {
+		t.Fatalf("record = %q, the history row must not repeat the instance", joined)
+	}
+}
+
+// The instance remains the row's hidden key: historyLines does not print it,
+// but the record still carries it for the log selection.
+func TestHistoryLinesOmitTheInstance(t *testing.T) {
+	spans := []registry.SessionSpan{
+		{Step: "planned-1", Agent: "planner", Instance: "20261221T211345Z-planner-1", Stopped: true, StopReason: "shutdown", WallMs: 61000},
+		{Step: "planned-2", Agent: "planner", Instance: "20261221T211415Z-planner-2", Stopped: true, StopReason: "shutdown", WallMs: 62000},
+	}
+	joined := strings.Join(historyLines(spans, len(spans), render.Instance{}, nil), "\n")
+	for _, span := range spans {
+		if strings.Contains(joined, span.Instance) {
+			t.Fatalf("history = %q, the instance must not be a displayed column", joined)
+		}
+	}
 }
 
 // A finished route keeps the last supervision the leaf recorded: the process
@@ -488,6 +506,12 @@ func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
 		if !strings.HasPrefix(line, "          ") {
 			t.Fatalf("history must end the whole record, got %q after the header", line)
 		}
+		if strings.Contains(line, "inst-1") {
+			t.Fatalf("history row repeats the instance the log pane names: %q", line)
+		}
+	}
+	if len(record.History) != 1 || record.History[0] != (tui.HistoryEntry{Step: "fixing-1", Agent: "fixer", Instance: "inst-1"}) {
+		t.Fatalf("history metadata = %+v, want the row's hidden instance", record.History)
 	}
 }
 

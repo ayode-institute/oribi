@@ -1099,8 +1099,9 @@ func (s liveState) recordsOf(key string) tui.Record {
 		}
 		return tui.Record{Whole: whole, Workflow: render.WorkflowLines(instance.Workflow, time.Now())}
 	}
+	spans, spanTotal, spanErr := leaf.Sessions(0)
 	hartebeest := hartebeestRecord(leaf, instance)
-	klipspringer := klipspringerRecord(leaf, instance)
+	klipspringer := klipspringerRecordFrom(leaf, instance, spans, spanTotal, spanErr)
 	blesbok := blesbokRecord(leaf, instance)
 	collections, _ := leaf.Collections()
 	// The local snapshots live outside the registry but are part of the leaf's
@@ -1110,21 +1111,19 @@ func (s liveState) recordsOf(key string) tui.Record {
 	// Every past instance carries its own log. They are not strip entries: the
 	// history row selects its instance's log, and the pane's title names it.
 	historyLogs := []string{}
-	if spans, _, err := leaf.Sessions(0); err == nil {
-		for _, span := range spans {
-			if span.Instance == "" {
-				continue
-			}
-			// The archivist writes a report, not a tool log: its history line
-			// selects that instance's archive record, the step evidence the
-			// leaf's @state row names.
-			if span.Agent == "archivist" {
-				historyLogs = append(historyLogs, "history/"+span.Instance+".md")
-				continue
-			}
-			if span.Storage != nil {
-				historyLogs = append(historyLogs, "history/"+span.Instance+".log")
-			}
+	for _, span := range spans {
+		if span.Instance == "" {
+			continue
+		}
+		// The archivist writes a report, not a tool log: its history line
+		// selects that instance's archive record, the step evidence the
+		// leaf's @state row names.
+		if span.Agent == "archivist" {
+			historyLogs = append(historyLogs, "history/"+span.Instance+".md")
+			continue
+		}
+		if span.Storage != nil {
+			historyLogs = append(historyLogs, "history/"+span.Instance+".log")
 		}
 	}
 	// The whole record leads with the gateway's verdict and state, then the route
@@ -1145,7 +1144,13 @@ func (s liveState) recordsOf(key string) tui.Record {
 	if instance.Verdict == render.SuspendedVerdict {
 		suspension = suspensionExplanation(instance)
 	}
-	return tui.Record{Whole: whole, Collections: collections, HistoryLogs: historyLogs,
+	history := []tui.HistoryEntry{}
+	if spanErr == nil {
+		for _, span := range spans {
+			history = append(history, tui.HistoryEntry{Step: span.Step, Agent: span.Agent, Instance: span.Instance})
+		}
+	}
+	return tui.Record{Whole: whole, Collections: collections, HistoryLogs: historyLogs, History: history,
 		RoleDescriptions: roleDescriptions(leaf), Suspension: suspension,
 		Workflow: workflow}
 }
@@ -1375,6 +1380,19 @@ func convergenceLine(leaf *registry.Leaf) string {
 // klipspringerRecord is the session: the role it served, the process table, and
 // every instance that has worked this issue.
 func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string {
+	var spans []registry.SessionSpan
+	var total int
+	var err error
+	if leaf != nil {
+		spans, total, err = leaf.Sessions(0)
+	}
+	return klipspringerRecordFrom(leaf, instance, spans, total, err)
+}
+
+// klipspringerRecordFrom renders the same record from a session read the caller
+// already made. History selection needs the instance behind each displayed row,
+// so the row text and the hidden key must come from one read.
+func klipspringerRecordFrom(leaf *registry.Leaf, instance render.Instance, spans []registry.SessionSpan, total int, sessionsErr error) []string {
 	agent := instance.Agent
 	process := instance.Process
 	if process != nil && agent == "" {
@@ -1410,10 +1428,9 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 		}
 	}
 	if leaf != nil {
-		spans, total, err := leaf.Sessions(0)
 		switch {
-		case err != nil:
-			lines = append(lines, tui.LogStripMarker, "history   unreadable: "+err.Error())
+		case sessionsErr != nil:
+			lines = append(lines, tui.LogStripMarker, "history   unreadable: "+sessionsErr.Error())
 		case total > 0:
 			lines = append(lines, tui.LogStripMarker)
 			lines = append(lines, historyLines(spans, total, instance, spanServers(leaf, spans))...)
@@ -1423,13 +1440,14 @@ func klipspringerRecord(leaf *registry.Leaf, instance render.Instance) []string 
 }
 
 // historyLines formats every instance that has worked the issue, newest first,
-// in aligned columns: step, agent, instance, then the outcome. The section is one
-// record and the reader compares rows, so each field starts at the same column on
-// every row and the whole history is present — the pane scrolls, it does not
-// truncate.
+// in aligned columns: step, agent and outcome. The instance id is not repeated
+// in the row: the log pane's title names it when the row is selected. The
+// section is one record and the reader compares rows, so each field starts at
+// the same column on every row and the whole history is present — the pane
+// scrolls, it does not truncate.
 // historySpan is one aligned history row before the wall column is measured.
 type historySpan struct {
-	step, agent, instance string
+	step, agent, instance string // instance selects the row's MCP servers, not a displayed column
 	// status is the outcome without the wall: running, no stop row, or
 	// stopped <reason>[ exit=N].
 	status string
@@ -1439,7 +1457,7 @@ type historySpan struct {
 
 func historyLines(spans []registry.SessionSpan, total int, current render.Instance, servers map[string][]string) []string {
 	rows := make([]historySpan, 0, len(spans))
-	stepWidth, agentWidth, instanceWidth := 0, 0, 0
+	stepWidth, agentWidth := 0, 0
 	prefixWidth, hourWidth := 0, 0
 	now := time.Now()
 	for _, span := range spans {
@@ -1447,7 +1465,6 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 		rows = append(rows, row)
 		stepWidth = max(stepWidth, len(row.step))
 		agentWidth = max(agentWidth, len(row.agent))
-		instanceWidth = max(instanceWidth, len(row.instance))
 		if row.wallMs <= 0 {
 			continue
 		}
@@ -1477,7 +1494,6 @@ func historyLines(spans []registry.SessionSpan, total int, current render.Instan
 		lines = append(lines, "          "+
 			padRight(row.step, stepWidth)+"  "+
 			padRight(row.agent, agentWidth)+"  "+
-			padRight(row.instance, instanceWidth)+"  "+
 			status+trail)
 	}
 	return lines
