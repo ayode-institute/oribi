@@ -239,6 +239,18 @@ type Record struct {
 	// They are not strip entries: a history row chooses one, and the log pane's
 	// title names it.
 	HistoryLogs []string
+	// History is the instance identity behind each displayed history row. The
+	// row no longer repeats the instance; the log pane's title does.
+	History []HistoryEntry
+}
+
+// HistoryEntry is one row of the instance-history table. The row no longer
+// repeats the instance name — the log pane already shows it — but the reader
+// still needs the instance to select that row's log.
+type HistoryEntry struct {
+	Step     string
+	Agent    string
+	Instance string
 }
 
 // HistoryStat is one past instance's measured metrics. Cost is absent when no
@@ -1130,22 +1142,52 @@ func commas(value int64) string {
 }
 
 // selectedHistoryInstance names the instance a selected history span records.
-// The span is step, agent, instance and status; the third field is the instance
-// whose own log the pane can read. The header and a non-history line name none.
+// The row itself shows only step, agent and outcome: the instance id is long,
+// and the log pane's title already names it. The row's position selects the
+// matching History entry, so two runs that repeat a step id stay distinct.
 func (m *Model) selectedHistoryInstance() string {
+	index := m.selectedHistoryIndex()
+	if index < 0 || index >= len(m.Records.History) {
+		return ""
+	}
+	return m.Records.History[index].Instance
+}
+
+// selectedHistoryIndex is the selected history row's position in the record's
+// History entries, newest first, or -1 when the cursor is not on one.
+func (m *Model) selectedHistoryIndex() int {
 	at := m.DetailCursor
 	if at < 0 || at >= len(m.details) || m.details[at].strip {
-		return ""
+		return -1
 	}
-	line := m.details[at]
-	if !strings.HasPrefix(line.source, " ") || m.detailLabel(m.details) != "history" {
-		return ""
+	if !strings.HasPrefix(m.details[at].source, " ") || m.detailLabel(m.details) != "history" {
+		return -1
 	}
-	fields := strings.Fields(line.source)
-	if len(fields) < 3 {
-		return ""
+	selected := m.details[at].line
+	header := -1
+	for _, line := range m.details {
+		if line.label == "history" && strings.HasPrefix(line.source, "history ") {
+			header = line.line
+			break
+		}
 	}
-	return fields[2]
+	if header < 0 || selected <= header {
+		return -1
+	}
+	index, seen := 0, map[int]bool{}
+	for _, line := range m.details {
+		if line.line <= header || !strings.HasPrefix(line.source, " ") {
+			continue
+		}
+		if line.line == selected {
+			return index
+		}
+		if !seen[line.line] {
+			seen[line.line] = true
+			index++
+		}
+	}
+	return -1
 }
 
 // selectedHistoryStep is the step a selected history row records, or "".
@@ -1273,10 +1315,10 @@ func (m *Model) selectedRole(details []wrappedLine, label string) string {
 		}
 		return strings.TrimSpace(strings.TrimPrefix(source, "role"))
 	case label == "history" && strings.HasPrefix(source, " "):
-		// A span is step, agent, instance and status. The columns are padded, so
-		// the gap between two fields is often more than the two spaces the writer
-		// placed there; split on any run of whitespace rather than a fixed pair.
-		// An indented line that names no span has one field and therefore no role.
+		// A span is step, agent and outcome. The columns are padded, so the gap
+		// between two fields is often more than the two spaces the writer placed
+		// there; split on any run of whitespace rather than a fixed pair. An
+		// indented line that names no span has one field and therefore no role.
 		fields := strings.Fields(source)
 		if len(fields) >= 2 {
 			return fields[1]
@@ -1782,15 +1824,15 @@ func bar(text string, width int, colour bool) string {
 // collections, with the one being shown marked. Moving the cursor along this row changes the log, so the log
 // is chosen here rather than below, and does not follow the selected job.
 func (m *Model) logStrip(width int, colour bool) string {
-	const label = "logs "
+	const label = "logs      "
 	names := m.LogNames
 	chosen := m.logNameIndex()
 	entries := make([]string, len(names))
 	for index, name := range names {
 		if index == chosen {
-			entries[index] = " [" + name + "] "
+			entries[index] = "[" + name + "]  "
 		} else {
-			entries[index] = " " + name + " "
+			entries[index] = name + "  "
 		}
 	}
 	// Window the strip so the chosen name stays on screen: a leaf with many

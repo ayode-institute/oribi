@@ -1123,17 +1123,21 @@ func TestHistoryRowArrowsReachTheMCPServers(t *testing.T) {
 	model.Records = Record{
 		Collections: []string{"@state"},
 		HistoryLogs: []string{"history/inst-2.log"},
+		History: []HistoryEntry{
+			{Step: "pull-request-2", Agent: "deliverer", Instance: "inst-2"},
+			{Step: "implemented-2", Agent: "implementer", Instance: "inst-1"},
+		},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          pull-request-2  deliverer  inst-2  stopped shutdown  mcp  api-check  infra",
-			"          implemented-2   implementer  inst-1  stopped shutdown",
+			"          pull-request-2  deliverer    stopped shutdown  mcp  api-check  infra",
+			"          implemented-2   implementer  stopped shutdown",
 		},
 	}
 	model.Focus = FocusDetails
 	// The details are built when the pane renders; the cursor lands on the row
 	// after that, as a reader's would.
 	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 
 	// The row names the servers.
 	if got := model.selectedHistoryServers(); len(got) != 2 || got[0] != "api-check" {
@@ -1168,16 +1172,19 @@ func TestHistoryRowArrowsAreTheSelection(t *testing.T) {
 	model.Records = Record{
 		Collections: []string{"@interventions", "@state"},
 		HistoryLogs: []string{"history/inst-2.log"},
+		History: []HistoryEntry{
+			{Step: "feature-reviewed-2", Agent: "reviewer", Instance: "inst-2"},
+		},
 		Whole: []string{
 			"history   2 instance(s), newest first",
-			"          feature-reviewed-2  reviewer  inst-2  stopped shutdown  mcp  api-check  infra",
+			"          feature-reviewed-2  reviewer  stopped shutdown  mcp  api-check  infra",
 		},
 	}
 	model.LogNames = model.Records.Collections
 	model.LogName = model.LogNames[0]
 	model.Focus = FocusDetails
 	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 
 	// The cursor on the row chooses its own log first, as before.
 	if !model.adoptHistoryLog() || model.LogName != "history/inst-2.log" {
@@ -1278,8 +1285,9 @@ func TestDescriptionShowsTheRolesPurposeForAHistorySpan(t *testing.T) {
 	model.Records = Record{
 		Whole: []string{
 			"history   1 instance(s), newest first",
-			"          plan-reviewed-2  plan-reviewer  151234s027049Z-1915328-plan-reviewer  running",
+			"          plan-reviewed-2  plan-reviewer  running",
 		},
+		History:          []HistoryEntry{{Step: "plan-reviewed-2", Agent: "plan-reviewer", Instance: "151234s027049Z-1915328-plan-reviewer"}},
 		RoleDescriptions: map[string]string{"plan-reviewer": "Judges whether one plan is feasible."},
 	}
 	model.Focus = FocusDetails
@@ -1565,8 +1573,8 @@ func TestDescriptionReadsAPaddedHistorySpan(t *testing.T) {
 	model := &Model{DetailCursor: 2}
 	details := []wrappedLine{
 		{label: "history", source: "history   2 instance(s), newest first"},
-		{source: "          feature-reviewed-3  reviewer  170047s922637Z-2154100-reviewer  stopped shutdown wall=23m25s"},
-		{source: "          planned-1        planner        180230s103752Z-2234278-planner        stopped shutdown wall= 3m11s"},
+		{source: "          feature-reviewed-3  reviewer  stopped shutdown wall=23m25s"},
+		{source: "          planned-1           planner   stopped shutdown wall= 3m11s"},
 	}
 	if got := model.selectedRole(details, "history"); got != "planner" {
 		t.Fatalf("selectedRole = %q, want the padded row's agent", got)
@@ -1644,9 +1652,10 @@ func TestSelectingAHistoryRowChoosesItsLog(t *testing.T) {
 	model.Records = Record{
 		Whole: []string{
 			"history   1 instance(s), newest first",
-			"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
+			"          fixing-6  fixer  stopped shutdown wall= 9m33s",
 		},
 		HistoryLogs: []string{"history/" + instance + ".log"},
+		History:     []HistoryEntry{{Step: "fixing-6", Agent: "fixer", Instance: instance}},
 	}
 	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
@@ -1717,10 +1726,13 @@ func TestHistoryStatRecordedCostHasNoMarker(t *testing.T) {
 func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 	instance := "202309s795644Z-2639607-fixer"
 	model := jobModel()
-	model.Records = Record{Whole: []string{
-		"history   1 instance(s), newest first",
-		"          fixing-6  fixer  " + instance + "  stopped shutdown wall= 9m33s",
-	}}
+	model.Records = Record{
+		Whole: []string{
+			"history   1 instance(s), newest first",
+			"          fixing-6  fixer  stopped shutdown wall= 9m33s",
+		},
+		History: []HistoryEntry{{Step: "fixing-6", Agent: "fixer", Instance: instance}},
+	}
 	model.HistoryStat = &HistoryStat{InputTokens: 12456, CachedTokens: 12, ToolCalls: 15}
 	model.HistoryStatInstance = instance
 	model.DetailCursor = 1
@@ -1828,9 +1840,10 @@ func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
 	model.Records = Record{
 		Whole: []string{
 			"history   1 instance(s), newest first",
-			"          abandoned-1  archivist  " + instance + "  stopped shutdown wall= 3m 7s",
+			"          abandoned-1  archivist  stopped shutdown wall= 3m 7s",
 		},
 		HistoryLogs: []string{"history/" + instance + ".md"},
+		History:     []HistoryEntry{{Step: "abandoned-1", Agent: "archivist", Instance: instance}},
 	}
 	model.LogNames = []string{"@interventions"}
 	model.LogName = "@interventions"
@@ -2390,7 +2403,8 @@ func TestHintBarFitsTheMinimumWidth(t *testing.T) {
 // the whole line.
 func TestWrappedHistoryLineMarksTheNode(t *testing.T) {
 	model := testModel()
-	long := "           feature-reviewed-5          reviewer  010806s690328Z-191268-reviewer   running  mcp api-check"
+	long := "           feature-reviewed-5  reviewer  stopped shutdown wall= 0h 4m22s  mcp  api-check"
+	model.Records.History = []HistoryEntry{{Step: "feature-reviewed-5", Agent: "reviewer", Instance: "010806s690328Z-191268-reviewer"}}
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
 
 	model.Focus = FocusDetails
@@ -2702,8 +2716,9 @@ func TestAnalysisShowsOnlyFromTheJobList(t *testing.T) {
 // servers that step declared.
 func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 	model := testModel()
-	long := "           feature-reviewed-5          reviewer  003217s384394Z-66902-reviewer   running"
+	long := "           feature-reviewed-5  reviewer  running"
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
+	model.Records.History = []HistoryEntry{{Step: "feature-reviewed-5", Agent: "reviewer", Instance: "003217s384394Z-66902-reviewer"}}
 	model.Focus = FocusDetails
 	model.MCPFor = func(key, step string) []string {
 		if step == "feature-reviewed-5" {
@@ -2744,16 +2759,17 @@ func TestRefreshKeepsTheChosenServerNode(t *testing.T) {
 	model.Records = Record{
 		Collections: []string{"@interventions"},
 		HistoryLogs: []string{"history/inst-2.log"},
+		History:     []HistoryEntry{{Step: "pull-request-4", Agent: "deliverer", Instance: "inst-2"}},
 		Whole: []string{
 			"history   1 instance(s), newest first",
-			"          pull-request-4  deliverer  inst-2  running  mcp api-check",
+			"          pull-request-4  deliverer  running  mcp api-check",
 		},
 	}
 	model.LogNames = model.Records.Collections
 	model.LogName = model.LogNames[0]
 	model.Focus = FocusDetails
 	model.Render(160, 40, sampleStats(), &hostSampler{}, time.Now(), false)
-	model.DetailCursor = 2
+	model.DetailCursor = 1
 
 	model.key("right")
 	if model.LogName != "mcp/inst-2/api-check" {
@@ -3012,13 +3028,20 @@ func TestFollowOnTheRecordsPaneIsBrightYellow(t *testing.T) {
 // historyRecord is a records pane carrying a history table, newest entry first,
 // the way historyLines writes it.
 func historyRecord() Record {
-	return Record{Whole: []string{
-		"verdict   working",
-		"history   3 instance(s), newest first",
-		"          planned-1  planner  inst-1  running",
-		"          fixing-2   fixer    inst-2  stopped shutdown",
-		"          fixing-1   fixer    inst-3  stopped shutdown",
-	}}
+	return Record{
+		History: []HistoryEntry{
+			{Step: "planned-1", Agent: "planner", Instance: "inst-1"},
+			{Step: "fixing-2", Agent: "fixer", Instance: "inst-2"},
+			{Step: "fixing-1", Agent: "fixer", Instance: "inst-3"},
+		},
+		Whole: []string{
+			"verdict   working",
+			"history   3 instance(s), newest first",
+			"          planned-1  planner  running",
+			"          fixing-2   fixer    stopped shutdown",
+			"          fixing-1   fixer    stopped shutdown",
+		},
+	}
 }
 
 // TestFollowStayOnTheNewestHistoryEntry reproduces the report: the records pane
@@ -3073,14 +3096,22 @@ func TestFollowTakesANewHistoryEntryAtTheTop(t *testing.T) {
 		t.Fatal("the newest history entry was not recognised as the newest row")
 	}
 	model.FollowDetails = true
-	model.adoptRecords(Record{Whole: []string{
-		"verdict   working",
-		"history   4 instance(s), newest first",
-		"          planned-2  planner  inst-4  running",
-		"          planned-1  planner  inst-1  stopped shutdown",
-		"          fixing-2   fixer    inst-2  stopped shutdown",
-		"          fixing-1   fixer    inst-3  stopped shutdown",
-	}}, "job-1")
+	model.adoptRecords(Record{
+		History: []HistoryEntry{
+			{Step: "planned-2", Agent: "planner", Instance: "inst-4"},
+			{Step: "planned-1", Agent: "planner", Instance: "inst-1"},
+			{Step: "fixing-2", Agent: "fixer", Instance: "inst-2"},
+			{Step: "fixing-1", Agent: "fixer", Instance: "inst-3"},
+		},
+		Whole: []string{
+			"verdict   working",
+			"history   4 instance(s), newest first",
+			"          planned-2  planner  running",
+			"          planned-1  planner  stopped shutdown",
+			"          fixing-2   fixer    stopped shutdown",
+			"          fixing-1   fixer    stopped shutdown",
+		},
+	}, "job-1")
 	rows := render()
 	at := model.DetailCursor
 	if at < 0 || at >= len(model.details) || !strings.Contains(model.details[at].source, "planned-2") {
@@ -3412,7 +3443,7 @@ func TestCollectionStripSitsImmediatelyAboveHistory(t *testing.T) {
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	strip, history := -1, -1
 	for index, row := range rows {
-		if strings.Contains(row, "logs  [@attempts]") {
+		if strings.Contains(row, "logs      [@attempts]") {
 			strip = index
 		}
 		if strings.Contains(row, "history   1 instance(s), newest first") {
@@ -3427,5 +3458,34 @@ func TestCollectionStripSitsImmediatelyAboveHistory(t *testing.T) {
 	}
 	if strings.Contains(rows[strip], "LOGS") {
 		t.Fatalf("strip = %q, want the lowercase label", rows[strip])
+	}
+}
+
+// The history row no longer shows the instance id, so the row's position — not
+// its step — selects the History entry. Two runs may legitimately repeat a step
+// id, and each row must still select its own instance log.
+func TestHistorySelectionUsesRowPositionNotStep(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{
+		History: []HistoryEntry{
+			{Step: "planned-1", Agent: "planner", Instance: "new-inst"},
+			{Step: "planned-1", Agent: "planner", Instance: "old-inst"},
+		},
+		Whole: []string{
+			"history   2 instance(s), newest first",
+			"          planned-1  planner  running",
+			"          planned-1  planner  stopped shutdown",
+		},
+	}
+	model.Focus = FocusDetails
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+
+	model.DetailCursor = 1
+	if got := model.selectedHistoryInstance(); got != "new-inst" {
+		t.Fatalf("newest row selects %q, want new-inst", got)
+	}
+	model.DetailCursor = 2
+	if got := model.selectedHistoryInstance(); got != "old-inst" {
+		t.Fatalf("older row selects %q, want old-inst", got)
 	}
 }
