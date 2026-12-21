@@ -46,7 +46,7 @@ func TestQuestionsViewListsQuestionsAndResponses(t *testing.T) {
 	joined := strings.Join(rows, "\n")
 	for _, want := range []string{
 		"QUESTIONS", "1 open · 1 answered · 2 recorded",
-		"o/p#1", "implemented-1", "Which path should the route take?",
+		"> open", "o/p#1", "implemented-1", "Which path should the route take?",
 		"QUESTION DETAIL", "response  not recorded", "escalation",
 	} {
 		if !strings.Contains(joined, want) {
