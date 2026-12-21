@@ -1131,13 +1131,15 @@ func (s liveState) recordsOf(key string) tui.Record {
 	// and session identity, and ends with the instance history that Klipspringer
 	// carries. A complete history can be long; the status the operator acts on
 	// must not be pushed off the pane by it.
-	whole := make([]string, 0, len(blesbok)+len(hartebeest)+len(klipspringer))
+	arbiter := arbiterLines(leaf, instance, 5)
+	whole := make([]string, 0, len(blesbok)+len(hartebeest)+len(arbiter)+len(klipspringer))
 	workflow := render.WorkflowLines(instance.Workflow, time.Now())
 	if instance.WorkflowError != "" {
 		workflow = append(workflow, "workflow   refused: "+instance.WorkflowError)
 	}
 	whole = append(whole, blesbok...)
 	whole = append(whole, hartebeest...)
+	whole = append(whole, arbiter...)
 	whole = append(whole, klipspringer...)
 	suspension := ""
 	if instance.Verdict == render.SuspendedVerdict {
@@ -1846,6 +1848,7 @@ func showCommand(args []string) error {
 			instance.WorkflowSource = source
 		}
 		document.WorkflowError = current.WorkflowError
+		document.Arbiter = arbiterLinesForShow(leaf, instance)
 		if escalation, reference, escalationErr := escalationFor(document.Workflow); escalationErr != nil {
 			document.EscalationError = escalationErr.Error()
 			document.EscalationRef = reference

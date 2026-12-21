@@ -205,6 +205,8 @@ type Show struct {
 	EscalationRef string `json:"escalationRef,omitempty"`
 	// EscalationError is a named escalation record that exists but cannot be read.
 	EscalationError string `json:"escalationError,omitempty"`
+	// Arbiter is the selected step's recorded arbiter decisions, newest first.
+	Arbiter []string `json:"arbiter,omitempty"`
 	// WorkflowSource names which writer record supplied it: snapshot, lease or
 	// attempt.
 	WorkflowSource string `json:"workflowSource,omitempty"`
@@ -765,6 +767,9 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	if document.EscalationError != "" {
 		fmt.Fprintf(w, "escalation refused: %s\n", document.EscalationError)
+	}
+	for _, line := range document.Arbiter {
+		fmt.Fprintln(w, line)
 	}
 	if !document.Found {
 		fmt.Fprintf(w, "leaf  (no data for this issue)\n")

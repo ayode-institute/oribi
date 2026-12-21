@@ -382,6 +382,12 @@ Oribi never queries Eland or Kudu for them. When the suspension names a versione
 escalation record, `show` reads it and prints the correlation, owner, decision,
 question, reason and record path.
 
+When the selected step has one or more arbiter decisions under
+`<run>/steps/<step>/arbiter/`, `show` prints each as an `arbiter` block:
+question ID, role, decision, answer and artifact paths (or reason and owner),
+and the record path. An arbiter directory with no `decision.json` is stated as
+in progress, never as an answer.
+
 ### `oribi check` — the liveness decision, as an exit code
 
 ```sh
@@ -890,6 +896,11 @@ submits the answer through Eland's `answer_queue_entry`, and `Esc` cancels. A
 failed submission keeps the prompt and its text so the operator can correct it;
 the refusal is shown in the legend. The board itself never writes the decision
 file or the queue.
+
+The selected job's record also names each independent arbiter decision recorded
+under its step: question ID, role, decision, answer and artifacts or reason and
+owner, and the record path. A directory with no decision is stated as in
+progress. The arbiter never writes the board; Oribi only reads its record.
 
 ## The job line
 
