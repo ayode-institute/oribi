@@ -12,6 +12,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/address"
+	"github.com/ayode-institute/oribi/internal/answer"
 	"github.com/ayode-institute/oribi/internal/corpus"
 	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -74,6 +77,8 @@ func main() {
 		err = runsCommand(os.Args[2:])
 	case "interventions":
 		err = interventionsCommand(os.Args[2:])
+	case "answer":
+		err = answerCommand(os.Args[2:])
 	case "verify":
 		err = verifyCommand(os.Args[2:])
 	case "corpus":
@@ -113,7 +118,7 @@ A leading flag names a live option, so "oribi --mode=tui --root DIR" and
 Usage:
   oribi live    --root DIR [--storage-root DIR] [--mode console|tui] [--json]
                                                        what is running now
-                                                       tui: [--interval 15s] [--no-color]
+                                                       tui: [--interval 15s] [--no-color] [--eland URL]
   oribi show    --root DIR [--storage-root DIR] --issue OWNER/REPO#N [--json]
                                                        one issue's leaf
   oribi check   --root DIR [--storage-root DIR] --issue OWNER/REPO#N
@@ -122,6 +127,11 @@ Usage:
   oribi runs    --root DIR [--run ID] [--json]         the run index
   oribi interventions --root DIR --issue OWNER/REPO#N [--limit N] [--json]
                                                        what was done to help
+  oribi answer  --root DIR (--ticket N | --issue OWNER/REPO#N)
+                [--decision answer|revise|repair|disposition]
+                [--answer TEXT] [--outcome OUTCOME] [--authorized-by ACTOR]
+                [--reason TEXT] [--decided-at RFC3339] [--eland URL] [--json]
+                                                       answer a suspended escalation
   oribi verify  --root DIR [--storage-root DIR] [--legacy] [--json]
                                                        the writer invariants
   oribi corpus  build --out DIR                        the conformance tree
@@ -676,6 +686,7 @@ func liveCommand(args []string) error {
 	interval := flags.Duration("interval", 15*time.Second, "tui: registry refresh interval")
 	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
 	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit (for review and CI)")
+	elandURL := flags.String("eland", "http://127.0.0.1:18090/mcp", "Eland MCP endpoint used by the interactive answer prompt; loopback only")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -698,7 +709,7 @@ func liveCommand(args []string) error {
 		if *printFrame {
 			return printOneFrame(root, *noColour)
 		}
-		return runTUI(root, *interval, *noColour)
+		return runTUI(root, *interval, *noColour, *elandURL)
 	}
 	store := transitionStorePath(root)
 	memory := loadTransitions(store, transitionWindow, time.Now().UTC())
@@ -743,7 +754,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 }
 
 // runTUI hands the live view to the terminal, refreshing it on the interval.
-func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
+func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL string) error {
 	current := liveState{}
 	model := &tui.Model{Root: root.Path()}
 	model.Analyse = func(key string) []tui.AnalysisLine {
@@ -752,6 +763,22 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool) error {
 	}
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(current.leaves[key], step)
+	}
+	// The board displays the escalation and submits the answer; Eland validates
+	// the correlation, writes the decision and requeues the ticket.
+	client, err := answer.New(elandURL)
+	if err != nil {
+		return err
+	}
+	model.Answer = func(request tui.AnswerRequest) (string, error) {
+		result, err := client.Answer(context.Background(), answer.Request{
+			Ticket: request.Ticket, Decision: "answer", Answer: request.Answer,
+			CorrelationID: request.CorrelationID,
+		})
+		if err != nil {
+			return "", err
+		}
+		return result.Summary, nil
 	}
 	store := transitionStorePath(root)
 	transitions := loadTransitions(store, transitionWindow, time.Now().UTC())
@@ -866,6 +893,15 @@ func (s liveState) rowsOf() []tui.Row {
 			Outcome:        outcomeOf(instance),
 			Idle:           instance.Idle, Step: stepOf(instance),
 			Instance: instance.Instance,
+		}
+		if instance.Queue != nil && instance.Queue.Ticket > 0 {
+			if escalation, reference, escalationErr := escalationFor(workflowFromPendingLease(*instance.Queue)); escalationErr == nil && escalation != nil {
+				row.Escalation = &tui.Escalation{
+					Ticket: instance.Queue.Ticket, CorrelationID: escalation.CorrelationID,
+					Owner: escalation.Owner, Question: escalation.Question,
+					Reason: escalation.Reason, Reference: reference,
+				}
+			}
 		}
 		if leaf := s.leaves[instance.Key]; leaf != nil {
 			if measured, err := leaf.UsageStat(); err == nil {
@@ -1127,20 +1163,40 @@ func suspensionExplanation(instance render.Instance) string {
 			valueOr(instance.State), valueOr(instance.Agent), instance.Reason)
 	}
 	suspension := workflow.Suspension
+	// The queue row is the authority Eland answers from. The route snapshot is
+	// the fallback when no active ticket is attached.
+	authority := workflow
+	if instance.Queue != nil && instance.Queue.Suspension != nil {
+		authority = workflowFromPendingLease(*instance.Queue)
+	}
+	escalation, _, escalationErr := escalationFor(authority)
 	var note strings.Builder
 	fmt.Fprintf(&note, "The route is %s at %s", render.DisplayWorkflow(workflow, time.Now()), valueOr(workflow.State))
 	if instance.Agent != "" {
 		fmt.Fprintf(&note, " (%s)", instance.Agent)
 	}
 	fmt.Fprintf(&note, ". Reason: %s.", suspension.Reason)
-	if suspension.Question != "" {
-		fmt.Fprintf(&note, " Question: %s.", suspension.Question)
+	question := suspension.Question
+	if escalation != nil {
+		question = escalation.Question
+	}
+	if question != "" {
+		fmt.Fprintf(&note, " Question: %s.", question)
 	}
 	if suspension.Finding != "" {
 		fmt.Fprintf(&note, " Finding: %s.", suspension.Finding)
 	}
 	if suspension.DecisionRef != "" {
 		fmt.Fprintf(&note, " Decision: %s.", suspension.DecisionRef)
+	}
+	if escalation != nil {
+		fmt.Fprintf(&note, " Escalation correlation %s", escalation.CorrelationID)
+		if escalation.Owner != "" {
+			fmt.Fprintf(&note, ", owner %s", escalation.Owner)
+		}
+		note.WriteString(".")
+	} else if escalationErr != nil && suspension.DecisionRef != "" {
+		fmt.Fprintf(&note, " Escalation record unreadable: %s.", escalationErr)
 	}
 	if suspension.Lease != nil {
 		if len(suspension.Lease.Pending) > 0 {
@@ -1157,8 +1213,40 @@ func suspensionExplanation(instance render.Instance) string {
 		fmt.Fprintf(&note, " Parked on %s; wake when %s.",
 			valueOr(suspension.Dependency.DependsOn), valueOr(suspension.Dependency.WakeWhen))
 	}
-	note.WriteString(" A recorded decision or a new run resumes it; elapsed time never closes the route.")
+	if escalation != nil && instance.Queue != nil && instance.Queue.Ticket > 0 && instance.Queue.Status == records.StatusSuspended {
+		fmt.Fprintf(&note, " Answer with `oribi answer --ticket %d` or press a in the interactive view.", instance.Queue.Ticket)
+	} else {
+		note.WriteString(" A recorded decision or a new run resumes it; elapsed time never closes the route.")
+	}
 	return note.String()
+}
+
+// escalationFor reads the versioned escalation a human-decision suspension
+// points at. It returns nil for a suspension that is not a human decision, and
+// the record path when one is named.
+func escalationFor(workflow *records.Workflow) (*records.Escalation, string, error) {
+	if workflow == nil || workflow.Status != records.StatusSuspended || workflow.Suspension == nil {
+		return nil, "", nil
+	}
+	if workflow.Suspension.Reason != records.ReasonQuestion && workflow.Suspension.Reason != records.ReasonDecision {
+		return nil, "", nil
+	}
+	reference := strings.TrimSpace(workflow.Suspension.DecisionRef)
+	if reference == "" {
+		return nil, "", nil
+	}
+	if !filepath.IsAbs(reference) || filepath.Clean(reference) != reference {
+		return nil, reference, fmt.Errorf("escalation record %q must be a clean absolute path", reference)
+	}
+	raw, err := os.ReadFile(reference)
+	if err != nil {
+		return nil, reference, err
+	}
+	escalation, err := records.DecodeEscalation(raw)
+	if err != nil {
+		return nil, reference, err
+	}
+	return &escalation, reference, nil
 }
 
 // roleDescriptions reads the purpose the run's agents configuration records for
@@ -1758,6 +1846,13 @@ func showCommand(args []string) error {
 			instance.WorkflowSource = source
 		}
 		document.WorkflowError = current.WorkflowError
+		if escalation, reference, escalationErr := escalationFor(document.Workflow); escalationErr != nil {
+			document.EscalationError = escalationErr.Error()
+			document.EscalationRef = reference
+		} else if escalation != nil {
+			document.Escalation = escalation
+			document.EscalationRef = reference
+		}
 		document.StateDir = current.StateDir
 		document.LivenessSource = string(current.LivenessSource)
 		document.SupervisionSource = string(current.SupervisionSource)
@@ -1853,6 +1948,189 @@ func checkCommand(args []string) error {
 		os.Exit(exitUnmeasured)
 	}
 	return nil
+}
+
+// answerCommand displays one suspended escalation and submits the human's
+// response to Eland. Oribi never writes the decision or the queue row: Eland
+// validates the correlation, writes the decision file and requeues the ticket.
+func answerCommand(args []string) error {
+	flags := flag.NewFlagSet("answer", flag.ExitOnError)
+	rootPath := rootFlag(flags)
+	storageRoot := storageRootFlag(flags)
+	ticket := flags.Uint64("ticket", 0, "suspended queue ticket (one of --ticket or --issue)")
+	issueText := flags.String("issue", "", "canonical owner/repo#number (one of --ticket or --issue)")
+	decision := flags.String("decision", "answer", "answer, revise, repair or disposition")
+	answerText := flags.String("answer", "", "the answer for answer or revise; prompted when absent")
+	outcome := flags.String("outcome", "", "non-delivery terminal outcome for disposition")
+	authorizedBy := flags.String("authorized-by", "", "authorized actor for disposition: human:<identity> or policy:<name>")
+	reason := flags.String("reason", "", "reason for repair or disposition; prompted when absent")
+	decidedAt := flags.String("decided-at", "", "RFC3339 decision instant; defaults to now")
+	correlationID := flags.String("correlation-id", "", "optional correlation confirmation; a mismatch is refused")
+	elandURL := flags.String("eland", "http://127.0.0.1:18090/mcp", "Eland MCP endpoint; loopback only")
+	jsonFlag := flags.Bool("json", false, "print Eland's structured ticket")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArgs(flags); err != nil {
+		return err
+	}
+	if (*ticket == 0) == (*issueText == "") {
+		return errors.New("answer requires exactly one of --ticket or --issue")
+	}
+	root, err := openRoot(*rootPath, *storageRoot)
+	if err != nil {
+		return err
+	}
+	rows, err := root.PendingLeases()
+	if err != nil {
+		return fmt.Errorf("read the launch queue: %w", err)
+	}
+	var entry records.PendingLease
+	found := false
+	if *ticket != 0 {
+		for _, row := range rows {
+			if row.Ticket == *ticket {
+				entry, found = row, true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("no queue entry for ticket %d", *ticket)
+		}
+	} else {
+		issue, parseErr := address.Parse(*issueText)
+		if parseErr != nil {
+			return parseErr
+		}
+		matches := make([]records.PendingLease, 0, 1)
+		for _, row := range rows {
+			if row.Issue == issue.String() && row.Status == records.StatusSuspended {
+				matches = append(matches, row)
+			}
+		}
+		switch len(matches) {
+		case 0:
+			return fmt.Errorf("no suspended ticket for %s", issue)
+		case 1:
+			entry = matches[0]
+		default:
+			tickets := make([]string, 0, len(matches))
+			for _, row := range matches {
+				tickets = append(tickets, fmt.Sprint(row.Ticket))
+			}
+			return fmt.Errorf("%s has %d suspended tickets (%s); name one with --ticket",
+				issue, len(matches), strings.Join(tickets, ", "))
+		}
+	}
+	if entry.Status != records.StatusSuspended || entry.Suspension == nil {
+		return fmt.Errorf("ticket %d is %s, not suspended for a human decision", entry.Ticket, entry.Status)
+	}
+	escalation, reference, err := escalationFor(workflowFromPendingLease(entry))
+	if err != nil {
+		return fmt.Errorf("ticket %d escalation: %w", entry.Ticket, err)
+	}
+	if escalation == nil {
+		return fmt.Errorf("ticket %d is suspended for %s, not a human escalation", entry.Ticket, entry.Suspension.Reason)
+	}
+	if supplied := strings.TrimSpace(*correlationID); supplied != "" && supplied != escalation.CorrelationID {
+		return fmt.Errorf("correlationId %q does not match the escalation %q", supplied, escalation.CorrelationID)
+	}
+	*decision = strings.TrimSpace(*decision)
+	switch *decision {
+	case "answer", "revise", "repair", "disposition":
+	default:
+		return fmt.Errorf("decision %q must be answer, revise, repair or disposition", *decision)
+	}
+	if !*jsonFlag {
+		writeEscalation(os.Stdout, entry, escalation, reference)
+	}
+
+	if (*decision == "answer" || *decision == "revise") && strings.TrimSpace(*answerText) == "" {
+		label := "Answer: "
+		if *decision == "revise" {
+			label = "Revision: "
+		}
+		value, promptErr := promptLine(label)
+		if promptErr != nil {
+			return promptErr
+		}
+		*answerText = value
+	}
+	if (*decision == "repair" || *decision == "disposition") && strings.TrimSpace(*reason) == "" {
+		value, promptErr := promptLine("Reason: ")
+		if promptErr != nil {
+			return promptErr
+		}
+		*reason = value
+	}
+	if *decision == "disposition" {
+		if strings.TrimSpace(*outcome) == "" {
+			return errors.New("disposition requires --outcome with a non-delivery outcome")
+		}
+		if strings.TrimSpace(*authorizedBy) == "" {
+			return errors.New("disposition requires --authorized-by human:<identity> or policy:<name>")
+		}
+	}
+	client, err := answer.New(*elandURL)
+	if err != nil {
+		return err
+	}
+	result, err := client.Answer(context.Background(), answer.Request{
+		Ticket: entry.Ticket, Decision: *decision, Answer: strings.TrimSpace(*answerText),
+		Outcome: strings.TrimSpace(*outcome), AuthorizedBy: strings.TrimSpace(*authorizedBy),
+		Reason: strings.TrimSpace(*reason), DecidedAt: strings.TrimSpace(*decidedAt),
+		CorrelationID: escalation.CorrelationID,
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonFlag {
+		fmt.Println(string(result.Structured))
+		return nil
+	}
+	fmt.Println(result.Summary)
+	return nil
+}
+
+// writeEscalation states the request the human is answering.
+func writeEscalation(w io.Writer, entry records.PendingLease, escalation *records.Escalation, reference string) {
+	fmt.Fprintf(w, "ticket %d · %s", entry.Ticket, entry.Suspension.Reason)
+	if entry.State != "" {
+		fmt.Fprintf(w, " at %s (%s)", entry.State, entry.StateKind)
+	}
+	fmt.Fprintln(w)
+	if entry.Issue != "" {
+		fmt.Fprintf(w, "  issue       %s\n", entry.Issue)
+	}
+	if entry.Suspension.Finding != "" {
+		fmt.Fprintf(w, "  finding     %s\n", entry.Suspension.Finding)
+	}
+	fmt.Fprintf(w, "  correlation %s\n", escalation.CorrelationID)
+	if escalation.Owner != "" {
+		fmt.Fprintf(w, "  owner       %s\n", escalation.Owner)
+	}
+	fmt.Fprintf(w, "  question    %s\n", escalation.Question)
+	if escalation.Reason != "" {
+		fmt.Fprintf(w, "  reason      %s\n", escalation.Reason)
+	}
+	if reference != "" {
+		fmt.Fprintf(w, "  record      %s\n", reference)
+	}
+}
+
+// promptLine reads one line from stdin. EOF with text is that text; EOF with
+// nothing is a refusal, not an empty answer.
+func promptLine(label string) (string, error) {
+	fmt.Fprint(os.Stderr, label)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	value := strings.TrimSpace(line)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if value == "" {
+		return "", errors.New("an empty response is not an answer")
+	}
+	return value, nil
 }
 
 func agentsCommand(args []string) error {

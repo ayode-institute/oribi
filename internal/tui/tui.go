@@ -281,6 +281,38 @@ type Row struct {
 	// Usage is what every agent log in the job measured, summed. Nil means the
 	// leaf or its journals could not be read, which is not the same as zero use.
 	Usage *JobUsage
+	// Escalation is the human escalation the row is suspended on, when one is
+	// recorded and answerable. Nil for every other row.
+	Escalation *Escalation
+}
+
+// Escalation is one recorded question waiting for a human answer. It carries
+// the queue ticket and correlation Eland needs; the record itself stays in the
+// step directory and is never rewritten here.
+type Escalation struct {
+	Ticket        uint64
+	CorrelationID string
+	Owner         string
+	Question      string
+	Reason        string
+	Reference     string
+}
+
+// AnswerRequest is the one-line answer the interactive view submits.
+type AnswerRequest struct {
+	Ticket        uint64
+	CorrelationID string
+	Question      string
+	Answer        string
+}
+
+// AnswerPrompt is an open one-line answer editor. While it is set every key is
+// text, Enter submits, and Escape cancels.
+type AnswerPrompt struct {
+	Ticket        uint64
+	CorrelationID string
+	Question      string
+	Text          string
 }
 
 // JobUsage is the measured use of every agent log in a job, summed. TotalTokens
@@ -357,6 +389,20 @@ type Model struct {
 	// RemoveRequested is set after a successful removal so the runner re-reads
 	// the registry and the removed row leaves the board.
 	RemoveRequested bool
+	// Answer submits a human answer to Eland's queue. The board never writes the
+	// decision file or the ticket itself; the queue owns that transition.
+	Answer func(AnswerRequest) (string, error)
+	// AnswerPrompt is the open one-line editor, and AnswerNotice is the outcome
+	// of the last submission, shown until the next key.
+	AnswerPrompt *AnswerPrompt
+	AnswerNotice string
+	// AnswerRequested is set after a submission so the runner re-reads the
+	// registry and the resumed ticket's new status appears.
+	AnswerRequested bool
+	// pendingAnswer is the request an Enter captured. The runner takes it and
+	// performs the call off the event loop, so a slow Eland never freezes the
+	// board.
+	pendingAnswer *AnswerRequest
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
 	// lands on a job and the records have been read again, so it is never a
@@ -3046,6 +3092,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 // only the log strip chooses a collection, and only the records pane's first row
 // does. The two legends are not keys, so they stay wherever the cursor is.
 func (m *Model) hintBar() string {
+	if m.AnswerPrompt != nil {
+		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)
+	}
 	if m.RemovePrompt != "" {
 		return "remove _succeeded/" + m.RemovePrompt + "? y/n · q quit"
 	}
@@ -3055,9 +3104,15 @@ func (m *Model) hintBar() string {
 	if m.CanRemove() {
 		refresh = " · r)emove · R refresh · q quit"
 	}
+	answer := ""
+	if m.CanAnswer() {
+		answer = " · a)nswer"
+	}
 	notice := ""
 	if m.RemoveNotice != "" {
 		notice = " · " + m.RemoveNotice
+	} else if m.AnswerNotice != "" {
+		notice = " · " + m.AnswerNotice
 	}
 	// Follow is named only where it works: the newest line of the pane holding the
 	// cursor. A key that would do nothing is not offered, so its absence is the
@@ -3077,13 +3132,13 @@ func (m *Model) hintBar() string {
 	}
 	switch m.Focus {
 	case FocusDetails:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection" + refresh + notice
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top" + follow + " · Tab→selection" + refresh + answer + notice
 	case FocusLogs:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details" + refresh + notice
+		return legends + " | ↑/↓ move · PgUp/PgDn page · ←/→ log · Home/End ends" + follow + " · Tab→details" + refresh + answer + notice
 	case FocusSelection:
-		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details" + refresh + notice
+		return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · ⇧Tab→details" + refresh + answer + notice
 	}
-	return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · Tab→logs" + refresh + notice
+	return legends + " | ↑/↓ move · PgUp/PgDn page · Home/End ends · Tab→logs" + refresh + answer + notice
 }
 
 // reconcile keeps the selection and the job list scroll inside the visible window.
@@ -3187,6 +3242,32 @@ func (m *Model) CanRemove() bool {
 		}
 	}
 	return false
+}
+
+// CanAnswer reports whether the job-list cursor is on a row with a recorded
+// human escalation the queue can resume. It is offered only where the answer
+// callback is configured and the row carries a ticket and correlation.
+func (m *Model) CanAnswer() bool {
+	if m.Answer == nil || m.Focus != FocusJobs || m.Selected < 0 || m.Selected >= len(m.entries) {
+		return false
+	}
+	row, ok := m.selectedRow()
+	return ok && row.Escalation != nil && row.Escalation.Ticket > 0 && row.Escalation.CorrelationID != ""
+}
+
+// selectedRow returns the row the job-list cursor is on. The key comes from the
+// last frame's entries, so a key acts on exactly what is on screen.
+func (m *Model) selectedRow() (Row, bool) {
+	if m.Selected < 0 || m.Selected >= len(m.entries) {
+		return Row{}, false
+	}
+	key := m.entries[m.Selected].key
+	for _, row := range m.Rows {
+		if row.Key == key {
+			return row, true
+		}
+	}
+	return Row{}, false
 }
 
 // selectedEntryKey is the key of the selected line in the last frame, or "" when

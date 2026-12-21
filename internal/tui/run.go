@@ -7,12 +7,14 @@
 package tui
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,7 +72,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	defer signal.Stop(interrupt)
 
 	keys := make(chan string, 8)
-	go readKeys(os.Stdin, keys)
+	var textMode atomic.Bool
+	go readKeysWithText(os.Stdin, keys, &textMode)
 
 	if interval <= 0 {
 		interval = defaultInterval
@@ -103,6 +106,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	journalCached := map[string][]string{}
 	journalWanted := ""
 	journalReads := make(chan journalMsg, 1)
+	answers := make(chan answerMsg, 1)
 
 	request := func() {
 		if fetching {
@@ -335,6 +339,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				}
 				wantLog()
 			}
+		case result := <-answers:
+			model.applyAnswer(result)
+			textMode.Store(model.AnswerPrompt != nil)
 		case <-refreshTicker.C:
 			request()
 		case <-cpuPrime:
@@ -366,6 +373,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			if !model.key(key) {
 				return nil
+			}
+			textMode.Store(model.AnswerPrompt != nil)
+			if request := model.takePendingAnswer(); request != nil {
+				go func(request AnswerRequest) {
+					summary, err := model.Answer(request)
+					answers <- answerMsg{request: request, summary: summary, err: err}
+				}(*request)
 			}
 			// A history row is also a log selection: moving the details cursor
 			// onto one shows that instance's telemetry, not the leaf's newest.
@@ -399,6 +413,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if received != syscall.SIGWINCH {
 				return nil
 			}
+		}
+		if model.AnswerRequested {
+			model.AnswerRequested = false
+			request()
 		}
 		wantJournal()
 		draw()
@@ -451,6 +469,9 @@ const cpuPrimeDelay = 200 * time.Millisecond
 
 // key applies one keystroke and reports whether the loop should continue.
 func (m *Model) key(pressed string) bool {
+	if m.AnswerPrompt != nil {
+		return m.answerKey(pressed)
+	}
 	if m.RemovePrompt != "" {
 		switch pressed {
 		case "quit":
@@ -477,6 +498,9 @@ func (m *Model) key(pressed string) bool {
 	if m.RemoveNotice != "" && pressed != "refresh" {
 		m.RemoveNotice = ""
 	}
+	if m.AnswerNotice != "" && pressed != "refresh" {
+		m.AnswerNotice = ""
+	}
 	before := m.selectionIdentity()
 	// Follow's cancel rule is "moved off the line", not "is not on the line": a
 	// cursor that was already away from the newest line has not moved off it, and
@@ -490,6 +514,13 @@ func (m *Model) key(pressed string) bool {
 	case "remove":
 		if m.CanRemove() {
 			m.RemovePrompt = m.SelectedKey()
+		}
+	case "answer":
+		if row, ok := m.selectedRow(); ok && m.CanAnswer() && row.Escalation != nil {
+			m.AnswerPrompt = &AnswerPrompt{
+				Ticket: row.Escalation.Ticket, CorrelationID: row.Escalation.CorrelationID,
+				Question: row.Escalation.Question,
+			}
 		}
 	case "tab", "focus":
 		m.setFocus((m.Focus + 1) % 4)
@@ -638,6 +669,78 @@ func (m *Model) key(pressed string) bool {
 	return true
 }
 
+// answerKey edits and submits the one-line answer. The question and
+// correlation were captured when the prompt opened; the answer cannot drift to
+// another escalation while the operator types.
+func (m *Model) answerKey(pressed string) bool {
+	prompt := m.AnswerPrompt
+	switch {
+	case pressed == "quit":
+		return false
+	case pressed == "escape":
+		m.AnswerPrompt = nil
+		m.AnswerNotice = "answer cancelled"
+	case pressed == "enter":
+		answer := strings.TrimSpace(prompt.Text)
+		if answer == "" {
+			m.AnswerNotice = "answer is empty"
+			return true
+		}
+		if m.Answer == nil {
+			m.AnswerNotice = "answer unavailable"
+			return true
+		}
+		m.AnswerPrompt = nil
+		m.pendingAnswer = &AnswerRequest{
+			Ticket: prompt.Ticket, CorrelationID: prompt.CorrelationID,
+			Question: prompt.Question, Answer: answer,
+		}
+		m.AnswerNotice = "answering…"
+	case pressed == "backspace":
+		runes := []rune(prompt.Text)
+		if len(runes) > 0 {
+			prompt.Text = string(runes[:len(runes)-1])
+		}
+	case strings.HasPrefix(pressed, "text:"):
+		prompt.Text += strings.TrimPrefix(pressed, "text:")
+	}
+	return true
+}
+
+// takePendingAnswer returns the request Enter captured and clears it, so the
+// runner launches exactly one call. The board performs the call off the event
+// loop; a slow Eland never blocks navigation or a redraw.
+func (m *Model) takePendingAnswer() *AnswerRequest {
+	request := m.pendingAnswer
+	m.pendingAnswer = nil
+	return request
+}
+
+// answerMsg is one completed answer call.
+type answerMsg struct {
+	request AnswerRequest
+	summary string
+	err     error
+}
+
+// applyAnswer paints the outcome. A refusal reopens the prompt with the text
+// that was submitted, so the operator can correct it rather than retype it.
+func (m *Model) applyAnswer(result answerMsg) {
+	if result.err != nil {
+		m.AnswerNotice = "answer failed: " + result.err.Error()
+		m.AnswerPrompt = &AnswerPrompt{
+			Ticket: result.request.Ticket, CorrelationID: result.request.CorrelationID,
+			Question: result.request.Question, Text: result.request.Answer,
+		}
+		return
+	}
+	m.AnswerNotice = result.summary
+	if m.AnswerNotice == "" {
+		m.AnswerNotice = "answered ticket " + fmt.Sprint(result.request.Ticket)
+	}
+	m.AnswerRequested = true
+}
+
 // movesCursor reports whether a key can move the pane's line cursor.
 func movesCursor(pressed string) bool {
 	switch pressed {
@@ -650,25 +753,37 @@ func movesCursor(pressed string) bool {
 // readKeys decodes the escape sequences this view understands. Anything else is
 // ignored rather than guessed at.
 func readKeys(input io.Reader, output chan<- string) {
+	readKeysWithText(input, output, nil)
+}
+
+// readKeysWithText is readKeys with an optional text mode. While text mode is
+// set every printable rune is delivered as text, so an answer can contain the
+// letters that are otherwise bindings. Enter, Backspace, Escape and Ctrl+C keep
+// their meaning.
+func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bool) {
 	defer close(output)
-	buffer := make([]byte, 1)
+	reader := bufio.NewReader(input)
 	state := 0
+	text := func() bool { return textMode != nil && textMode.Load() }
 	for {
-		if _, err := input.Read(buffer); err != nil {
+		character, _, err := reader.ReadRune()
+		if err != nil {
 			return
 		}
-		b := buffer[0]
 		switch state {
 		case 1: // saw ESC
-			if b == '[' {
+			if character == '[' {
 				state = 2
 			} else {
 				state = 0
+				if text() {
+					output <- "escape"
+				}
 			}
 			continue
 		case 2: // saw ESC [
 			state = 0
-			switch b {
+			switch character {
 			case 'A':
 				output <- "up"
 			case 'B':
@@ -694,7 +809,7 @@ func readKeys(input io.Reader, output chan<- string) {
 			}
 			continue
 		case 3, 4, 5, 6: // saw ESC [ 1 / 5 / 4 / 6
-			if b == '~' {
+			if character == '~' {
 				switch state {
 				case 3:
 					output <- "page-up"
@@ -709,7 +824,24 @@ func readKeys(input io.Reader, output chan<- string) {
 			state = 0
 			continue
 		}
-		switch b {
+		if text() {
+			switch character {
+			case 0x03: // Ctrl+C
+				output <- "quit"
+			case 0x1b:
+				state = 1
+			case '\r', '\n':
+				output <- "enter"
+			case 0x7f, 0x08:
+				output <- "backspace"
+			default:
+				if character >= 0x20 {
+					output <- "text:" + string(character)
+				}
+			}
+			continue
+		}
+		switch character {
 		case 0x1b:
 			state = 1
 		case 'q', 'Q':
@@ -722,6 +854,8 @@ func readKeys(input io.Reader, output chan<- string) {
 			output <- "remove"
 		case 'R':
 			output <- "refresh"
+		case 'a', 'A':
+			output <- "answer"
 		case 'y', 'Y':
 			output <- "yes"
 		case 'n', 'N':

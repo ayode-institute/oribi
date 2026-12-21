@@ -23,9 +23,11 @@ Oribi is a reader. It repairs nothing. Every conclusion it prints is a conclusio
 a writer already recorded, cited to the row that recorded it, except the
 short-lived `transitioning...` state described below. Its only mutation of the
 registry is the operator-confirmed removal of a single `_succeeded` index link;
-it unlinks exactly that entry. It also writes local reader state outside the
-registry — a `transitions.json` memory for the live view and an on-disk usage
-cache — neither of which touches a leaf or any index.
+it unlinks exactly that entry. Its `answer` command and interactive `a` key make
+one loopback MCP request to Eland, which owns the decision file and the queue
+transition. It also writes local reader state outside the registry — a
+`transitions.json` memory for the live view and an on-disk usage cache — neither
+of which touches a leaf or any index.
 
 ## Contents
 
@@ -376,7 +378,9 @@ When Eland has an active ticket for the issue, `show` also prints its queue row:
 ticket, status, state, required resources, blockers and attempts, the suspension
 or terminal attributes when recorded, and the leaf's `@attempts` projection as
 the current attempt. The rows are read from `_index/@pendingLeases` and the leaf;
-Oribi never queries Eland or Kudu for them.
+Oribi never queries Eland or Kudu for them. When the suspension names a versioned
+escalation record, `show` reads it and prints the correlation, owner, decision,
+question, reason and record path.
 
 ### `oribi check` — the liveness decision, as an exit code
 
@@ -425,6 +429,30 @@ the attempt a refusal is about. An empty
 collection prints the sentence that goes with it — *nothing tried to help* —
 rather than an empty table, because that is the answer to the only question the
 collection exists to answer.
+
+### `oribi answer` — answer a suspended escalation
+
+```sh
+oribi answer --root /srv/registry --ticket 7
+oribi answer --root /srv/registry --issue ayode-institute/blesbok#1
+oribi answer --root /srv/registry --ticket 7 --decision disposition \
+  --outcome withdrawn --authorized-by human:operator --reason "no longer wanted"
+```
+
+The command displays the escalation — ticket, state, issue, finding, correlation,
+owner, question, reason and record path — and then submits the human's response
+to Eland's `answer_queue_entry` MCP tool. `answer` and `revise` prompt for the
+answer when `--answer` is absent; `repair` and `disposition` prompt for the
+reason. A `disposition` also requires `--outcome` with a non-delivery outcome and
+`--authorized-by` naming `human:<identity>` or `policy:<name>`.
+
+Only a suspended ticket that names a versioned escalation is answerable. A lease,
+dependency, completion or failure suspension is refused, and a correlation that
+does not match the record is refused before Eland is called. Oribi does not write
+the decision file or the queue: Eland validates the escalation, writes the
+decision Hartebeest accepts, and requeues the ticket. `--eland` names the MCP
+endpoint and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is
+refused. `--json` prints Eland's structured ticket.
 
 ### `oribi verify` — the writer invariants
 
@@ -802,6 +830,7 @@ keeps its previous value until a real interval has passed.
 | `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
 | `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
+| `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 
@@ -851,7 +880,16 @@ that will move on its own is never mistaken for one that will stay where it is.
 
 `--interval` sets the registry refresh interval (default 15s; host metrics update
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
-the selection marker.
+the selection marker. `--eland` names the MCP endpoint the answer prompt submits
+to and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
+
+A job line suspended on a human escalation names the correlation, owner,
+question, finding and record path in the selection details, and the control
+legend offers `a)nswer`. The prompt is one line: typing is plain text, `Enter`
+submits the answer through Eland's `answer_queue_entry`, and `Esc` cancels. A
+failed submission keeps the prompt and its text so the operator can correct it;
+the refusal is shown in the legend. The board itself never writes the decision
+file or the queue.
 
 ## The job line
 
@@ -1347,13 +1385,15 @@ change.
 
 ## Rules this reader keeps
 
-1. **Read-only, with one confirmed exception.** Oribi never writes to a leaf,
+1. **Read-only, with two narrow exceptions.** Oribi never writes to a leaf,
    never repairs a stale `_live` link and never replays a journal. Link repair
    belongs to the next launch on that issue. Its only mutation of the registry is
    the operator's confirmed removal of one `_succeeded` index link (`r` in the
-   TUI): it unlinks exactly that entry and alters nothing else. It also writes
-   local reader state outside the registry (the `transitioning...` memory and the
-   usage cache), which touches no leaf and no index.
+   TUI): it unlinks exactly that entry and alters nothing else. Its `answer`
+   command and TUI `a` key make one loopback MCP request to Eland; Eland writes
+   the decision and requeues the ticket, not Oribi. It also writes local reader
+   state outside the registry (the `transitioning...` memory and the usage
+   cache), which touches no leaf and no index.
 2. **No second opinion.** Verdicts, counters and classifications are read, not
    recomputed.
 3. **No silent absence.** A dangling link is reported as a link; an unreadable
