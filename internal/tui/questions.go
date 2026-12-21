@@ -370,7 +370,11 @@ func (m *Model) questionDetailLines(width int, colour bool) []string {
 	add("reason", question.Reason)
 	switch {
 	case question.Answer != "":
-		add("response", "answer: "+question.Answer)
+		label := "answer"
+		if question.Decision == "revise" {
+			label = "revise"
+		}
+		add("response", label+": "+question.Answer)
 	case question.Open || question.Status == "asked" || question.Status == "arbiter":
 		add("response", "not recorded")
 	case question.Decision == "repair" || question.Decision == "disposition":
