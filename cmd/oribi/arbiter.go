@@ -43,24 +43,20 @@ type arbiterRecord struct {
 	inFlight string
 }
 
-// arbiterLines reads the selected step's arbiter directories from the run
-// directory the leaf's storage reference names. It never writes and never
-// derives a decision from the step: an empty or absent directory is no block.
-func arbiterLines(leaf *registry.Leaf, instance render.Instance, limit int) []string {
-	if leaf == nil || strings.TrimSpace(instance.Step) == "" {
-		return nil
+// readArbiterRecords reads one step's arbiter directories. An absent directory
+// is no records, an in-flight directory is reported as in progress, and a
+// directory whose decision cannot be read is reported with its reason.
+func readArbiterRecords(runDir, step string) ([]arbiterRecord, error) {
+	if strings.TrimSpace(runDir) == "" || strings.TrimSpace(step) == "" {
+		return nil, nil
 	}
-	storage, err := leaf.StorageRefs()
-	if err != nil || storage == nil || strings.TrimSpace(storage.RunDir) == "" {
-		return nil
-	}
-	root := filepath.Join(storage.RunDir, "steps", instance.Step, "arbiter")
+	root := filepath.Join(runDir, "steps", step, "arbiter")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return nil, nil
 		}
-		return []string{"arbiter   unreadable: " + err.Error()}
+		return nil, err
 	}
 	records := make([]arbiterRecord, 0, len(entries))
 	for _, entry := range entries {
@@ -86,6 +82,24 @@ func arbiterLines(leaf *registry.Leaf, instance render.Instance, limit int) []st
 			decision.QuestionID = entry.Name()
 		}
 		records = append(records, arbiterRecord{decision: decision, path: decisionPath})
+	}
+	return records, nil
+}
+
+// arbiterLines reads the selected step's arbiter directories from the run
+// directory the leaf's storage reference names. It never writes and never
+// derives a decision from the step: an empty or absent directory is no block.
+func arbiterLines(leaf *registry.Leaf, instance render.Instance, limit int) []string {
+	if leaf == nil || strings.TrimSpace(instance.Step) == "" {
+		return nil
+	}
+	storage, err := leaf.StorageRefs()
+	if err != nil || storage == nil || strings.TrimSpace(storage.RunDir) == "" {
+		return nil
+	}
+	records, err := readArbiterRecords(storage.RunDir, instance.Step)
+	if err != nil {
+		return []string{"arbiter   unreadable: " + err.Error()}
 	}
 	sort.Slice(records, func(left, right int) bool {
 		if records[left].inFlight != "" || records[right].inFlight != "" {

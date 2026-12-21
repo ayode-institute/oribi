@@ -218,6 +218,48 @@ type Show struct {
 	SupervisionSource string `json:"supervisionSource,omitempty"`
 }
 
+// Question is one recorded question, escalation or response. It is a display
+// row: every field comes from a step record or a queue row, and an absent field
+// stays absent.
+type Question struct {
+	Key            string   `json:"key,omitempty"`
+	Issue          string   `json:"issue"`
+	CorrelationID  string   `json:"correlationId,omitempty"`
+	Ticket         uint64   `json:"ticket,omitempty"`
+	Step           string   `json:"step,omitempty"`
+	State          string   `json:"state,omitempty"`
+	Status         string   `json:"status"`
+	At             string   `json:"at,omitempty"`
+	Owner          string   `json:"owner,omitempty"`
+	Question       string   `json:"question,omitempty"`
+	Finding        string   `json:"finding,omitempty"`
+	Decision       string   `json:"decision,omitempty"`
+	Answer         string   `json:"answer,omitempty"`
+	Outcome        string   `json:"outcome,omitempty"`
+	Artifacts      []string `json:"artifacts,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
+	AuthorizedBy   string   `json:"authorizedBy,omitempty"`
+	DecidedAt      string   `json:"decidedAt,omitempty"`
+	Record         string   `json:"record,omitempty"`
+	QuestionRecord string   `json:"questionRecord,omitempty"`
+	ResponseRecord string   `json:"responseRecord,omitempty"`
+	DecisionRef    string   `json:"decisionRef,omitempty"`
+	DecisionFile   string   `json:"decisionFile,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Open           bool     `json:"open"`
+	Answerable     bool     `json:"answerable"`
+}
+
+// Questions is the document `oribi questions` prints.
+type Questions struct {
+	Root     string     `json:"root"`
+	ReadAt   string     `json:"readAt"`
+	Count    int        `json:"count"`
+	Open     int        `json:"open"`
+	Answered int        `json:"answered"`
+	Rows     []Question `json:"rows"`
+}
+
 // Interventions is the document `oribi interventions` prints.
 type Interventions struct {
 	Root     string                    `json:"root"`
@@ -977,6 +1019,80 @@ func WriteShow(w io.Writer, document Show) {
 	default:
 		fmt.Fprintln(w, "tried  not recorded — this leaf has no @interventions collection")
 	}
+}
+
+// WriteQuestions prints every recorded question, escalation and response.
+func WriteQuestions(w io.Writer, document Questions) {
+	fmt.Fprintf(w, "root %s at %s — %d question(s), %d open, %d answered\n",
+		document.Root, document.ReadAt, document.Count, document.Open, document.Answered)
+	if len(document.Rows) == 0 {
+		fmt.Fprintln(w, "no questions recorded for the live rows")
+		return
+	}
+	for index, row := range document.Rows {
+		if index > 0 {
+			fmt.Fprintln(w)
+		}
+		header := row.Status
+		if header == "" {
+			header = "recorded"
+		}
+		parts := []string{row.Issue}
+		if row.Ticket > 0 {
+			parts = append(parts, fmt.Sprintf("ticket %d", row.Ticket))
+		}
+		if row.Step != "" {
+			parts = append(parts, "step "+row.Step)
+		}
+		if row.State != "" && row.State != row.Step {
+			parts = append(parts, "state "+row.State)
+		}
+		if row.At != "" {
+			parts = append(parts, "at "+row.At)
+		}
+		if row.Owner != "" {
+			parts = append(parts, "owner "+row.Owner)
+		}
+		fmt.Fprintf(w, "%-9s %s\n", header, strings.Join(parts, " · "))
+		writeQuestionField(w, "question", row.Question)
+		writeQuestionField(w, "finding", row.Finding)
+		writeQuestionField(w, "decision", row.Decision)
+		writeQuestionField(w, "reason", row.Reason)
+		switch {
+		case row.Answer != "":
+			label := "answer"
+			if row.Decision == "revise" {
+				label = "revise"
+			}
+			writeQuestionField(w, "response", label+": "+row.Answer)
+		case row.Open || row.Status == "asked" || row.Status == "arbiter":
+			writeQuestionField(w, "response", "not recorded")
+		case row.Decision == "repair" || row.Decision == "disposition":
+			writeQuestionField(w, "response", row.Decision+": "+row.Reason)
+		}
+		if len(row.Artifacts) > 0 {
+			writeQuestionField(w, "artifacts", strings.Join(row.Artifacts, ", "))
+		}
+		writeQuestionField(w, "outcome", row.Outcome)
+		writeQuestionField(w, "authorized", row.AuthorizedBy)
+		writeQuestionField(w, "decided", row.DecidedAt)
+		if row.QuestionRecord == "" && row.ResponseRecord == "" && row.DecisionRef == "" && row.DecisionFile == "" {
+			writeQuestionField(w, "record", row.Record)
+		} else {
+			writeQuestionField(w, "questionRecord", row.QuestionRecord)
+			writeQuestionField(w, "escalation", row.DecisionRef)
+			writeQuestionField(w, "responseRecord", row.ResponseRecord)
+			writeQuestionField(w, "decisionFile", row.DecisionFile)
+		}
+		writeQuestionField(w, "error", row.Error)
+	}
+}
+
+func writeQuestionField(w io.Writer, name, value string) {
+	if strings.TrimSpace(value) == "" {
+		return
+	}
+	fmt.Fprintf(w, "          %-9s %s\n", name, value)
 }
 
 // WriteInterventions prints every attempt to correct a step.

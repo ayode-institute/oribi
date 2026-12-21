@@ -438,6 +438,40 @@ collection prints the sentence that goes with it — *nothing tried to help* —
 rather than an empty table, because that is the answer to the only question the
 collection exists to answer.
 
+### `oribi questions` — escalations, questions and responses
+
+```sh
+oribi questions --root /srv/registry
+oribi questions --root ~/eland/registry --storage-root ~/eland --json
+```
+
+The command lists every question it can reach from the live rows. The queue row
+supplies the ticket and its open or answered state; the current run's step
+records supply the question, the arbiter decision and the response. One
+correlation is one row, so a queue escalation and the matching `question.json`
+and `escalation.json` are not repeated.
+
+```text
+root /srv/registry at 2026-12-21T22:18:08Z — 2 question(s), 2 open, 0 answered
+open      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 2026-12-21T21:54:32Z · owner human:operator
+          question  The accepted plan requires ...
+          finding   no arbiter is configured for this route; owned by human:operator
+          decision  escalate
+          reason    no arbiter is configured for this route
+          response  not recorded
+          questionRecord /srv/runs/.../steps/feature-reviewed-1/question.json
+          escalation     /srv/runs/.../steps/feature-reviewed-1/escalation.json
+```
+
+A human response is read from the queue's `decisionFile`; an arbiter response is
+read from `query.response.json` and its `decision.json`. A record that cannot be
+decoded is printed as `unreadable` with its reason, never skipped. `--json`
+prints the same rows as a document.
+
+The list covers the live rows and their current run. A past run that the queue
+no longer names is not walked; its step records remain under its run directory,
+and `oribi show` still reads the current step's escalation and arbiter decisions.
+
 ### `oribi answer` — answer a suspended escalation
 
 ```sh
@@ -482,20 +516,24 @@ row keeps that path as `decisionFile` and passes it to Hartebeest on resume.
 
 Oribi surfaces these where it reads them:
 
-- the live board marks a suspended job `⚠`, and its **selected details** state
+- `oribi questions` is the list: one row per correlation, with the question,
+  decision, response and record paths;
+- the interactive board opens the same list with `e`: `↑`/`↓` move, `Enter`
+  selects the issue, and `a` answers an open escalation;
+- a suspended job is `⚠` on the live board, and its **selected details** state
   the queue ticket, the suspension, the question and finding, the `decisionRef`,
-  and the escalation correlation and owner; `a` opens the answer prompt;
+  and the escalation correlation and owner; `a` opens the answer prompt there
+  too;
 - `oribi show --issue …` prints the escalation block and, for the job's current
   step, each arbiter decision with its question id, decision, answer and record
   path;
 - `oribi live --json` carries the queue suspension and `decisionRef` under
   `pendingLease`, so a script can list every suspended question across issues.
 
-There is no single cross-issue question list in Oribi today. `@interventions`
-is the help record — nudges, steers, wakes and lifecycle actions — not the
-question record. A past step's `question.json`, `query.response.json` and
-`escalation.json` remain in its run directory; the record pane adds arbiter
-decisions only for the job's current step.
+`@interventions` is the help record — nudges, steers, wakes and lifecycle
+actions — not the question record. A past run the queue no longer names is not
+walked by `oribi questions`; its `question.json`, `query.response.json` and
+`escalation.json` remain in its run directory.
 
 ### `oribi verify` — the writer invariants
 
@@ -607,7 +645,7 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
                                                                        |                                            |                                           
                                                                        |                                            |                                           
                                                                        |                                            |                                           
-·=no sample · [brackets]=selection | ↑/↓ move · PgUp/PgDn page · Home/End ends · ←/→ log at top · Tab→selection · r refresh · q quit                            
+·=no sample · [brackets]=selection | ↑/↓ · PgUp/Dn page · Home/End · ←/→ log · Tab→selection · e)questions · R refresh · q quit
 ```
 
 | Row | Left column | Centre column | Right column |
@@ -621,8 +659,12 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
 | 9 … | one line per live or finished instance, with its status glyph | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
+While the **questions list** is open (`e`), row 8's three headings become one
+`ESCALATIONS / QUESTIONS` bar, and the body becomes the list and the selected
+question's full detail. The header band itself does not change.
+
 The last row is the **control legend**, and it follows the cursor: every pane
-names `↑/↓ move` and `PgUp/PgDn page`, while `←/→ log` is named in the log
+names `↑/↓` and `PgUp/Dn page`, while `←/→ log` is named in the log
 strip and the collection strip row, `f)ollow` only in the records and log
 panes, and the `Tab` direction names the pane it reaches. The two non-key
 legends — the no-sample mark and the selection brackets — stay wherever the
@@ -874,6 +916,7 @@ keeps its previous value until a real interval has passed.
 | `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
+| `e` | open the **questions** list: every escalation, question and response the live rows record; `↑`/`↓` move, `Enter` selects the issue, `a` answers an open escalation, and `Esc` closes the list |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 

@@ -39,6 +39,10 @@ type Logs func(key, collection string) []string
 // Stats reads one past instance's measured metrics for the selected history row.
 type Stats func(key, instance string) HistoryStat
 
+// Questions reads the escalations, questions and responses the live rows and
+// their current runs record.
+type Questions func() []Question
+
 // Journal reads the raw journal entry for one tool call: the arguments the
 // telemetry measured but does not carry.
 type Journal func(key, instance, callID string) []string
@@ -55,7 +59,7 @@ type Details func(key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, questions Questions, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -118,7 +122,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		fetching = true
 		go func() {
 			rows, readAt, failure := refresh()
-			snapshots <- snapshotMsg{rows: rows, readAt: readAt, failure: failure}
+			var prompts []Question
+			if questions != nil {
+				prompts = questions()
+			}
+			snapshots <- snapshotMsg{rows: rows, readAt: readAt, failure: failure, questions: prompts}
 		}()
 	}
 	// wantRecord asks for the selected job's records and paints the best answer
@@ -266,6 +274,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		case msg := <-snapshots:
 			fetching = false
 			model.Rows, model.ReadAt, model.Err = msg.rows, msg.readAt, msg.failure
+			if msg.failure == "" {
+				model.Questions = msg.questions
+				model.clampQuestionCursor()
+				model.ensureQuestionVisible()
+			}
 			// A running history block must learn when its instance stops, or its
 			// wall would keep counting past the stop. Re-read that one stat; a
 			// read already in flight is not duplicated.
@@ -425,9 +438,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 
 // snapshotMsg is one completed registry read.
 type snapshotMsg struct {
-	rows    []Row
-	readAt  time.Time
-	failure string
+	rows      []Row
+	readAt    time.Time
+	failure   string
+	questions []Question
 }
 
 // logMsg is one completed log read.
@@ -493,6 +507,13 @@ func (m *Model) key(pressed string) bool {
 			m.RemovePrompt = ""
 			m.RemoveNotice = "remove cancelled"
 		}
+		return true
+	}
+	if m.QuestionsOpen {
+		return m.questionsKey(pressed)
+	}
+	if pressed == "escalations" {
+		m.toggleQuestions()
 		return true
 	}
 	if m.RemoveNotice != "" && pressed != "refresh" {
@@ -856,6 +877,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "refresh"
 		case 'a', 'A':
 			output <- "answer"
+		case 'e', 'E':
+			output <- "escalations"
 		case 'y', 'Y':
 			output <- "yes"
 		case 'n', 'N':
