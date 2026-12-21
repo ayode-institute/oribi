@@ -12,37 +12,52 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/records"
 	"github.com/ayode-institute/oribi/internal/render"
 )
 
-// The workflow corpus is the reader contract in bytes: every canonical state,
-// every legacy token, the lease attributes, the needs-human question, both
-// abandonment authority cases, and one unknown value.
+// The workflow corpus is the version-2 read contract in bytes: a running work
+// state, suspended work and holding states, a question suspended in a terminal
+// state, both terminal outcomes, and one refusal per closed-schema rule.
 func TestWorkflowCorpus(t *testing.T) {
 	dir := filepath.Join("testdata", "workflow")
-	for name, tc := range map[string]struct {
-		state     records.WorkflowState
-		legacy    string
-		authority string
+	at, err := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		status  records.Status
+		state   string
+		kind    records.StateKind
+		outcome records.TerminalOutcome
+		display string
 	}{
-		"canonical-queued.json":                 {state: records.WorkflowQueued},
-		"canonical-active.json":                 {state: records.WorkflowActive},
-		"canonical-waiting-for-lease.json":      {state: records.WorkflowWaitingForLease},
-		"canonical-waiting-for-dependency.json": {state: records.WorkflowWaitingForDependency},
-		"canonical-needs-human.json":            {state: records.WorkflowNeedsHuman},
-		"canonical-failed.json":                 {state: records.WorkflowFailed},
-		"canonical-completed.json":              {state: records.WorkflowCompleted},
-		"canonical-abandoned-authorized.json":   {state: records.WorkflowAbandoned},
-		"canonical-abandoned-unauthorized.json": {state: records.WorkflowAbandoned, authority: "abandonedBy"},
-		"legacy-pending.json":                   {state: records.WorkflowQueued, legacy: "pending"},
-		"legacy-starting.json":                  {state: records.WorkflowActive, legacy: "starting"},
-		"legacy-running.json":                   {state: records.WorkflowActive, legacy: "running"},
-		"legacy-lease-pending.json":             {state: records.WorkflowWaitingForLease, legacy: "lease-pending"},
-		"legacy-lease-pending-space.json":       {state: records.WorkflowWaitingForLease, legacy: "lease pending"},
-		"legacy-done.json":                      {state: records.WorkflowCompleted, legacy: "done"},
-		"legacy-cancelled.json":                 {state: records.WorkflowAbandoned, legacy: "cancelled"},
+		"canonical-running-work.json": {
+			status: records.StatusRunning, state: "implemented", kind: records.StateKindWork,
+			display: "implemented",
+		},
+		"canonical-suspended-work.json": {
+			status: records.StatusSuspended, state: "implemented", kind: records.StateKindWork,
+			display: "suspended 36h",
+		},
+		"canonical-suspended-holding.json": {
+			status: records.StatusSuspended, state: "disposition", kind: records.StateKindHolding,
+			display: "suspended 48h · holding: disposition",
+		},
+		"canonical-suspended-terminal-state.json": {
+			status: records.StatusSuspended, state: "closed", kind: records.StateKindTerminal,
+			display: "suspended 10h",
+		},
+		"canonical-terminal-delivered.json": {
+			status: records.StatusTerminal, state: "closed", kind: records.StateKindTerminal,
+			outcome: records.TerminalDelivered, display: "closed delivered",
+		},
+		"canonical-terminal-authorized.json": {
+			status: records.StatusTerminal, state: "closed", kind: records.StateKindTerminal,
+			outcome: records.TerminalSuperseded, display: "closed superseded",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join(dir, name))
@@ -53,13 +68,16 @@ func TestWorkflowCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if row.State != tc.state || row.LegacyState != tc.legacy {
-				t.Fatalf("row = %+v, want %s legacy=%q", row, tc.state, tc.legacy)
+			if row.Status != want.status || row.State != want.state || row.StateKind != want.kind {
+				t.Fatalf("row = %+v, want status=%s state=%s kind=%s", row, want.status, want.state, want.kind)
 			}
-			if tc.authority != "" && !strings.Contains(row.AuthorityError, tc.authority) {
-				t.Fatalf("authority = %q, want %q", row.AuthorityError, tc.authority)
+			if want.outcome != "" && (row.Terminal == nil || row.Terminal.Outcome != want.outcome) {
+				t.Fatalf("terminal = %+v, want outcome %s", row.Terminal, want.outcome)
 			}
-			// Every canonical state round-trips through the writer's own encoding.
+			if got := render.DisplayWorkflow(&row, at); got != want.display {
+				t.Fatalf("display = %q, want %q", got, want.display)
+			}
+			// Every accepted row round-trips through the writer's own encoding.
 			encoded, err := json.Marshal(row)
 			if err != nil {
 				t.Fatal(err)
@@ -68,49 +86,19 @@ func TestWorkflowCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("round trip: %v", err)
 			}
-			if again.State != row.State || again.DependsOn != row.DependsOn ||
-				again.WakeWhen != row.WakeWhen || again.ParkedAt != row.ParkedAt {
+			if again.Status != row.Status || again.State != row.State ||
+				again.StateKind != row.StateKind {
 				t.Fatalf("round trip = %+v, want %+v", again, row)
 			}
 		})
 	}
-	if _, err := records.DecodeWorkflow([]byte(`{"v":1,"run":"r","state":"paused"}`)); err == nil {
-		t.Fatal("the unknown fixture must be refused")
-	}
 }
 
-func TestWorkflowCorpusAttributes(t *testing.T) {
-	waiting, err := os.ReadFile(filepath.Join("testdata", "workflow", "canonical-waiting-for-lease.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	row, err := records.DecodeWorkflow(waiting)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"build:global", "stack:development/x/blue"} {
-		if !containsWorkflow(row.PendingLease, want) {
-			t.Fatalf("pending lease = %v, want %q", row.PendingLease, want)
-		}
-	}
-	if row.HeldBy != "hartebeest:owner/project#9" || row.ExpiresAt == "" || row.RetryCount != 3 {
-		t.Fatalf("attributes = %+v", row)
-	}
-	needs, err := os.ReadFile(filepath.Join("testdata", "workflow", "canonical-needs-human.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	row, err = records.DecodeWorkflow(needs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.Question == "" || row.Finding == "" || row.Gate != "api-check" || row.GateResult != "failed" {
-		t.Fatalf("needs-human = %+v", row)
-	}
-}
-
-func TestWorkflowCorpusDependencyAttributes(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("testdata", "workflow", "canonical-waiting-for-dependency.json"))
+// The suspended terminal-state fixture is the model detail that a refused
+// question suspends the current state without making it terminal. The terminal
+// object is absent and the display must say suspended.
+func TestSuspendedTerminalStateIsNotTerminal(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "workflow", "canonical-suspended-terminal-state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,30 +106,87 @@ func TestWorkflowCorpusDependencyAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.DependsOn != "owner/project#42" || row.WakeWhen != "completed" || row.ParkedAt == "" {
-		t.Fatalf("dependency attributes = %+v", row)
+	if row.Terminal != nil {
+		t.Fatalf("a suspended row carries a terminal: %+v", row.Terminal)
 	}
-	lines := strings.Join(render.WorkflowLines(&row), "\n")
-	for _, want := range []string{
-		"parked on owner/project#42", "wake when completed", "parked at ",
-	} {
-		if !strings.Contains(lines, want) {
-			t.Fatalf("lines = %q, want %q", lines, want)
-		}
-	}
-	summary := render.WorkflowSummary(&row)
-	for _, want := range []string{"waiting for dependency", "parked on owner/project#42", "wake when completed"} {
-		if !strings.Contains(summary, want) {
-			t.Fatalf("summary = %q, want %q", summary, want)
-		}
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if got := render.DisplayWorkflow(&row, at); !strings.HasPrefix(got, "suspended") {
+		t.Fatalf("display = %q, want suspended despite stateKind terminal", got)
 	}
 }
 
-func containsWorkflow(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
+// A missing suspension timestamp is refused by the decoder. The display has no
+// age to state and would say only "suspended"; refusing keeps every accepted
+// row displayable and keeps the two behaviours from diverging.
+func TestWorkflowCorpusRefusesAMissingSuspensionTimestamp(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "workflow", "missing-suspension-since.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
+	if _, err := records.DecodeWorkflow(body); err == nil || !strings.Contains(err.Error(), "since") {
+		t.Fatalf("err = %v, want a missing-since refusal", err)
+	}
+	// The display's last line of defense states no invented age.
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	workflow := &records.Workflow{
+		Status:     records.StatusSuspended,
+		Suspension: &records.Suspension{Reason: records.ReasonQuestion},
+	}
+	if got := render.DisplayWorkflow(workflow, at); got != "suspended" {
+		t.Fatalf("display = %q, want suspended alone", got)
+	}
+}
+
+func TestWorkflowCorpusRefusals(t *testing.T) {
+	for name, want := range map[string]string{
+		"unknown-field.json":      "legacyState",
+		"unknown-state-kind.json": "stateKind",
+		"unknown-status.json":     "status",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("testdata", "workflow", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := records.DecodeWorkflow(body); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want a refusal naming %q", err, want)
+			}
+		})
+	}
+}
+
+// The queue corpus uses the same version-2 execution model: a suspended lease
+// wait and an authorised terminal cancellation.
+func TestQueueCorpus(t *testing.T) {
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	leaseBody, err := os.ReadFile(filepath.Join("testdata", "workflow", "queue-suspended-lease.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := records.DecodePendingLease(leaseBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.Status != records.StatusSuspended || lease.Suspension == nil ||
+		lease.Suspension.Reason != records.ReasonLease || lease.Suspension.Lease == nil ||
+		lease.Suspension.Lease.HeldBy == "" {
+		t.Fatalf("lease = %+v", lease)
+	}
+	if got := render.QueueSummary(&lease, at); !strings.Contains(got, "suspended 28h 30m") {
+		t.Fatalf("summary = %q, want the elapsed suspension", got)
+	}
+
+	terminalBody, err := os.ReadFile(filepath.Join("testdata", "workflow", "queue-terminal-authorized.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := records.DecodePendingLease(terminalBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal.Status != records.StatusTerminal || terminal.Active() ||
+		terminal.Terminal == nil || terminal.Terminal.Delivered ||
+		terminal.Terminal.Outcome != records.TerminalCancelled {
+		t.Fatalf("terminal = %+v", terminal)
+	}
 }

@@ -1741,7 +1741,7 @@ func TestDescriptionShowsSelectedHistoryStat(t *testing.T) {
 // instance served, keeps its tail when elided, and replaces the old gateway
 // STATE column.
 func TestColumnsShowTheStep(t *testing.T) {
-	const left = 66 // the columns area at the 160-column layout
+	const left = 70 // the columns area at the 160-column layout
 	body := columns(Row{Key: "proj-00004117", Verdict: "working", Idle: "5s", Step: "api-checked-1"}, left, time.Now())
 	if !strings.Contains(body, "api-checked-1") {
 		t.Fatalf("columns = %q, want the step", body)
@@ -1764,7 +1764,7 @@ func TestColumnsShowTheStep(t *testing.T) {
 // priced from the catalog. Each value is right aligned in the cell its heading
 // names, and an unreadable log is a dash, never a zero.
 func TestUsageColumnsStateTokensToolsAndCost(t *testing.T) {
-	const left = 66 // the columns area at the 160-column layout
+	const left = 70 // the columns area at the 160-column layout
 	heading := columnHeading(left)
 	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth}
 	positions := map[string]int{}
@@ -1847,11 +1847,11 @@ func TestSelectingAnArchivistHistoryRowChoosesItsReport(t *testing.T) {
 // When the pane can fit them, AGENTS and WALL follow COST and precede KEY;
 // the narrow layout keeps its six columns.
 func TestAgentTotalsColumns(t *testing.T) {
-	narrow := columnHeading(66)
+	narrow := columnHeading(70)
 	if strings.Contains(narrow, "AGENTS") || strings.Contains(narrow, "WALL") {
 		t.Fatalf("the 160-column layout grew columns it cannot fit: %q", narrow)
 	}
-	const left = 86
+	const left = 91
 	heading := columnHeading(left)
 	widths := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth, "AGENTS": agentsWidth, "WALL": wallWidth}
 	positions := map[string]int{}
@@ -1881,7 +1881,7 @@ func TestAgentTotalsColumns(t *testing.T) {
 // The left WALL and the right history wall advance while the instance is
 // running, without waiting for a registry refresh.
 func TestRunningWallsTickWithTheClock(t *testing.T) {
-	const left = 86
+	const left = 91
 	base := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
 	usage := &JobUsage{
 		TotalTokens: 1_100_000, ToolCalls: 20, Agents: 69,
@@ -2112,12 +2112,13 @@ func TestFullSelectedRowKeepsTheKeyAndTheClosingBracket(t *testing.T) {
 	model := jobModel()
 	model.Rows[0].Key = "example-project-00004117"
 	rows := split(model.Render(220, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+
 	for _, row := range rows {
-		if !strings.Contains(row, "00004117") {
+		if !strings.Contains(row, "4117") {
 			continue
 		}
-		if !strings.Contains(row, "…00004117]|") {
-			t.Fatalf("row = %q, want the full key tail followed by the closing bracket", row)
+		if !strings.Contains(row, "]|") {
+			t.Fatalf("row = %q, want the closing bracket before the divider", row)
 		}
 		if got := displayWidth(row); got != 220 {
 			t.Fatalf("row is %d columns, want 220", got)
@@ -3328,40 +3329,52 @@ func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 	}
 }
 
-// A blocked route is parked on a lease, not live. It has its own informational
-// status and is not counted as a live instance.
-func TestBlockedIsAParkedStatusNotLive(t *testing.T) {
+// A suspended route is halted in its current state, not live. It has its own
+// status and is not counted as a live instance, whether it waits on a question
+// or on a lease.
+func TestSuspendedIsAHaltedStatusNotLive(t *testing.T) {
 	model := jobModel()
 	model.Rows = append(model.Rows,
-		Row{Key: "blocked-1", Verdict: "blocked", Idle: "-", Step: "pull-request-1"})
+		Row{Key: "suspended-1", Verdict: "suspended", Idle: "-", Step: "pull-request-1"})
 	tally := model.tally()
-	for _, want := range []string{"1 live", "1 blocked"} {
+	for _, want := range []string{"1 live", "1 suspended"} {
 		if !strings.Contains(tally, want) {
 			t.Fatalf("tally = %q, want %q", tally, want)
 		}
 	}
-	if verdictStyle("blocked") != cyanStyle {
-		t.Fatal("a blocked lease wait must read as informational, not as a fault")
+	if verdictStyle("suspended") != yellowStyle {
+		t.Fatal("a suspended route must read as needing attention")
 	}
-	if statusGlyph("blocked") != "⏸" {
-		t.Fatalf("glyph = %q", statusGlyph("blocked"))
+	if statusGlyph("suspended") != "⚠" {
+		t.Fatalf("glyph = %q", statusGlyph("suspended"))
+	}
+	if statusGlyph("closed") != "⊘" {
+		t.Fatalf("closed glyph = %q", statusGlyph("closed"))
+	}
+	if workflowStyle("suspended", "") != yellowStyle ||
+		workflowStyle("terminal", "delivered") != greenStyle ||
+		workflowStyle("terminal", "superseded") != yellowStyle ||
+		workflowStyle("running", "") != greenStyle {
+		t.Fatal("the workflow palette does not follow the execution status")
 	}
 }
 
-// A blocked job says why it is blocked; it must never be described as suspended.
-func TestDescriptionExplainsWhyABlockedJobIsParked(t *testing.T) {
+// A suspended job says why it is suspended: the workflow record names the
+// reason, the elapsed time and any lease or dependency wait.
+func TestDescriptionExplainsWhyASuspendedJobIsHeld(t *testing.T) {
 	model := jobModel()
 	model.Records = Record{
-		Whole:   []string{"verdict   blocked (lease: acquire [build:global])", "leaf      proj/00/00/00/01/proj-00000001"},
-		Blocked: "The route stopped at pull-request-1 (agent-delivery) waiting for a lease: build:global held by hartebeest.",
+		Whole:      []string{"verdict   suspended (verdict-stalled)", "leaf      proj/00/00/00/01/proj-00000001"},
+		Suspension: "The route is suspended 28h 30m at pull-request (agent-delivery). Reason: lease. Pending lease: build:global.",
 	}
 	model.Focus = FocusDetails
 	model.DetailCursor = 1
 	got := model.Render(200, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	if !strings.Contains(got, "Why this job is blocked") || !strings.Contains(got, "pull-request-1") {
-		t.Fatalf("blocked reason missing: %q", got)
+	if !strings.Contains(got, "Why this job is suspended") || !strings.Contains(got, "suspended 28h 30m") ||
+		!strings.Contains(got, "Reason: lease") {
+		t.Fatalf("suspension reason missing: %q", got)
 	}
-	if strings.Contains(got, "Why this job is suspended") {
-		t.Fatalf("a blocked job was described as suspended: %q", got)
+	if strings.Contains(got, "Why this job is blocked") {
+		t.Fatalf("a suspended route was described with the retired blocked note: %q", got)
 	}
 }

@@ -1156,8 +1156,8 @@ func TestCurrentAttemptIsSeparateFromTheLastStep(t *testing.T) {
 	if attempt == nil {
 		t.Fatal("the corpus leaf has no current-attempt row")
 	}
-	if attempt.Ticket != 78 || attempt.Kind != "author" || attempt.State != records.PendingLeaseActive ||
-		attempt.Phase != "running" {
+	if attempt.Ticket != 78 || attempt.Kind != "author" || attempt.Status != records.StatusRunning ||
+		attempt.State != "implemented" {
 		t.Fatalf("attempt = %+v", attempt)
 	}
 	route, err := leaf.LastRouteState()

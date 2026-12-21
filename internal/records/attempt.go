@@ -19,30 +19,29 @@ import (
 // the last completed step, and a reader shows the attempt beside it rather than
 // letting the previous attempt's terminal record mask a new ticket.
 type Attempt struct {
-	Version     int               `json:"version"`
-	Issue       string            `json:"issue"`
-	Ticket      uint64            `json:"ticket"`
-	Kind        string            `json:"kind"`
-	State       PendingLeaseState `json:"state"`
-	Phase       string            `json:"phase,omitempty"`
-	RequestedAt string            `json:"requestedAt"`
-	TS          string            `json:"ts"`
-	// AuthorityError is a reader annotation, never written. The projection is
-	// deliberately small and carries no abandonedBy, so an abandoned attempt is
-	// shown with a pointer to the admission row that recorded the decision.
-	AuthorityError string `json:"-"`
+	Version     int                 `json:"version"`
+	Issue       string              `json:"issue"`
+	Ticket      uint64              `json:"ticket"`
+	Kind        string              `json:"kind"`
+	State       string              `json:"state,omitempty"`
+	StateKind   StateKind           `json:"stateKind,omitempty"`
+	Status      Status              `json:"status"`
+	Suspension  *Suspension         `json:"suspension,omitempty"`
+	Terminal    *TerminalCompletion `json:"terminal,omitempty"`
+	RequestedAt string              `json:"requestedAt"`
+	TS          string              `json:"ts"`
 }
 
-// DecodeAttempt decodes one current-attempt row. The projection is written by
-// Eland in canonical states only; a legacy token or an unknown value is
-// refused rather than mapped, because a new record has no legacy history.
+// DecodeAttempt decodes one version-2 current-attempt row. An unknown field,
+// version, status, state kind, suspension reason or terminal outcome is refused;
+// the projection has no legacy history to map.
 func DecodeAttempt(raw []byte) (Attempt, error) {
 	var row Attempt
-	if err := strict(raw, &row); err != nil {
+	if err := strictFields(raw, &row); err != nil {
 		return Attempt{}, fmt.Errorf("decode @attempts: %w", err)
 	}
-	if row.Version != 1 {
-		return Attempt{}, fmt.Errorf("decode @attempts: version %d is not 1", row.Version)
+	if row.Version != 2 {
+		return Attempt{}, fmt.Errorf("decode @attempts: version %d is not 2", row.Version)
 	}
 	if row.Ticket == 0 {
 		return Attempt{}, fmt.Errorf("decode @attempts: ticket is absent")
@@ -53,22 +52,17 @@ func DecodeAttempt(raw []byte) (Attempt, error) {
 	if strings.TrimSpace(row.Kind) == "" {
 		return Attempt{}, fmt.Errorf("decode @attempts: kind is absent")
 	}
-	state, legacy, _, err := CanonicalPendingLeaseState(string(row.State))
-	if err != nil {
+	if !row.Status.Known() {
+		return Attempt{}, fmt.Errorf("decode @attempts: status %q is not queued, running, suspended or terminal", row.Status)
+	}
+	if err := validateQueuedExecution(row.Status, row.State, row.StateKind, row.Suspension, row.Terminal); err != nil {
 		return Attempt{}, fmt.Errorf("decode @attempts: %w", err)
 	}
-	if legacy {
-		return Attempt{}, fmt.Errorf("decode @attempts: state %q is a legacy token; the projection writes canonical states only", row.State)
-	}
-	row.State = state
 	if err := validateAttemptInstant("requestedAt", row.RequestedAt); err != nil {
 		return Attempt{}, err
 	}
 	if err := validateAttemptInstant("ts", row.TS); err != nil {
 		return Attempt{}, err
-	}
-	if row.State == PendingLeaseAbandoned {
-		row.AuthorityError = "the @attempts projection carries no abandonedBy; read the admission row for the decision"
 	}
 	return row, nil
 }

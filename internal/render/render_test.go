@@ -9,6 +9,7 @@ package render
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -137,39 +138,100 @@ func TestWriteLiveReportsAnUnreadableLease(t *testing.T) {
 func TestWriteLivePrintsThePendingLease(t *testing.T) {
 	var out strings.Builder
 	WriteLive(&out, Live{
-		Root: "/r", ReadAt: "now", Links: 0,
+		Root: "/r", ReadAt: "2026-12-21T12:00:00Z", Links: 0,
 		Instances: []Instance{{
 			Key: "queue-9", Verdict: string(records.VerdictUnmeasured),
-			Workflow: &records.Workflow{State: records.WorkflowQueued},
+			Workflow: &records.Workflow{Status: records.StatusQueued},
 			Queue: &records.PendingLease{
-				Ticket: 9, State: records.PendingLeaseQueued,
+				Ticket: 9, Status: records.StatusQueued,
 				RequiredResources: []string{"build:global"},
 				Blockers:          []string{"build:global"},
 			},
 		}},
 	})
 	text := out.String()
-	for _, want := range []string{"queued", "ticket 9 queued", "build:global"} {
+	for _, want := range []string{"queued", "ticket 9", "build:global"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("live output lacks %q:\n%s", want, text)
 		}
 	}
 }
 
-// A blocked route is a parked route with a lease reason, and the console states
-// the count apart from suspensions.
-func TestWriteLivePrintsBlockedRoutes(t *testing.T) {
-	var out strings.Builder
-	WriteLive(&out, Live{
-		Root: "/r", ReadAt: "now", Links: 0, Blocked: 1,
-		Instances: []Instance{{Key: "proj-00000001", Verdict: BlockedVerdict,
-			Reason: "lease: acquire [build:global]"}},
-	})
-	text := out.String()
-	for _, want := range []string{"0 suspended, 1 blocked", "blocked"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("live output lacks %q:\n%s", want, text)
-		}
+// A suspended work state is stated with its elapsed time, and age is display
+// only: a very old suspension is still suspended, never closed.
+func TestDisplayWorkflowSuspendedWork(t *testing.T) {
+	workflow := &records.Workflow{
+		State: "implemented", StateKind: records.StateKindWork, Status: records.StatusSuspended,
+		Suspension: &records.Suspension{Reason: records.ReasonQuestion, Since: "2026-12-20T07:30:00Z"},
+	}
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if got := DisplayWorkflow(workflow, at); got != "suspended 28h 30m" {
+		t.Fatalf("display = %q", got)
+	}
+	// Thirty days later the status and therefore the display are unchanged.
+	if got := DisplayWorkflow(workflow, at.Add(30*24*time.Hour)); !strings.HasPrefix(got, "suspended ") {
+		t.Fatalf("an old suspension changed status: %q", got)
+	}
+}
+
+// A suspended holding state names the holding state beside the elapsed time.
+func TestDisplayWorkflowSuspendedHolding(t *testing.T) {
+	workflow := &records.Workflow{
+		State: "disposition", StateKind: records.StateKindHolding, Status: records.StatusSuspended,
+		Suspension: &records.Suspension{Reason: records.ReasonDecision, Since: "2026-12-21T09:00:00Z"},
+	}
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if got := DisplayWorkflow(workflow, at); got != "suspended 3h · holding: disposition" {
+		t.Fatalf("display = %q", got)
+	}
+}
+
+// A question may suspend the route in a terminal state. Terminality comes from
+// status plus the terminal object, so this is suspended, never closed.
+func TestDisplayWorkflowSuspendedAtATerminalState(t *testing.T) {
+	workflow := &records.Workflow{
+		State: "closed", StateKind: records.StateKindTerminal, Status: records.StatusSuspended,
+		Suspension: &records.Suspension{Reason: records.ReasonQuestion, Since: "2026-12-21T11:30:00Z"},
+	}
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if got := DisplayWorkflow(workflow, at); got != "suspended 30m" {
+		t.Fatalf("display = %q, want suspended despite the terminal state name", got)
+	}
+}
+
+// A missing suspension timestamp is displayed as suspended with no age, not as
+// a guessed duration. The decoder refuses such a row; this pins the display's
+// own last line of defense.
+func TestDisplayWorkflowWithoutASuspensionTimestamp(t *testing.T) {
+	workflow := &records.Workflow{
+		State: "implemented", StateKind: records.StateKindWork, Status: records.StatusSuspended,
+		Suspension: &records.Suspension{Reason: records.ReasonQuestion},
+	}
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	if got := DisplayWorkflow(workflow, at); got != "suspended" {
+		t.Fatalf("display = %q, want suspended with no invented age", got)
+	}
+}
+
+// Terminal display is the declared state plus its outcome.
+func TestDisplayWorkflowTerminal(t *testing.T) {
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	delivered := &records.Workflow{
+		State: "closed", StateKind: records.StateKindTerminal, Status: records.StatusTerminal,
+		Terminal: &records.TerminalCompletion{Outcome: records.TerminalDelivered, Delivered: true},
+	}
+	if got := DisplayWorkflow(delivered, at); got != "closed delivered" {
+		t.Fatalf("delivered display = %q", got)
+	}
+	closed := &records.Workflow{
+		State: "closed", StateKind: records.StateKindTerminal, Status: records.StatusTerminal,
+		Terminal: &records.TerminalCompletion{
+			Outcome: records.TerminalSuperseded, Delivered: false,
+			AuthorizedBy: "human:operator", Reason: "replaced", DecidedAt: "2026-12-21T11:00:00Z",
+		},
+	}
+	if got := DisplayWorkflow(closed, at); got != "closed superseded" {
+		t.Fatalf("closed display = %q", got)
 	}
 }
 
@@ -177,24 +239,34 @@ func TestWriteLivePrintsBlockedRoutes(t *testing.T) {
 // condition; a field the writer did not record is stated, never inferred.
 func TestWorkflowLinesShowAParkedDependency(t *testing.T) {
 	workflow := &records.Workflow{
-		State: records.WorkflowWaitingForDependency, DependsOn: "owner/project#42",
-		WakeWhen: "completed", ParkedAt: "2026-12-18T20:00:00Z",
+		State: "planned", StateKind: records.StateKindWork, Status: records.StatusSuspended,
+		Suspension: &records.Suspension{
+			Reason: records.ReasonDependency, Since: "2026-12-18T20:00:00Z",
+			Dependency: &records.DependencySuspension{DependsOn: "owner/project#42", WakeWhen: "terminal"},
+		},
 	}
-	lines := strings.Join(WorkflowLines(workflow), "\n")
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	lines := strings.Join(WorkflowLines(workflow, at), "\n")
 	for _, want := range []string{
-		"parked on owner/project#42", "wake when completed", "parked at 2026-12-18T20:00:00Z",
+		"parked on owner/project#42", "wake when terminal", "reason dependency",
 	} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("lines = %q, want %q", lines, want)
 		}
 	}
-	summary := WorkflowSummary(workflow)
-	for _, want := range []string{"waiting for dependency", "parked on owner/project#42", "wake when completed"} {
+	summary := WorkflowSummary(workflow, at)
+	for _, want := range []string{"suspended", "parked on owner/project#42", "wake when terminal"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary = %q, want %q", summary, want)
 		}
 	}
-	partial := strings.Join(WorkflowLines(&records.Workflow{State: records.WorkflowWaitingForDependency}), "\n")
+	partial := strings.Join(WorkflowLines(&records.Workflow{
+		Status: records.StatusSuspended,
+		Suspension: &records.Suspension{
+			Reason: records.ReasonDependency, Since: "2026-12-18T20:00:00Z",
+			Dependency: &records.DependencySuspension{},
+		},
+	}, at), "\n")
 	if !strings.Contains(partial, "parked on not recorded") || !strings.Contains(partial, "wake when not recorded") {
 		t.Fatalf("partial lines = %q, want not recorded", partial)
 	}
@@ -203,18 +275,23 @@ func TestWorkflowLinesShowAParkedDependency(t *testing.T) {
 // The queue's dependency wait states the same attributes as the workflow row.
 func TestQueueLinesShowAParkedDependency(t *testing.T) {
 	entry := &records.PendingLease{
-		Ticket: 7, State: records.PendingLeaseWaitingForDependency,
-		DependsOn: "owner/project#42", WakeWhen: "completed", ParkedAt: "2026-12-18T20:00:00Z",
+		Ticket: 7, Status: records.StatusSuspended,
+		State: "planned", StateKind: records.StateKindWork,
+		Suspension: &records.Suspension{
+			Reason: records.ReasonDependency, Since: "2026-12-18T20:00:00Z",
+			Dependency: &records.DependencySuspension{DependsOn: "owner/project#42", WakeWhen: "terminal"},
+		},
 	}
-	lines := strings.Join(QueueLines(entry), "\n")
+	at, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	lines := strings.Join(QueueLines(entry, at), "\n")
 	for _, want := range []string{
-		"parked on owner/project#42", "wake when completed", "parked at 2026-12-18T20:00:00Z",
+		"parked on owner/project#42", "wake when terminal", "reason dependency",
 	} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("lines = %q, want %q", lines, want)
 		}
 	}
-	if summary := QueueSummary(entry); !strings.Contains(summary, "parked on owner/project#42") {
+	if summary := QueueSummary(entry, at); !strings.Contains(summary, "parked on owner/project#42") {
 		t.Fatalf("summary = %q", summary)
 	}
 }

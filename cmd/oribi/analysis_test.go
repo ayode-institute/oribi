@@ -799,7 +799,7 @@ func TestLeaseAnalysisReportsAnUnreadableSnapshot(t *testing.T) {
 func TestQueueAnalysisStatesTheTicketAndBlockers(t *testing.T) {
 	text := ""
 	for _, line := range queueAnalysis(&records.PendingLease{
-		Ticket: 9, State: records.PendingLeaseQueued,
+		Ticket: 9, Status: records.StatusQueued,
 		RequiredResources: []string{"build:global"},
 		Blockers:          []string{"build:global"},
 		Attempts:          2, LastError: "held",

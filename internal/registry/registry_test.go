@@ -216,9 +216,9 @@ func TestDanglingLiveLinkIsReportedNotOmitted(t *testing.T) {
 	}
 }
 
-// The suspension index is optional: a root that has never parked a run has no
-// directory, while a parked leaf is a link like any other.
-func TestSuspendedLinksReadsTheOptionalIndex(t *testing.T) {
+// The closed index is optional: a root that has never closed a route has no
+// directory, while a closed leaf is a link like any other.
+func TestClosedLinksReadsTheOptionalIndex(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "_live"), 0o755); err != nil {
 		t.Fatal(err)
@@ -227,26 +227,26 @@ func TestSuspendedLinksReadsTheOptionalIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	links, err := opened.SuspendedLinks()
+	links, err := opened.ClosedLinks()
 	if err != nil || len(links) != 0 {
-		t.Fatalf("an unparked root = %v, %v; want no entries", links, err)
+		t.Fatalf("a root with no closed route = %v, %v; want no entries", links, err)
 	}
 	leaf := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
 	if err := os.MkdirAll(leaf, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "_suspended"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "_closed"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_closed", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
-	links, err = opened.SuspendedLinks()
+	links, err = opened.ClosedLinks()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(links) != 1 || links[0].Key != "proj-00000001" || links[0].Leaf == nil || links[0].Err != nil {
-		t.Fatalf("suspended links = %+v", links)
+		t.Fatalf("closed links = %+v", links)
 	}
 }
 

@@ -116,83 +116,136 @@ func TestBlesbokRecordReadsLocalTelemetry(t *testing.T) {
 	}
 }
 
-// A suspended entry is a parked route: the newest @state row is a stop, the
-// route is not terminal, and the row carries the state, agent and reason the
-// board shows. A completed or terminal row means the index entry is stale.
-func TestSuspendedInstanceReadsTheStoppedRow(t *testing.T) {
-	row := &records.RouteState{
-		Common: records.Common{Issue: "proj#1", Step: "plan-reviewed-2",
-			Agent: "plan-reviewer", Instance: "inst-2"},
-		From: "plan-reviewed", To: "plan-reviewed",
-		Outcome: records.RouteStopped, Reason: "route execution refused", Terminal: false,
+// A bucket row is classified by the recorded status, not by the state name or
+// state kind: a question suspended at `closed` is still suspended, and a
+// terminal row needs status terminal plus its terminal object.
+func TestWorkflowBucketInstanceReadsStatus(t *testing.T) {
+	rootDir, leafDir, stateDir := attemptRoot(t)
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"o/proj#1","step":"closed-1","instance":"i","state":"closed","stateKind":"terminal","status":"suspended","suspension":{"reason":"question","since":"2026-12-20T00:00:00Z","question":"continue?"}}`+"\n")
+	writeAttemptCollection(t, leafDir, "@liveness",
+		`{"v":1,"ts":"2026-12-21T03:00:00Z","issue":"o/proj#1","run":"r","host":"h","step":"s","instance":"i","agent":"a","state":"thinking","verdict":"working","idleMs":1}`)
+	leaf := openAttemptRoot(t, rootDir)
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	instance, parked := suspendedInstance("proj-00000001", row, nil)
-	if !parked {
-		t.Fatal("a stopped, non-terminal row was not parked")
+	resolved, found, err := leaf.Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
 	}
-	if instance.Verdict != render.SuspendedVerdict || instance.State != "plan-reviewed" ||
-		instance.Agent != "plan-reviewer" || instance.Step != "plan-reviewed-2" ||
-		instance.Issue != "proj#1" || instance.Reason != "route execution refused" {
-		t.Fatalf("instance = %+v", instance)
+	instance, counted := workflowBucketInstance("proj-00000001", "_attention", resolved, nil)
+	if !counted || instance.Verdict != render.SuspendedVerdict ||
+		instance.Workflow == nil || instance.Workflow.Status != records.StatusSuspended ||
+		instance.Workflow.StateKind != records.StateKindTerminal ||
+		instance.WorkflowError != "" {
+		t.Fatalf("suspended terminal state = %+v counted=%t", instance, counted)
 	}
-	// The writer parks the machine's negative terminal there too; a non-terminal
-	// completion means the run resumed, so the index entry is stale.
-	terminal, parked := suspendedInstance("proj-00000001", &records.RouteState{
-		Common: records.Common{Issue: "proj#1"}, To: "abandoned",
-		Outcome: records.RouteCompleted, Terminal: true,
-	}, nil)
-	if !parked || terminal.Verdict != render.SuspendedVerdict || terminal.State != "abandoned" {
-		t.Fatalf("an abandoned terminal was not parked: %+v %t", terminal, parked)
+
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#1","state":"closed","stateKind":"terminal","status":"terminal","terminal":{"outcome":"delivered","delivered":true}}`+"\n")
+	instance, counted = workflowBucketInstance("proj-00000001", "_succeeded", resolved, nil)
+	if !counted || instance.Verdict != render.SucceededVerdict || instance.WorkflowError != "" {
+		t.Fatalf("delivered = %+v counted=%t", instance, counted)
 	}
-	for name, stale := range map[string]*records.RouteState{
-		"no row":  nil,
-		"resumed": {Outcome: records.RouteCompleted},
-	} {
-		if _, parked := suspendedInstance("proj-00000001", stale, nil); parked {
-			t.Fatalf("%s: a stale index entry was parked", name)
-		}
+
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#1","state":"closed","stateKind":"terminal","status":"terminal","terminal":{"outcome":"superseded","delivered":false,"authorizedBy":"human:operator","reason":"replaced","decidedAt":"2026-12-21T02:00:00Z"}}`+"\n")
+	instance, counted = workflowBucketInstance("proj-00000001", "_closed", resolved, nil)
+	if !counted || instance.Verdict != render.ClosedVerdict || instance.WorkflowError != "" {
+		t.Fatalf("authorised non-delivery = %+v counted=%t", instance, counted)
 	}
-	done, ok := succeededInstance("proj-00000001", &records.RouteState{
-		Common: records.Common{Issue: "proj#1"}, To: "delivered",
-		Outcome: records.RouteCompleted, Terminal: true,
-	}, nil)
-	if !ok || done.Verdict != render.SucceededVerdict || done.State != "delivered" {
-		t.Fatalf("a completed terminal was not succeeded: %+v %t", done, ok)
+
+	// A bucket that disagrees with the record is reported, never obeyed.
+	instance, counted = workflowBucketInstance("proj-00000001", "_succeeded", resolved, nil)
+	if !counted || instance.Verdict != render.ClosedVerdict ||
+		!strings.Contains(instance.WorkflowError, "linked in _succeeded") {
+		t.Fatalf("mismatch = %+v counted=%t", instance, counted)
 	}
-	if _, ok := succeededInstance("proj-00000001", &records.RouteState{Outcome: records.RouteCompleted}, nil); ok {
-		t.Fatal("a non-terminal completion was reported as succeeded")
+
+	// A running record in a finished index is stale, not a terminal.
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#1","state":"implemented","stateKind":"work","status":"running"}`+"\n")
+	instance, counted = workflowBucketInstance("proj-00000001", "_succeeded", resolved, nil)
+	if counted || instance.Reason != "stale-finished-link" ||
+		!strings.Contains(instance.WorkflowError, "running") {
+		t.Fatalf("stale = %+v counted=%t", instance, counted)
+	}
+
+	// A missing record is refused as stale; no status is invented.
+	if err := os.Remove(filepath.Join(stateDir, "workflow.json")); err != nil {
+		t.Fatal(err)
+	}
+	instance, counted = workflowBucketInstance("proj-00000001", "_attention", resolved, nil)
+	if counted || instance.Workflow != nil || !strings.Contains(instance.WorkflowError, "no version-2 workflow") {
+		t.Fatalf("missing = %+v counted=%t", instance, counted)
 	}
 }
 
-// TestScanLiveKeepsParkedRoutesOnTheBoard pins the reader side of the suspension
-// index: a stop with no live claim is listed as suspended, and an index entry
-// whose newest route row is not a stop is ignored.
-func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
+// TestScanLiveKeepsSuspendedAndFinishedRoutesOnTheBoard pins the bucket contract:
+// _attention and _waiting hold suspensions, _succeeded holds delivered
+// terminals, _closed holds authorised non-delivery terminals, and a leaf appears
+// once. A retired _suspended link is not read at all.
+func TestScanLiveKeepsSuspendedAndFinishedRoutesOnTheBoard(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "_live"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"_live", "_attention", "_waiting", "_succeeded", "_closed", "_suspended", "_abandoned"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(root, "_suspended"), 0o755); err != nil {
-		t.Fatal(err)
+	write := func(number, body string) string {
+		leaf := filepath.Join(root, "proj", "00", "00", "00", number, "proj-000000"+number)
+		stateDir := filepath.Join(root, "state-"+number)
+		if err := os.MkdirAll(leaf, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(stateDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"), body+"\n")
+		// The leaf's @session names the local state directory.
+		session := `{"v":1,"ts":"2026-12-21T03:00:00Z","kind":"ready","issue":"proj#` + strings.TrimLeft(number, "0") + `",` +
+			`"storage":{"root":"` + root + `","issueDir":"` + stateDir + `","stateDir":"` + stateDir + `"}}`
+		writeAttemptCollection(t, leaf, "@session", session)
+		return leaf
 	}
-	if err := os.MkdirAll(filepath.Join(root, "_succeeded"), 0o755); err != nil {
-		t.Fatal(err)
+	link := func(bucket, name, target string) {
+		if err := os.Symlink(target, filepath.Join(root, bucket, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	stopped := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
-	writeState(t, stopped, `{"v":1,"seq":7,"ts":"2026-12-08T15:59:11Z","issue":"proj#1","run":"r","host":"h","step":"plan-reviewed-2","agent":"plan-reviewer","instance":"inst-2","from":"plan-reviewed","to":"plan-reviewed","outcome":"stopped","reason":"budget exhausted","terminal":false}`)
-	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
-		t.Fatal(err)
+	rel := func(number string) string {
+		return "../proj/00/00/00/" + number + "/proj-000000" + number
 	}
-	stale := filepath.Join(root, "proj", "00", "00", "00", "02", "proj-00000002")
-	writeState(t, stale, `{"v":1,"seq":4,"ts":"2026-12-08T15:00:00Z","issue":"proj#2","run":"r","host":"h","step":"implemented-1","agent":"implementer","from":"implemented","to":"delivered","outcome":"completed","decision":"a/b","reason":"delivered","terminal":false}`)
-	if err := os.Symlink("../proj/00/00/00/02/proj-00000002", filepath.Join(root, "_suspended", "proj-00000002")); err != nil {
-		t.Fatal(err)
-	}
-	finished := filepath.Join(root, "proj", "00", "00", "00", "03", "proj-00000003")
-	writeState(t, finished, `{"v":1,"seq":9,"ts":"2026-12-08T16:45:30Z","issue":"proj#3","run":"r","host":"h","step":"delivered-1","agent":"deliverer","instance":"inst-3","from":"delivered","to":"delivered","outcome":"completed","reason":"state is terminal","terminal":true}`)
-	if err := os.Symlink("../proj/00/00/00/03/proj-00000003", filepath.Join(root, "_succeeded", "proj-00000003")); err != nil {
-		t.Fatal(err)
-	}
+	// Suspended work in _attention.
+	write("01", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#1","state":"implemented","stateKind":"work","status":"suspended","suspension":{"reason":"question","since":"2026-12-20T00:00:00Z","question":"which?"}}`)
+	link("_attention", "proj-00000001", rel("01"))
+	// A question suspended at a terminal state stays in _attention.
+	write("02", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#2","state":"closed","stateKind":"terminal","status":"suspended","suspension":{"reason":"question","since":"2026-12-20T00:00:00Z","question":"confirm?"}}`)
+	link("_attention", "proj-00000002", rel("02"))
+	// Suspended lease in _waiting.
+	write("03", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#3","state":"pull-request","stateKind":"work","status":"suspended","suspension":{"reason":"lease","since":"2026-12-20T00:00:00Z","lease":{"pending":["build:global"]}}}`)
+	link("_waiting", "proj-00000003", rel("03"))
+	// Delivered terminal in _succeeded.
+	write("04", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#4","state":"closed","stateKind":"terminal","status":"terminal","terminal":{"outcome":"delivered","delivered":true}}`)
+	link("_succeeded", "proj-00000004", rel("04"))
+	// Authorised non-delivery terminal in _closed.
+	write("05", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#5","state":"closed","stateKind":"terminal","status":"terminal","terminal":{"outcome":"withdrawn","delivered":false,"authorizedBy":"human:operator","reason":"withdrawn","decidedAt":"2026-12-21T02:00:00Z"}}`)
+	link("_closed", "proj-00000005", rel("05"))
+	// A leaf in both attention and succeeded appears once, as attention.
+	write("06", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#6","state":"disposition","stateKind":"holding","status":"suspended","suspension":{"reason":"decision","since":"2026-12-20T00:00:00Z"}}`)
+	link("_attention", "proj-00000006", rel("06"))
+	link("_succeeded", "proj-00000006", rel("06"))
+	// A retired _suspended link is not read.
+	write("07", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#7","state":"implemented","stateKind":"work","status":"suspended","suspension":{"reason":"failure","since":"2026-12-20T00:00:00Z"}}`)
+	link("_suspended", "proj-00000007", rel("07"))
+	// A live claim wins over a stale finished link.
+	live := write("08", `{"v":2,"ts":"2026-12-21T03:00:00Z","run":"r","issue":"proj#8","state":"implemented","stateKind":"work","status":"running"}`)
+	writeAttemptCollection(t, live, "@liveness",
+		`{"v":1,"ts":"2026-12-21T03:00:00Z","issue":"proj#8","run":"r","host":"h","step":"implemented-1","instance":"i","agent":"implementer","state":"thinking","verdict":"working","idleMs":1}`)
+	link("_live", "proj-00000008", rel("08"))
+	link("_succeeded", "proj-00000008", rel("08"))
+
 	opened, err := registry.Open(root)
 	if err != nil {
 		t.Fatal(err)
@@ -201,27 +254,45 @@ func TestScanLiveKeepsParkedRoutesOnTheBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Suspended != 1 || document.Succeeded != 1 || len(document.Instances) != 2 {
-		t.Fatalf("document = %+v", document)
+	if document.Links != 1 || document.Suspended != 4 || document.Attention != 3 ||
+		document.Waiting != 1 || document.Succeeded != 1 || document.Closed != 1 ||
+		document.Stale != 0 {
+		t.Fatalf("counts = %+v", document)
 	}
-	instance := document.Instances[0]
-	if instance.Key != "proj-00000001" || instance.Verdict != render.SuspendedVerdict ||
-		instance.State != "plan-reviewed" || instance.Agent != "plan-reviewer" ||
-		instance.Reason != "budget exhausted" {
-		t.Fatalf("instance = %+v", instance)
+	if len(document.Instances) != 7 {
+		t.Fatalf("instances = %+v, want one row per leaf", document.Instances)
 	}
-	if leaves["proj-00000001"] == nil {
-		t.Fatal("the parked leaf was not retained for the details pane")
+	seen := map[string]int{}
+	for _, instance := range document.Instances {
+		seen[instance.Key]++
 	}
-	var succeeded *render.Instance
-	for index := range document.Instances {
-		if document.Instances[index].Key == "proj-00000003" {
-			succeeded = &document.Instances[index]
+	if seen["proj-00000006"] != 1 || seen["proj-00000008"] != 1 {
+		t.Fatalf("a duplicated bucket produced %d/%d rows", seen["proj-00000006"], seen["proj-00000008"])
+	}
+	if _, ok := seen["proj-00000007"]; ok {
+		t.Fatal("a leaf in the retired _suspended index was read")
+	}
+	if liveRow, ok := documentInstance(document, "proj-00000008"); !ok || liveRow.Verdict != "working" {
+		t.Fatalf("the live claim did not win over the stale finished link: %+v", liveRow)
+	}
+	instance, ok := documentInstance(document, "proj-00000002")
+	if !ok || instance.Verdict != render.SuspendedVerdict ||
+		instance.Workflow == nil || instance.Workflow.StateKind != records.StateKindTerminal {
+		t.Fatalf("terminal-state suspension = %+v", instance)
+	}
+	if leaves["proj-00000002"] == nil {
+		t.Fatal("the suspended leaf was not retained for the details pane")
+	}
+}
+
+// documentInstance finds a row in a live document.
+func documentInstance(document render.Live, key string) (render.Instance, bool) {
+	for _, instance := range document.Instances {
+		if instance.Key == key {
+			return instance, true
 		}
 	}
-	if succeeded == nil || succeeded.Verdict != render.SucceededVerdict || succeeded.State != "delivered" {
-		t.Fatalf("succeeded instance = %+v", succeeded)
-	}
+	return render.Instance{}, false
 }
 
 func writeState(t *testing.T, leafDir, row string) {
@@ -339,15 +410,23 @@ func TestKlipspringerRecordKeepsHistoryWithoutSupervision(t *testing.T) {
 // A finished route keeps the last supervision the leaf recorded: the process
 // table is part of the record, not a live-only measurement.
 func TestFinishedInstanceCarriesTheLastSupervision(t *testing.T) {
-	leaf := &registry.Leaf{Path: t.TempDir()}
-	writeCollection(t, leaf.Path, "@supervision",
+	rootDir, leafDir, stateDir := attemptRoot(t)
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-08T15:00:00Z","run":"r","issue":"o/proj#1","state":"fixing","stateKind":"work","status":"suspended","suspension":{"reason":"failure","since":"2026-12-08T15:00:00Z","finding":"reply refused"}}`+"\n")
+	writeCollection(t, leafDir, "@supervision",
 		`{"v":1,"ts":"2026-12-08T15:00:00Z","alive":false,"pid":4242,"agent":"fixer",`+
 			`"step":"fixing-2","instance":"inst-2","rssBytes":1048576,"cpuTicks":100,`+
 			`"openFiles":7,"lastJournalSeq":11,"lastJournalAgeMs":3000}`)
-	row := &records.RouteState{Common: records.Common{Issue: "proj#1"}, To: "fixing",
-		Outcome: records.RouteStopped, Terminal: false}
-	instance, parked := suspendedInstance("proj-00000001", row, leaf)
-	if !parked || instance.Process == nil || instance.Process.PID != 4242 || instance.Process.Alive {
+	issue, err := address.Parse("o/proj#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, found, err := openAttemptRoot(t, rootDir).Leaf(issue)
+	if err != nil || !found {
+		t.Fatalf("Leaf: %v found=%v", err, found)
+	}
+	instance, counted := workflowBucketInstance("proj-00000001", "_attention", resolved, nil)
+	if !counted || instance.Process == nil || instance.Process.PID != 4242 || instance.Process.Alive {
 		t.Fatalf("instance = %+v", instance)
 	}
 }
@@ -405,11 +484,13 @@ func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
 func TestLeafLessQueueRowKeepsItsIssueAndTicket(t *testing.T) {
 	key := "queue-7"
 	state := liveState{instances: map[string]render.Instance{key: {
-		Key: key, Issue: "o/p#9", Verdict: "unmeasured", State: "waiting-for-lease", Idle: "-",
-		Queue: &records.PendingLease{Ticket: 7, State: records.PendingLeaseWaitingForLease},
+		Key: key, Issue: "o/p#9", Verdict: "unmeasured", State: "pull-request", Idle: "-",
+		Queue: &records.PendingLease{Ticket: 7, Status: records.StatusSuspended,
+			State: "pull-request", StateKind: records.StateKindWork,
+			Suspension: &records.Suspension{Reason: records.ReasonLease, Since: "2026-12-20T07:30:00Z"}},
 	}}}
 	joined := strings.Join(state.recordsOf(key).Whole, "\n")
-	for _, want := range []string{"issue     o/p#9", "queue     ticket 7 waiting-for-lease"} {
+	for _, want := range []string{"issue     o/p#9", "queue     ticket 7", "suspended", "reason lease"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("a leaf-less queue row lost %q:\n%s", want, joined)
 		}
@@ -488,42 +569,37 @@ func TestWholeRecordCarriesEveryProducerFact(t *testing.T) {
 	}
 }
 
-// A suspended route states the run, step, agent, duration and reason that parked
-// it, not only the short verdict reason.
-func TestSuspensionExplanationNamesTheStoppedVisit(t *testing.T) {
-	leaf := &registry.Leaf{Path: t.TempDir()}
-	writeCollection(t, leaf.Path, "@state",
-		`{"v":1,"ts":"2026-12-08T17:28:12Z","run":"20261208T140634Z-1fe0b951f41a031e","from":"fixing","to":"fixing","outcome":"stopped","reason":"reply refused: the reply contains no JSON object","step":"fixing-4","agent":"fixer","durationMs":228790,"seq":18,"terminal":false}`)
-	got := suspensionExplanation(leaf, render.Instance{})
-	for _, want := range []string{"Run 20261208T140634Z-1fe0b951f41a031e", "fixing-4", "fixer", "3m48s", "reply refused"} {
+// A suspended route states the state, reason, question and finding the
+// version-2 record carries, and says that elapsed time never closes it.
+func TestSuspensionExplanationStatesTheRecord(t *testing.T) {
+	got := suspensionExplanation(render.Instance{
+		State: "disposition", Agent: "disposition-agent",
+		Workflow: &records.Workflow{
+			State: "disposition", StateKind: records.StateKindHolding, Status: records.StatusSuspended,
+			Suspension: &records.Suspension{
+				Reason: records.ReasonDecision, Since: "2026-12-19T12:00:00Z",
+				Question: "Continue or close?", Finding: "The work outgrew the issue.",
+				DecisionRef: "state/decision.json",
+			},
+		},
+	})
+	for _, want := range []string{
+		"suspended", "holding: disposition", "disposition-agent", "Reason: decision",
+		"Question: Continue or close?", "Finding: The work outgrew the issue.",
+		"Decision: state/decision.json", "elapsed time never closes the route",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("explanation = %q, want %q", got, want)
 		}
 	}
 }
 
-// An abandoned terminal's own reason is "state is terminal". The stop that led
-// into it carries the cause, and the archivist's record is cited.
-func TestSuspensionExplanationUsesTheStopBeforeAnAbandonedTerminal(t *testing.T) {
-	leaf := &registry.Leaf{Path: t.TempDir()}
-	writeCollection(t, leaf.Path, "@state",
-		`{"v":1,"ts":"2026-12-08T17:28:00Z","run":"run-1","from":"abandoned","to":"abandoned","outcome":"stopped","reason":"reply refused: the reply contains no JSON object","step":"abandoned-1","agent":"archivist","durationMs":27713,"seq":18,"terminal":false}`,
-		`{"v":1,"ts":"2026-12-08T17:29:00Z","run":"run-1","from":"abandoned","to":"abandoned","outcome":"completed","reason":"state is terminal","step":"abandoned-2","agent":"archivist","durationMs":88498,"seq":19,"terminal":true,"evidence":["/runs/run-1/steps/abandoned-2/work.abandoned.md"]}`)
-	got := suspensionExplanation(leaf, render.Instance{})
-	for _, want := range []string{"negative terminal abandoned", "abandoned-1", "reply refused", "work.abandoned.md", "28s"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("explanation = %q, want %q", got, want)
-		}
-	}
-}
-
-// A legacy leaf has no @state, but the instance still carries the reason the
-// verdict recorded. The pane states it rather than showing no explanation.
+// An instance without a workflow record still carries the reason the board
+// recorded. The pane states it rather than showing no explanation.
 func TestSuspensionExplanationFallsBackToTheInstance(t *testing.T) {
-	leaf := &registry.Leaf{Path: t.TempDir()}
-	got := suspensionExplanation(leaf, render.Instance{
-		Step: "fixing-4", Agent: "fixer", Reason: "reply refused: the reply contains no JSON object"})
-	for _, want := range []string{"fixing-4", "fixer", "reply refused"} {
+	got := suspensionExplanation(render.Instance{
+		State: "fixing", Agent: "fixer", Reason: "reply refused: no JSON object"})
+	for _, want := range []string{"fixing", "fixer", "reply refused"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("explanation = %q, want %q", got, want)
 		}
@@ -603,7 +679,7 @@ func TestScanLiveAddsQueuedIssuesWithoutALiveRow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(rootDir, "_index"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	row := `{"version":1,"ticket":9,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`
+	row := `{"version":2,"ticket":9,"issue":"o/p#1","status":"queued","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`
 	body := row + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
 	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -621,7 +697,7 @@ func TestScanLiveAddsQueuedIssuesWithoutALiveRow(t *testing.T) {
 	}
 	instance := document.Instances[0]
 	if instance.Key != "queue-9" || instance.Queue == nil || instance.Workflow == nil ||
-		instance.Workflow.State != records.WorkflowQueued || instance.Workflow.LegacyState != "pending" {
+		instance.Workflow.Status != records.StatusQueued || instance.Workflow.State != "" {
 		t.Fatalf("queued instance = %+v", instance)
 	}
 	if instance.Queue.Ticket != 9 || len(instance.Queue.Blockers) != 1 {
@@ -641,8 +717,8 @@ func TestScanLiveIgnoresSettledQueueRows(t *testing.T) {
 	}
 	meta := `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
 	rows := []string{
-		`{"version":1,"ticket":4,"issue":"o/p#1","state":"completed","action":"done"}`,
-		`{"version":1,"ticket":5,"issue":"o/p#2","state":"failed","action":"failed","lastError":"context canceled"}`,
+		`{"version":2,"ticket":4,"issue":"o/p#1","status":"terminal","state":"closed","stateKind":"terminal","terminal":{"outcome":"delivered","delivered":true},"action":"done"}`,
+		`{"version":2,"ticket":5,"issue":"o/p#2","status":"suspended","state":"implemented","stateKind":"work","suspension":{"reason":"failure","since":"2026-12-21T02:00:00Z","finding":"context canceled"},"action":"failed","lastError":"context canceled"}`,
 	}
 	body := strings.Join(rows, "\n") + "\n" + meta
 	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
@@ -657,11 +733,13 @@ func TestScanLiveIgnoresSettledQueueRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(document.Instances) != 1 {
-		t.Fatalf("instances = %+v, want the active failure only", document.Instances)
+		t.Fatalf("instances = %+v, want the active suspension only", document.Instances)
 	}
 	instance := document.Instances[0]
-	if instance.Issue != "o/p#2" || instance.Queue == nil || instance.Queue.Ticket != 5 || instance.State != "failed" {
-		t.Fatalf("instance = %+v, want the active failed ticket", instance)
+	if instance.Issue != "o/p#2" || instance.Queue == nil || instance.Queue.Ticket != 5 ||
+		instance.State != "implemented" || instance.Workflow == nil ||
+		instance.Workflow.Status != records.StatusSuspended {
+		t.Fatalf("instance = %+v, want the active suspended ticket", instance)
 	}
 }
 
@@ -686,7 +764,7 @@ func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_live", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
-	queue := `{"version":1,"ticket":4,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" + meta
+	queue := `{"version":2,"ticket":4,"issue":"o/p#1","status":"suspended","state":"pull-request","stateKind":"work","suspension":{"reason":"lease","since":"2026-12-18T18:00:00Z","lease":{"pending":["build:global"]}},"requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" + meta
 	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(queue), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -706,79 +784,74 @@ func TestScanLiveAttachesTheQueueRowToTheLiveIssue(t *testing.T) {
 	}
 }
 
-// A parked route whose writer recorded a lease wait carries the canonical
-// waiting-for-lease workflow state, while its liveness verdict remains separate.
-func TestSuspendedInstanceRecordsLeaseWorkflow(t *testing.T) {
-	row := &records.RouteState{
-		Common: records.Common{Issue: "proj#1", Step: "pull-request-1", Agent: "agent-delivery"},
-		From:   "pull-request", To: "pull-request", Outcome: records.RouteStopped,
-		Reason: "lease: acquire [build:global merge:development]: kudu: resources are held: build:global held by hartebeest (lease lse_398, expires 2026-12-18T18:00:20Z)",
-	}
-	instance, parked := suspendedInstance("proj-00000001", row, nil)
-	if !parked || instance.Verdict != render.SuspendedVerdict ||
-		instance.Workflow == nil || instance.Workflow.State != records.WorkflowWaitingForLease {
-		t.Fatalf("instance = %+v parked=%t, want suspended + waiting-for-lease", instance, parked)
-	}
-	if instance.Reason != row.Reason {
-		t.Fatalf("reason = %q, want the writer's reason", instance.Reason)
-	}
-
-	expired := *row
-	expired.Reason = "lease pending deadline expired after 30m0s: build:global held by hartebeest (lease lse_427)"
-	if instance, _ := suspendedInstance("proj-00000001", &expired, nil); instance.Workflow == nil || instance.Workflow.State != records.WorkflowFailed {
-		t.Fatalf("expired pending = %+v, want failed workflow", instance)
-	}
-
-	terminal := *row
-	terminal.Terminal = true
-	if instance, _ := suspendedInstance("proj-00000001", &terminal, nil); instance.Workflow == nil || instance.Workflow.State != records.WorkflowCompleted {
-		t.Fatalf("terminal route = %+v, want completed workflow", instance)
-	}
-
-	for _, reason := range []string{
-		"routing refused: no edge out of feature-reviewed is satisfied",
-		"kudu: connection refused",
-		"lease: acquire [build:global]: kudu: invalid request",
+// Lease and dependency waits live in _waiting; every other suspension reason
+// needs attention. The classification is the record's reason, not a state name.
+func TestSuspensionIsWaitingByReason(t *testing.T) {
+	for reason, want := range map[records.SuspensionReason]bool{
+		records.ReasonLease:      true,
+		records.ReasonDependency: true,
+		records.ReasonQuestion:   false,
+		records.ReasonDecision:   false,
+		records.ReasonFailure:    false,
+		records.ReasonCompletion: false,
 	} {
-		if leaseBlockReason(reason) {
-			t.Errorf("reason %q was treated as a lease wait", reason)
+		if got := suspensionIsWaiting(reason); got != want {
+			t.Errorf("suspensionIsWaiting(%s) = %t, want %t", reason, got, want)
+		}
+	}
+	for reason, want := range map[records.SuspensionReason]string{
+		records.ReasonLease:      registry.WaitingDirectory,
+		records.ReasonDependency: registry.WaitingDirectory,
+		records.ReasonQuestion:   registry.AttentionDirectory,
+		records.ReasonDecision:   registry.AttentionDirectory,
+		records.ReasonFailure:    registry.AttentionDirectory,
+		records.ReasonCompletion: registry.AttentionDirectory,
+	} {
+		workflow := &records.Workflow{Status: records.StatusSuspended,
+			Suspension: &records.Suspension{Reason: reason, Since: "2026-12-20T00:00:00Z"}}
+		if got := workflowBucket(workflow); got != want {
+			t.Errorf("workflowBucket(%s) = %s, want %s", reason, got, want)
 		}
 	}
 }
 
-// The blocked note says what the writer recorded and does not call the route
-// suspended.
-func TestBlockedExplanationStatesTheLeaseWait(t *testing.T) {
-	got := blockedExplanation(render.Instance{
-		Step: "pull-request-1", Agent: "agent-delivery",
-		Reason: "lease: acquire [build:global]: kudu: resources are held: build:global held by hartebeest",
+// A lease wait is a suspension, not a separate blocked status: it displays as
+// suspended and counts in the waiting bucket.
+func TestSuspensionExplanationStatesTheLeaseWait(t *testing.T) {
+	got := suspensionExplanation(render.Instance{
+		State: "pull-request", Agent: "agent-delivery",
+		Workflow: &records.Workflow{
+			State: "pull-request", StateKind: records.StateKindWork, Status: records.StatusSuspended,
+			Suspension: &records.Suspension{
+				Reason: records.ReasonLease, Since: "2026-12-20T07:30:00Z",
+				Finding: "build:global is held",
+				Lease:   &records.LeaseSuspension{Pending: []string{"build:global"}, HeldBy: "hartebeest"},
+			},
+		},
 	})
-	for _, want := range []string{"pull-request-1", "agent-delivery", "waiting for a lease", "held by hartebeest", "acknowledges it"} {
+	for _, want := range []string{"suspended", "pull-request", "agent-delivery", "Reason: lease", "Pending lease: build:global", "Held by hartebeest"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("explanation = %q, want %q", got, want)
 		}
 	}
-	if strings.Contains(got, "job is suspended") {
-		t.Fatalf("blocked explanation calls the route suspended: %q", got)
+	if strings.Contains(got, "blocked") {
+		t.Fatalf("a lease wait was described with the retired blocked vocabulary: %q", got)
 	}
 }
 
-// A parked lease wait is counted in the blocked bucket and keeps its writer row
+// A parked lease wait is counted in the waiting bucket and keeps its writer row
 // on the board.
-func TestScanLiveCountsLeaseWaitsAsBlocked(t *testing.T) {
-	root := t.TempDir()
-	for _, name := range []string{"_live", "_suspended", "_succeeded"} {
-		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	leafDir := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
-	writeState(t, leafDir,
-		`{"v":1,"seq":7,"ts":"2026-12-18T17:49:44Z","issue":"proj#1","run":"r","host":"h","step":"pull-request-1","agent":"agent-delivery","instance":"inst-1","from":"pull-request","to":"pull-request","outcome":"stopped","reason":"lease: acquire [build:global]: kudu: resources are held: build:global held by hartebeest","terminal":false}`)
-	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+func TestScanLiveCountsLeaseWaitAsWaiting(t *testing.T) {
+	rootDir, _, stateDir := attemptRoot(t)
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-18T17:49:44Z","run":"r","issue":"o/proj#1","state":"pull-request","stateKind":"work","status":"suspended","suspension":{"reason":"lease","since":"2026-12-18T17:49:44Z","finding":"build:global is held","lease":{"pending":["build:global"],"heldBy":"hartebeest"}}}`+"\n")
+	if err := os.MkdirAll(filepath.Join(rootDir, "_waiting"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	opened, err := registry.Open(root)
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_waiting", "proj-00000001")); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := registry.Open(rootDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,31 +859,11 @@ func TestScanLiveCountsLeaseWaitsAsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Suspended != 1 || document.Blocked != 0 || len(document.Instances) != 1 {
+	if document.Suspended != 1 || document.Waiting != 1 || document.Attention != 0 || len(document.Instances) != 1 {
 		t.Fatalf("document = %+v", document)
 	}
-	if document.Instances[0].Workflow == nil || document.Instances[0].Workflow.State != records.WorkflowWaitingForLease {
-		t.Fatalf("instance = %+v, want waiting-for-lease workflow", document.Instances[0])
-	}
-}
-
-// A pending lease snapshot is evidence only for the step it was written for.
-func TestLeaseMatchesRowRejectsAnEarlierStepsSnapshot(t *testing.T) {
-	row := &records.RouteState{
-		Common: records.Common{Run: "run-1", Instance: "inst-2"},
-		From:   "feature-reviewed",
-	}
-	if !leaseMatchesRow(row, &records.Lease{Run: "run-1", Step: "feature-reviewed", Instance: "inst-2"}) {
-		t.Fatal("the same step's pending snapshot was rejected")
-	}
-	for name, lease := range map[string]*records.Lease{
-		"another run":  {Run: "run-2", Step: "feature-reviewed", Instance: "inst-2"},
-		"another step": {Run: "run-1", Step: "implemented", Instance: "inst-2"},
-		"another inst": {Run: "run-1", Step: "feature-reviewed", Instance: "inst-1"},
-	} {
-		if leaseMatchesRow(row, lease) {
-			t.Errorf("%s: a stale pending snapshot was accepted", name)
-		}
+	if document.Instances[0].Workflow == nil || document.Instances[0].Workflow.Status != records.StatusSuspended {
+		t.Fatalf("instance = %+v, want suspended workflow", document.Instances[0])
 	}
 }
 
@@ -818,19 +871,22 @@ func TestLeaseMatchesRowRejectsAnEarlierStepsSnapshot(t *testing.T) {
 // canonical workflow state when the leaf has no writer workflow snapshot.
 func TestScanLiveAttachesTheQueueWorkflowToASuspendedIssue(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"_live", "_suspended", "_succeeded", "_index"} {
+	for _, name := range []string{"_live", "_attention", "_succeeded", "_index"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	leafDir := filepath.Join(root, "proj", "00", "00", "00", "01", "proj-00000001")
-	writeState(t, leafDir,
-		`{"v":1,"seq":7,"ts":"2026-12-18T17:49:44Z","issue":"proj#1","run":"r","host":"h","step":"feature-reviewed-1","agent":"reviewer","instance":"inst-1","from":"feature-reviewed","to":"feature-reviewed","outcome":"stopped","reason":"routing refused: no edge out of feature-reviewed is satisfied","terminal":false}`)
-	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_suspended", "proj-00000001")); err != nil {
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeAttemptCollection(t, leafDir, "@liveness",
+		`{"v":1,"ts":"2026-12-18T17:49:44Z","issue":"o/proj#1","run":"r","host":"h","step":"s","instance":"i","agent":"a","state":"thinking","verdict":"working","idleMs":1}`)
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(root, "_attention", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
 	meta := `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
-	queue := `{"version":1,"ticket":9,"issue":"proj#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}` + "\n" + meta
+	queue := `{"version":2,"ticket":9,"issue":"o/proj#1","status":"suspended","state":"feature-reviewed","stateKind":"work","suspension":{"reason":"question","since":"2026-12-18T17:49:44Z","question":"continue?"},"requiredResources":[],"blockers":[],"action":"lease-pending"}` + "\n" + meta
 	if err := os.WriteFile(filepath.Join(root, "_index", "@pendingLeases"), []byte(queue), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -842,15 +898,16 @@ func TestScanLiveAttachesTheQueueWorkflowToASuspendedIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Suspended != 1 || document.Blocked != 0 {
+	if document.Suspended != 1 || document.Attention != 1 || document.Waiting != 0 || len(document.Instances) != 1 {
 		t.Fatalf("document = %+v", document)
 	}
-	if document.Instances[0].Workflow == nil || document.Instances[0].Workflow.State != records.WorkflowWaitingForLease {
-		t.Fatalf("instance = %+v, want waiting-for-lease workflow", document.Instances[0])
+	instance := document.Instances[0]
+	if instance.Workflow == nil || instance.Workflow.Status != records.StatusSuspended ||
+		instance.WorkflowSource != "queue" || instance.Queue == nil || instance.Queue.Ticket != 9 {
+		t.Fatalf("instance = %+v, want the queue's suspension", instance)
 	}
 }
 
-// Multiple active tickets for one issue produce only the first queued row.
 func TestScanLiveAddsOneQueuedRowPerIssue(t *testing.T) {
 	rootDir := t.TempDir()
 	for _, name := range []string{"_live", "_index"} {
@@ -859,8 +916,8 @@ func TestScanLiveAddsOneQueuedRowPerIssue(t *testing.T) {
 		}
 	}
 	rows := []string{
-		`{"version":1,"ticket":7,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
-		`{"version":1,"ticket":8,"issue":"o/p#1","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
+		`{"version":2,"ticket":7,"issue":"o/p#1","status":"queued","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
+		`{"version":2,"ticket":8,"issue":"o/p#1","status":"suspended","state":"pull-request","stateKind":"work","suspension":{"reason":"lease","since":"2026-12-18T18:00:00Z","lease":{"pending":["build:global"]}},"requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
 	}
 	body := strings.Join(rows, "\n") + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
 	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {
@@ -879,7 +936,7 @@ func TestScanLiveAddsOneQueuedRowPerIssue(t *testing.T) {
 	}
 	instance := document.Instances[0]
 	if instance.Key != "queue-7" || instance.Issue != "o/p#1" || instance.Queue == nil ||
-		instance.Queue.Ticket != 7 || instance.Workflow == nil || instance.Workflow.State != records.WorkflowQueued {
+		instance.Queue.Ticket != 7 || instance.Workflow == nil || instance.Workflow.Status != records.StatusQueued {
 		t.Fatalf("queued instance = %+v, want ticket 7 for o/p#1", instance)
 	}
 }
@@ -893,8 +950,8 @@ func TestScanLiveAddsOneQueuedRowPerIssueForDistinctIssues(t *testing.T) {
 		}
 	}
 	rows := []string{
-		`{"version":1,"ticket":7,"issue":"o/p#1","state":"pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
-		`{"version":1,"ticket":8,"issue":"o/p#2","state":"lease-pending","requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
+		`{"version":2,"ticket":7,"issue":"o/p#1","status":"queued","requiredResources":["build:global"],"blockers":["build:global"],"action":"enqueue"}`,
+		`{"version":2,"ticket":8,"issue":"o/p#2","status":"suspended","state":"pull-request","stateKind":"work","suspension":{"reason":"lease","since":"2026-12-18T18:00:00Z","lease":{"pending":["build:global"]}},"requiredResources":["build:global"],"blockers":["build:global"],"action":"lease-pending"}`,
 	}
 	body := strings.Join(rows, "\n") + "\n" + `{"_metadata":{"fileVersion":"` + strings.Repeat("0", 64) + `"}}` + "\n"
 	if err := os.WriteFile(filepath.Join(rootDir, "_index", "@pendingLeases"), []byte(body), 0o644); err != nil {

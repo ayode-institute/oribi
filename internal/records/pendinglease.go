@@ -6,140 +6,115 @@
 
 package records
 
-import "fmt"
-
-// PendingLeaseState is Eland's canonical admission state for one queued run or
-// route. It is a workflow state, not a liveness verdict.
-type PendingLeaseState string
-
-const (
-	PendingLeaseQueued               PendingLeaseState = PendingLeaseState(WorkflowQueued)
-	PendingLeaseActive               PendingLeaseState = PendingLeaseState(WorkflowActive)
-	PendingLeaseWaitingForLease      PendingLeaseState = PendingLeaseState(WorkflowWaitingForLease)
-	PendingLeaseWaitingForDependency PendingLeaseState = PendingLeaseState(WorkflowWaitingForDependency)
-	PendingLeaseNeedsHuman           PendingLeaseState = PendingLeaseState(WorkflowNeedsHuman)
-	PendingLeaseFailed               PendingLeaseState = PendingLeaseState(WorkflowFailed)
-	PendingLeaseCompleted            PendingLeaseState = PendingLeaseState(WorkflowCompleted)
-	PendingLeaseAbandoned            PendingLeaseState = PendingLeaseState(WorkflowAbandoned)
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
 )
-
-// CanonicalPendingLeaseState maps a persisted queue token to the canonical
-// state. Legacy tokens are accepted for one release; ambiguous tokens are
-// refused with the reason.
-func CanonicalPendingLeaseState(raw string) (state PendingLeaseState, legacy bool, phase string, err error) {
-	switch raw {
-	case string(PendingLeaseQueued), string(PendingLeaseActive), string(PendingLeaseWaitingForLease),
-		string(PendingLeaseWaitingForDependency), string(PendingLeaseNeedsHuman),
-		string(PendingLeaseFailed), string(PendingLeaseCompleted), string(PendingLeaseAbandoned):
-		return PendingLeaseState(raw), false, "", nil
-	case "pending":
-		return PendingLeaseQueued, true, "", nil
-	case "starting":
-		return PendingLeaseActive, true, "starting", nil
-	case "running":
-		return PendingLeaseActive, true, "running", nil
-	case "lease-pending", "lease pending":
-		return PendingLeaseWaitingForLease, true, "", nil
-	case "done":
-		return PendingLeaseCompleted, true, "", nil
-	case "cancelled":
-		return PendingLeaseAbandoned, true, "", nil
-	}
-	return "", false, "", fmt.Errorf("decode @pendingLeases: state %q is not recognized", raw)
-}
-
-// Known reports whether Eland may record this canonical state.
-func (s PendingLeaseState) Known() bool {
-	switch s {
-	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
-		PendingLeaseWaitingForDependency, PendingLeaseNeedsHuman,
-		PendingLeaseFailed, PendingLeaseCompleted, PendingLeaseAbandoned:
-		return true
-	}
-	return false
-}
-
-// Active reports whether the ticket is still in the queue. failed is resumable;
-// completed and abandoned are terminal.
-func (s PendingLeaseState) Active() bool {
-	switch s {
-	case PendingLeaseQueued, PendingLeaseActive, PendingLeaseWaitingForLease,
-		PendingLeaseWaitingForDependency, PendingLeaseNeedsHuman, PendingLeaseFailed:
-		return true
-	}
-	return false
-}
 
 // PendingLease is one newest queue row from `_index/@pendingLeases`. The row is
 // Eland's full snapshot; older rows for the same ticket are its audit trail.
+// Version 2 carries the route's state, state kind and execution status, with a
+// suspension or a terminal completion when one is recorded.
 type PendingLease struct {
-	Version           int               `json:"version"`
-	Ticket            uint64            `json:"ticket"`
-	IdempotencyKey    string            `json:"idempotencyKey"`
-	Kind              string            `json:"kind"`
-	Path              string            `json:"path"`
-	RunDir            string            `json:"runDir,omitempty"`
-	Issue             string            `json:"issue,omitempty"`
-	Priority          int               `json:"priority,omitempty"`
-	RequiredResources []string          `json:"requiredResources"`
-	State             PendingLeaseState `json:"state"`
-	Phase             string            `json:"phase,omitempty"`
-	Action            string            `json:"action,omitempty"`
-	RequestedAt       string            `json:"requestedAt"`
-	UpdatedAt         string            `json:"updatedAt,omitempty"`
-	StartedAt         string            `json:"startedAt,omitempty"`
-	Attempts          int               `json:"attempts"`
-	LastError         string            `json:"lastError,omitempty"`
-	Blockers          []string          `json:"blockers"`
-	Position          int               `json:"position,omitempty"`
-	PID               int               `json:"pid,omitempty"`
-	LogPath           string            `json:"logPath,omitempty"`
-	Gate              string            `json:"gate,omitempty"`
-	GateResult        string            `json:"gateResult,omitempty"`
-	Question          string            `json:"question,omitempty"`
-	Finding           string            `json:"finding,omitempty"`
-	PendingLease      []string          `json:"pendingLease,omitempty"`
-	HeldBy            string            `json:"heldBy,omitempty"`
-	ExpiresAt         string            `json:"expiresAt,omitempty"`
-	DependsOn         string            `json:"dependsOn,omitempty"`
-	WakeWhen          string            `json:"wakeWhen,omitempty"`
-	ParkedAt          string            `json:"parkedAt,omitempty"`
-	RetryCount        int               `json:"retryCount,omitempty"`
-	AbandonedBy       string            `json:"abandonedBy,omitempty"`
-	AbandonReason     string            `json:"abandonReason,omitempty"`
-	DecidedAt         string            `json:"decidedAt,omitempty"`
-	LegacyState       string            `json:"legacyState,omitempty"`
-	AuthorityError    string            `json:"authorityError,omitempty"`
+	Version           int                 `json:"version"`
+	Ticket            uint64              `json:"ticket"`
+	IdempotencyKey    string              `json:"idempotencyKey"`
+	Kind              string              `json:"kind"`
+	Path              string              `json:"path"`
+	RunDir            string              `json:"runDir,omitempty"`
+	Issue             string              `json:"issue,omitempty"`
+	Author            json.RawMessage     `json:"author,omitempty"`
+	ProviderID        string              `json:"providerId,omitempty"`
+	Report            string              `json:"report,omitempty"`
+	MaxDuration       string              `json:"maxDuration,omitempty"`
+	Priority          int                 `json:"priority,omitempty"`
+	RequiredResources []string            `json:"requiredResources"`
+	State             string              `json:"state,omitempty"`
+	StateKind         StateKind           `json:"stateKind,omitempty"`
+	Status            Status              `json:"status"`
+	Suspension        *Suspension         `json:"suspension,omitempty"`
+	Terminal          *TerminalCompletion `json:"terminal,omitempty"`
+	Action            string              `json:"action,omitempty"`
+	RequestedAt       string              `json:"requestedAt"`
+	UpdatedAt         string              `json:"updatedAt,omitempty"`
+	StartedAt         string              `json:"startedAt,omitempty"`
+	Attempts          int                 `json:"attempts"`
+	LastAttemptAt     string              `json:"lastAttemptAt,omitempty"`
+	NextAttemptAt     string              `json:"nextAttemptAt,omitempty"`
+	LastError         string              `json:"lastError,omitempty"`
+	Blockers          []string            `json:"blockers"`
+	Position          int                 `json:"position,omitempty"`
+	PID               int                 `json:"pid,omitempty"`
+	LogPath           string              `json:"logPath,omitempty"`
+	Reopened          bool                `json:"reopened,omitempty"`
 }
 
-// DecodePendingLease decodes one Eland queue row. Old tokens are mapped and
-// named; an abandoned row without an authorized actor is flagged, not invented.
+// DecodePendingLease decodes one version-2 Eland queue row. An unknown field,
+// version, status, state kind, suspension reason or terminal outcome is refused;
+// there is no legacy mapping.
 func DecodePendingLease(raw []byte) (PendingLease, error) {
 	var row PendingLease
-	if err := strict(raw, &row); err != nil {
+	if err := strictFields(raw, &row); err != nil {
 		return PendingLease{}, fmt.Errorf("decode @pendingLeases: %w", err)
 	}
-	if row.Version != 1 {
-		return PendingLease{}, fmt.Errorf("decode @pendingLeases: version %d is not 1", row.Version)
+	if row.Version != 2 {
+		return PendingLease{}, fmt.Errorf("decode @pendingLeases: version %d is not 2", row.Version)
 	}
 	if row.Ticket == 0 {
 		return PendingLease{}, fmt.Errorf("decode @pendingLeases: ticket is absent")
 	}
-	state, legacy, phase, err := CanonicalPendingLeaseState(string(row.State))
-	if err != nil {
-		return PendingLease{}, err
+	if !row.Status.Known() {
+		return PendingLease{}, fmt.Errorf("decode @pendingLeases: status %q is not queued, running, suspended or terminal", row.Status)
 	}
-	if legacy {
-		row.LegacyState = string(row.State)
-		if row.Phase == "" {
-			row.Phase = phase
-		}
-	}
-	row.State = state
-	if row.State == PendingLeaseAbandoned {
-		if err := ValidateAbandonment(row.AbandonedBy, row.AbandonReason, row.DecidedAt); err != nil {
-			row.AuthorityError = err.Error()
-		}
+	if err := validateQueuedExecution(row.Status, row.State, row.StateKind, row.Suspension, row.Terminal); err != nil {
+		return PendingLease{}, fmt.Errorf("decode @pendingLeases: %w", err)
 	}
 	return row, nil
+}
+
+// Active reports whether the ticket is still in the queue. queued, running and
+// suspended are active; only terminal is finished.
+func (p PendingLease) Active() bool {
+	return p.Status != StatusTerminal
+}
+
+// validateQueuedExecution applies the shared execution rules to a queue row. A
+// queued ticket may have no route state yet; every other status names one.
+func validateQueuedExecution(status Status, state string, kind StateKind, suspension *Suspension, terminal *TerminalCompletion) error {
+	trimmedState := strings.TrimSpace(state)
+	switch status {
+	case StatusQueued:
+		if (trimmedState == "") != (kind == "") {
+			return fmt.Errorf("a queued ticket carries both state and stateKind or neither")
+		}
+		if trimmedState != "" && !kind.Known() {
+			return fmt.Errorf("a queued ticket's stateKind %q is not work, holding or terminal", kind)
+		}
+		if suspension != nil || terminal != nil {
+			return fmt.Errorf("a queued ticket carries no suspension or terminal")
+		}
+		return nil
+	case StatusRunning, StatusTerminal:
+		if trimmedState == "" {
+			return fmt.Errorf("a %s ticket needs state", status)
+		}
+		if !kind.Known() {
+			return fmt.Errorf("a %s ticket's stateKind %q is not work, holding or terminal", status, kind)
+		}
+		return validateExecution(status, suspension, terminal)
+	case StatusSuspended:
+		// A writer may suspend before any machine state is recorded: an
+		// authoring refusal, or an exit with no readable workflow. The status
+		// and the suspension are the record; the state is optional and must
+		// be either absent or a known pair.
+		if (trimmedState == "") != (kind == "") {
+			return fmt.Errorf("a suspended ticket carries both state and stateKind or neither")
+		}
+		if trimmedState != "" && !kind.Known() {
+			return fmt.Errorf("a suspended ticket's stateKind %q is not work, holding or terminal", kind)
+		}
+		return validateExecution(status, suspension, terminal)
+	}
+	return fmt.Errorf("status %q is not recognized", status)
 }

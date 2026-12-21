@@ -1,1 +1,0 @@
-{"v":1,"ts":"2026-12-18T20:00:00Z","run":"run-1","state":"waiting-for-lease","pendingLease":["build:global","stack:development/x/blue"],"heldBy":"hartebeest:owner/project#9","expiresAt":"2026-12-18T20:45:00Z","retryCount":3}

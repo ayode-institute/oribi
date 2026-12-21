@@ -58,17 +58,17 @@ func openAttemptRoot(t *testing.T, rootDir string) *registry.Root {
 	return root
 }
 
-// The masking bug: a leaf whose last step failed must not hide a ticket admitted
-// after it. The projection is the current attempt; the leaf's step stays visible
-// in the row's own fields.
+// The masking bug: a leaf whose last step stopped must not hide a ticket
+// admitted after it. The projection is the current attempt; the leaf's step
+// stays visible in the row's own fields.
 func TestScanLivePrefersTheCurrentAttemptOverAStaleWorkflowSnapshot(t *testing.T) {
 	rootDir, leafDir, stateDir := attemptRoot(t)
 	writeAttemptCollection(t, leafDir, "@liveness",
 		`{"v":1,"ts":"2026-12-21T02:00:00Z","issue":"o/p#1","run":"run-1","host":"h","step":"planning-1","instance":"i","agent":"planner","state":"thinking","verdict":"working","idleMs":2}`)
 	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
-		`{"v":1,"ts":"2026-12-21T02:00:00Z","run":"run-1","state":"failed","step":"planning-1"}`+"\n")
+		`{"v":2,"ts":"2026-12-21T02:00:00Z","run":"run-1","issue":"o/p#1","state":"planned","stateKind":"work","status":"running","step":"planning-1"}`+"\n")
 	writeAttemptCollection(t, leafDir, "@attempts",
-		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","phase":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
+		`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"implemented","stateKind":"work","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_live", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +87,10 @@ func TestScanLivePrefersTheCurrentAttemptOverAStaleWorkflowSnapshot(t *testing.T
 	if instance.Attempt == nil || instance.Attempt.Ticket != 78 {
 		t.Fatalf("attempt = %+v, want ticket 78", instance.Attempt)
 	}
-	if instance.Workflow == nil || instance.Workflow.State != records.WorkflowActive ||
+	if instance.Workflow == nil || instance.Workflow.State != "implemented" ||
+		instance.Workflow.Status != records.StatusRunning ||
 		instance.WorkflowSource != "attempt" {
-		t.Fatalf("workflow = %+v source=%s, want active from the attempt", instance.Workflow, instance.WorkflowSource)
+		t.Fatalf("workflow = %+v source=%s, want implemented from the attempt", instance.Workflow, instance.WorkflowSource)
 	}
 	// The last completed step is not erased: the liveness row still names it.
 	if instance.Step != "planning-1" {
@@ -97,14 +98,14 @@ func TestScanLivePrefersTheCurrentAttemptOverAStaleWorkflowSnapshot(t *testing.T
 	}
 }
 
-// The same masking through the finished index: an attention-bucket leaf whose
-// route stopped must not hide a route ticket that is waiting now.
+// The same masking through the attention index: a suspended leaf must not hide
+// a newer queued attempt. The attempt row outranks the older snapshot.
 func TestScanLivePrefersTheCurrentAttemptOverAFinishedRouteRow(t *testing.T) {
-	rootDir, leafDir, _ := attemptRoot(t)
-	writeAttemptCollection(t, leafDir, "@state",
-		`{"v":1,"seq":1,"ts":"2026-12-21T02:00:00Z","issue":"o/p#1","run":"run-1","step":"planned-1","agent":"planner","from":"planning","to":"planning","outcome":"stopped","reason":"plan refused"}`)
+	rootDir, leafDir, stateDir := attemptRoot(t)
+	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
+		`{"v":2,"ts":"2026-12-21T02:00:00Z","run":"run-1","issue":"o/p#1","state":"planned","stateKind":"work","status":"suspended","suspension":{"reason":"failure","since":"2026-12-21T02:00:00Z","finding":"plan refused"}}`+"\n")
 	writeAttemptCollection(t, leafDir, "@attempts",
-		`{"version":1,"issue":"o/p#1","ticket":77,"kind":"route","state":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:01Z"}`)
+		`{"version":2,"issue":"o/p#1","ticket":77,"kind":"route","status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:01Z"}`)
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_attention", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
@@ -117,30 +118,29 @@ func TestScanLivePrefersTheCurrentAttemptOverAFinishedRouteRow(t *testing.T) {
 		t.Fatalf("instances = %+v", document.Instances)
 	}
 	instance := document.Instances[0]
-	if instance.Workflow == nil || instance.Workflow.State != records.WorkflowQueued ||
+	if instance.Workflow == nil || instance.Workflow.Status != records.StatusQueued ||
 		instance.WorkflowSource != "attempt" {
 		t.Fatalf("workflow = %+v source=%s, want queued from the attempt", instance.Workflow, instance.WorkflowSource)
 	}
 	if instance.Attempt == nil || instance.Attempt.Ticket != 77 {
 		t.Fatalf("attempt = %+v, want ticket 77", instance.Attempt)
 	}
-	// The route row is still the row's completed step.
-	if instance.State != "planning" || instance.Step != "planned-1" {
-		t.Fatalf("finished row = %+v, want the stopped step preserved", instance)
+	// The bucket's verdict and the issue identity survive the attempt override.
+	if instance.Issue != "o/p#1" {
+		t.Fatalf("issue = %q, want o/p#1", instance.Issue)
 	}
 }
 
-// A writer record newer than the projection wins: a step that recorded
-// needs-human after Eland's last ticket transition is not overridden by a stale
-// attempt row.
+// A writer record newer than the projection wins: a question recorded after
+// Eland's last ticket transition is not overridden by a stale attempt row.
 func TestScanLiveKeepsANewerWorkflowSnapshot(t *testing.T) {
 	rootDir, leafDir, stateDir := attemptRoot(t)
 	writeAttemptCollection(t, leafDir, "@liveness",
 		`{"v":1,"ts":"2026-12-21T03:00:00Z","issue":"o/p#1","run":"run-1","host":"h","step":"planned-1","instance":"i","agent":"planner","state":"question","verdict":"working","idleMs":2}`)
 	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
-		`{"v":1,"ts":"2026-12-21T03:00:00Z","run":"run-1","state":"needs-human","step":"planned-1","question":"Continue?","finding":"the plan needs a decision"}`+"\n")
+		`{"v":2,"ts":"2026-12-21T03:00:00Z","run":"run-1","issue":"o/p#1","state":"disposition","stateKind":"holding","status":"suspended","suspension":{"reason":"question","since":"2026-12-21T03:00:00Z","question":"Continue?"}}`+"\n")
 	writeAttemptCollection(t, leafDir, "@attempts",
-		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","phase":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
+		`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"implemented","stateKind":"work","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_live", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
@@ -150,9 +150,9 @@ func TestScanLiveKeepsANewerWorkflowSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance := document.Instances[0]
-	if instance.Workflow == nil || instance.Workflow.State != records.WorkflowNeedsHuman ||
-		instance.WorkflowSource != "snapshot" {
-		t.Fatalf("workflow = %+v source=%s, want needs-human from the snapshot", instance.Workflow, instance.WorkflowSource)
+	if instance.Workflow == nil || instance.Workflow.Status != records.StatusSuspended ||
+		instance.Workflow.State != "disposition" || instance.WorkflowSource != "snapshot" {
+		t.Fatalf("workflow = %+v source=%s, want the newer suspended snapshot", instance.Workflow, instance.WorkflowSource)
 	}
 	if instance.Attempt == nil || instance.Attempt.Ticket != 78 {
 		t.Fatalf("attempt = %+v; the row is evidence even when it loses", instance.Attempt)
@@ -166,9 +166,9 @@ func TestScanLiveRefusesAnUnreadableAttempt(t *testing.T) {
 	writeAttemptCollection(t, leafDir, "@liveness",
 		`{"v":1,"ts":"2026-12-21T02:00:00Z","issue":"o/p#1","run":"run-1","host":"h","step":"planning-1","instance":"i","agent":"planner","state":"thinking","verdict":"working","idleMs":2}`)
 	writeAttemptFile(t, filepath.Join(stateDir, "workflow.json"),
-		`{"v":1,"ts":"2026-12-21T02:00:00Z","run":"run-1","state":"failed","step":"planning-1"}`+"\n")
+		`{"v":2,"ts":"2026-12-21T02:00:00Z","run":"run-1","issue":"o/p#1","state":"implemented","stateKind":"work","status":"running","step":"planning-1"}`+"\n")
 	writeAttemptCollection(t, leafDir, "@attempts",
-		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"paused","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
+		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:05Z"}`)
 	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", filepath.Join(rootDir, "_live", "proj-00000001")); err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +181,8 @@ func TestScanLiveRefusesAnUnreadableAttempt(t *testing.T) {
 	if !strings.Contains(instance.AttemptError, "decode @attempts") {
 		t.Fatalf("attempt error = %q", instance.AttemptError)
 	}
-	if instance.Workflow == nil || instance.Workflow.State != records.WorkflowFailed ||
+	if instance.Workflow == nil || instance.Workflow.State != "implemented" ||
 		instance.WorkflowSource != "snapshot" {
-		t.Fatalf("workflow = %+v source=%s, want the leaf's failed record", instance.Workflow, instance.WorkflowSource)
+		t.Fatalf("workflow = %+v source=%s, want the leaf's running record", instance.Workflow, instance.WorkflowSource)
 	}
 }

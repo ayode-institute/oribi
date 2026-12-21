@@ -34,15 +34,15 @@ func TestCurrentAttemptReadsTheNewestRow(t *testing.T) {
 		t.Fatalf("empty leaf: attempt=%+v err=%v", attempt, err)
 	}
 	writeAttemptRows(t, leaf.Path, "@attempts",
-		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:01Z"}`,
-		`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","phase":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:31:00Z"}`,
+		`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","status":"queued","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:30:01Z"}`,
+		`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"implemented","stateKind":"work","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:31:00Z"}`,
 	)
 	attempt, err = leaf.CurrentAttempt()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if attempt == nil || attempt.Ticket != 78 || attempt.State != records.PendingLeaseActive ||
-		attempt.Phase != "running" {
+	if attempt == nil || attempt.Ticket != 78 || attempt.Status != records.StatusRunning ||
+		attempt.State != "implemented" {
 		t.Fatalf("attempt = %+v", attempt)
 	}
 }
@@ -50,11 +50,11 @@ func TestCurrentAttemptReadsTheNewestRow(t *testing.T) {
 // The TUI reads every leaf collection through describeLogRow; the projection is
 // a row it can show, not "no log format".
 func TestDescribeAttemptLogRow(t *testing.T) {
-	row, err := describeLogRow("@attempts", []byte(`{"version":1,"issue":"o/p#1","ticket":78,"kind":"author","state":"active","phase":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:31:00Z"}`))
+	row, err := describeLogRow("@attempts", []byte(`{"version":2,"issue":"o/p#1","ticket":78,"kind":"author","state":"implemented","stateKind":"work","status":"running","requestedAt":"2026-12-21T02:30:00Z","ts":"2026-12-21T02:31:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.subject != "attempt" || len(row.words) != 3 || row.words[0] != "author" || row.words[1] != "active" {
+	if row.subject != "attempt" || len(row.words) != 3 || row.words[0] != "author" || row.words[1] != "running" || row.words[2] != "implemented" {
 		t.Fatalf("row = %+v", row)
 	}
 	fields := map[string]string{}

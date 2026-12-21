@@ -50,14 +50,23 @@ var (
 
 // Reserved names sit in the store's `_` namespace and can never collide with a
 // project directory.
+// The link indexes are writer-maintained and mutually exclusive. The names are
+// part of the registry contract, so they are exported for the reader's
+// classification and its tests.
 const (
-	indexDirectory      = "_index"
-	liveDirectory       = "_live"
-	suspensionDirectory = "_suspended"
-	waitingDirectory    = "_waiting"
-	attentionDirectory  = "_attention"
-	abandonedDirectory  = "_abandoned"
-	succeededDirectory  = "_succeeded"
+	IndexDirectory     = "_index"
+	LiveDirectory      = "_live"
+	WaitingDirectory   = "_waiting"
+	AttentionDirectory = "_attention"
+	SucceededDirectory = "_succeeded"
+	ClosedDirectory    = "_closed"
+
+	indexDirectory     = IndexDirectory
+	liveDirectory      = LiveDirectory
+	waitingDirectory   = WaitingDirectory
+	attentionDirectory = AttentionDirectory
+	succeededDirectory = SucceededDirectory
+	closedDirectory    = ClosedDirectory
 )
 
 // legacyMarkers are directory names only the retired publication format uses.
@@ -1055,9 +1064,12 @@ func describeLogRow(collection string, raw []byte) (logRow, error) {
 		if err != nil {
 			return logRow{}, err
 		}
-		words := []string{row.Kind, string(row.State)}
-		if row.Phase != "" {
-			words = append(words, row.Phase)
+		words := []string{row.Kind, string(row.Status)}
+		if row.State != "" {
+			words = append(words, row.State)
+		}
+		if row.Terminal != nil {
+			words = append(words, string(row.Terminal.Outcome))
 		}
 		fields := []logField{
 			{name: "ticket", value: strconv.FormatUint(row.Ticket, 10)},
@@ -1065,9 +1077,6 @@ func describeLogRow(collection string, raw []byte) (logRow, error) {
 		}
 		if row.TS != "" {
 			fields = append(fields, logField{name: "updated", value: row.TS})
-		}
-		if row.AuthorityError != "" {
-			fields = append(fields, logField{name: "authority", value: row.AuthorityError})
 		}
 		return logRow{at: parseInstant(row.TS), subject: "attempt", words: words, fields: fields}, nil
 	}
@@ -1217,7 +1226,8 @@ func within(path, root string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// Live is one entry of a link index: a `_live` claim or a `_suspended` park.
+// Live is one entry of a link index: a running claim or a suspended or
+// finished route.
 type Live struct {
 	// Key is the link's name, which is the leaf's own name.
 	Key string
@@ -1238,40 +1248,39 @@ func (r *Root) LiveLinks() ([]Live, error) {
 	return r.linksIn(liveDirectory, false)
 }
 
-// SuspendedLinks enumerates `_suspended`, the parked-route index the run writer
-// maintains beside `_live`. A registry that has never parked a run has no
-// directory; that is an empty set, not a broken root — unlike `_live`, whose
-// absence means the root is not a registry.
-func (r *Root) SuspendedLinks() ([]Live, error) {
-	return r.linksIn(suspensionDirectory, true)
-}
+// SuspendedLinks is retired with `_suspended`. There is deliberately no method:
+// a suspended route lives in `_attention` or `_waiting`, and a reader that still
+// looks for the retired directory would give the old model a second meaning.
 
-// WaitingLinks enumerates `_waiting`, the canonical waiting-for-lease index.
+// WaitingLinks enumerates `_waiting`, the suspended routes waiting on a lease or
+// a dependency.
 func (r *Root) WaitingLinks() ([]Live, error) {
 	return r.linksIn(waitingDirectory, true)
 }
 
-// AttentionLinks enumerates `_attention`, the needs-human/failed index.
+// AttentionLinks enumerates `_attention`, the suspended routes that need a
+// question, decision, failure or completion resolved.
 func (r *Root) AttentionLinks() ([]Live, error) {
 	return r.linksIn(attentionDirectory, true)
 }
 
-// AbandonedLinks enumerates `_abandoned`, the authorized negative-terminal index.
-func (r *Root) AbandonedLinks() ([]Live, error) {
-	return r.linksIn(abandonedDirectory, true)
-}
-
-// SucceededLinks enumerates `_succeeded`, the completed-route index the run
-// writer maintains beside `_live`. Like `_suspended`, its absence is an empty
-// set: a registry whose runs have not finished yet has no directory.
+// SucceededLinks enumerates `_succeeded`, the terminal routes whose outcome is
+// delivered. Its absence is an empty set: a registry whose runs have not
+// finished yet has no directory.
 func (r *Root) SucceededLinks() ([]Live, error) {
 	return r.linksIn(succeededDirectory, true)
 }
 
+// ClosedLinks enumerates `_closed`, the terminal routes whose authorised
+// non-delivery outcome closed them.
+func (r *Root) ClosedLinks() ([]Live, error) {
+	return r.linksIn(closedDirectory, true)
+}
+
 // RemoveSucceeded unlinks one entry from _succeeded. It is the reader's only
-// mutation: the leaf, _live, _suspended and every other entry are left alone.
-// The key is a link name, never a path; a value that escapes the index is
-// refused rather than resolved.
+// mutation: the leaf, _live and every other entry are left alone. The key is a
+// link name, never a path; a value that escapes the index is refused rather than
+// resolved.
 func (r *Root) RemoveSucceeded(key string) error {
 	if strings.TrimSpace(key) == "" || key != filepath.Base(key) || key == "." || key == ".." {
 		return fmt.Errorf("%w: %q is not a succeeded-link key", ErrRoot, key)
