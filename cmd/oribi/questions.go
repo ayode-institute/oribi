@@ -477,7 +477,7 @@ func finishQuestion(question *render.Question) {
 	case question.Status == "":
 		question.Status = "recorded"
 	}
-	if !question.Open {
+	if !question.Open || question.CorrelationID == "" || question.DecisionRef == "" {
 		question.Answerable = false
 	}
 }
