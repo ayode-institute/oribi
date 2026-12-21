@@ -33,6 +33,18 @@ func TestDecodePendingLeaseRunning(t *testing.T) {
 	}
 }
 
+// A running ticket claimed before its first workflow snapshot has no state yet.
+// The admission row is still valid; a state it names must be a complete pair.
+func TestDecodePendingLeaseRunningWithoutState(t *testing.T) {
+	row, err := DecodePendingLease([]byte(`{"version":2,"ticket":7,"kind":"route","path":"/r","issue":"o/p#2","requiredResources":[],"status":"running","requestedAt":"2026-12-18T18:00:00Z","blockers":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != StatusRunning || row.State != "" || row.StateKind != "" || !row.Active() {
+		t.Fatalf("row = %+v, want a state-less running row", row)
+	}
+}
+
 func TestDecodePendingLeaseSuspendedLease(t *testing.T) {
 	row, err := DecodePendingLease([]byte(`{"version":2,"ticket":7,"kind":"route","path":"/r","issue":"o/p#2","requiredResources":["build:global"],"status":"suspended","state":"pull-request","stateKind":"work","suspension":{"reason":"lease","since":"2026-12-18T18:00:00Z","finding":"build:global is held","lease":{"pending":["build:global"],"heldBy":"hartebeest:o/p#9","expiresAt":"2026-12-18T18:45:00Z","retryCount":2}},"requestedAt":"2026-12-18T18:00:00Z","blockers":["build:global"]}`))
 	if err != nil {
@@ -82,7 +94,7 @@ func TestDecodePendingLeaseRefusals(t *testing.T) {
 		"unknown field":             `{"version":2,"ticket":1,"status":"queued","state":"queued","legacyState":"pending"}`,
 		"unknown status":            `{"version":2,"ticket":1,"status":"active"}`,
 		"missing ticket":            `{"version":2,"status":"queued"}`,
-		"running without state":     `{"version":2,"ticket":1,"status":"running"}`,
+		"running with half state":   `{"version":2,"ticket":1,"status":"running","state":"planned"}`,
 		"queued with half state":    `{"version":2,"ticket":1,"status":"queued","state":"planned"}`,
 		"suspended without since":   `{"version":2,"ticket":1,"status":"suspended","state":"planned","stateKind":"work","suspension":{"reason":"question"}}`,
 		"terminal without terminal": `{"version":2,"ticket":1,"status":"terminal","state":"closed","stateKind":"terminal"}`,

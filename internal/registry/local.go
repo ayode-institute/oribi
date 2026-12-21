@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -70,6 +71,10 @@ type Current struct {
 // and searched backwards rather than trusting the last row. The collection is
 // small — one row per instance that worked the issue — and this is the only read
 // that can recover the paths a ready row recorded.
+// observerLiveKey is the observer slot Blesbok gives a transition validator or
+// arbiter: <leaf>-observer-<16 hex>. It is not a worker's storage address.
+var observerLiveKey = regexp.MustCompile(`-observer-[0-9a-f]{16}$`)
+
 func (l *Leaf) StorageRefs() (*records.Storage, error) {
 	rows, err := sassaby.All(filepath.Join(l.Path, "@session"))
 	if err != nil {
@@ -78,16 +83,27 @@ func (l *Leaf) StorageRefs() (*records.Storage, error) {
 		}
 		return nil, err
 	}
+	// An observer (transition validator, arbiter) writes its own @session row
+	// with its own storage. The worker's row names the step's run; an observer
+	// row is a fallback only when no worker row carries storage.
+	var observer *records.Storage
 	for index := len(rows) - 1; index >= 0; index-- {
 		row, err := records.DecodeSession(rows[index].Bytes)
 		if err != nil {
 			return nil, err
 		}
-		if row.Storage != nil {
-			return row.Storage, nil
+		if row.Storage == nil {
+			continue
 		}
+		if observerLiveKey.MatchString(row.LiveKey) {
+			if observer == nil {
+				observer = row.Storage
+			}
+			continue
+		}
+		return row.Storage, nil
 	}
-	return nil, nil
+	return observer, nil
 }
 
 // DerivedIssueDir returns the storage issue directory implied by the storage

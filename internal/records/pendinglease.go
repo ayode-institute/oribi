@@ -80,7 +80,8 @@ func (p PendingLease) Active() bool {
 }
 
 // validateQueuedExecution applies the shared execution rules to a queue row. A
-// queued ticket may have no route state yet; every other status names one.
+// queued ticket and a running ticket claimed before its first workflow snapshot
+// may have no route state; a state they do name must be a complete, known pair.
 func validateQueuedExecution(status Status, state string, kind StateKind, suspension *Suspension, terminal *TerminalCompletion) error {
 	trimmedState := strings.TrimSpace(state)
 	switch status {
@@ -95,12 +96,23 @@ func validateQueuedExecution(status Status, state string, kind StateKind, suspen
 			return fmt.Errorf("a queued ticket carries no suspension or terminal")
 		}
 		return nil
-	case StatusRunning, StatusTerminal:
+	case StatusRunning:
+		// Eland claims a running ticket before the first workflow snapshot, so
+		// the admission row can legitimately have no state yet. A state it does
+		// name must still be a complete, known pair.
+		if trimmedState != "" && !kind.Known() {
+			return fmt.Errorf("a running ticket's stateKind %q is not work, holding or terminal", kind)
+		}
+		if (trimmedState == "") != (kind == "") {
+			return fmt.Errorf("a running ticket carries both state and stateKind or neither")
+		}
+		return validateExecution(status, suspension, terminal)
+	case StatusTerminal:
 		if trimmedState == "" {
-			return fmt.Errorf("a %s ticket needs state", status)
+			return fmt.Errorf("a terminal ticket needs state")
 		}
 		if !kind.Known() {
-			return fmt.Errorf("a %s ticket's stateKind %q is not work, holding or terminal", status, kind)
+			return fmt.Errorf("a terminal ticket's stateKind %q is not work, holding or terminal", kind)
 		}
 		return validateExecution(status, suspension, terminal)
 	case StatusSuspended:
