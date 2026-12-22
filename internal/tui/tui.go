@@ -286,6 +286,11 @@ type Row struct {
 	Issue    string
 	Verdict  string
 	Workflow string
+	// Kind is the queue row's kind (author, route, run), and QueueStatus its
+	// admission status. StateKind is the workflow state's kind.
+	Kind        string
+	QueueStatus string
+	StateKind   string
 	// WorkflowStatus is the version-2 execution status: running, suspended,
 	// terminal or queued. Empty means the writer recorded no workflow.
 	WorkflowStatus string
@@ -630,13 +635,15 @@ type entry struct {
 	// key is the live instance the line belongs to; it is also what a change is
 	// measured against, so a mark survives a cursor move or a rebuild.
 	key string
-	// text is the line's columns, without the leading status glyph.
+	// text is the line's columns, without the leading status letter.
 	text string
-	// status is the high-level status glyph: live, succeeded or suspended.
+	// status is the ST letter: q, r, x, h, s, t or ?.
 	status string
+	// tone is the colour of the status cell.
+	tone string
 }
 
-// statusWidth is the leading status column: the glyph, a space, and the pad that
+// statusWidth is the leading status column: the ST letter, a space, and the pad that
 // keeps the ST heading from running into WORKFLOW. Every body line carries it, so
 // the columns beneath the heading stay aligned.
 const statusWidth = 4
@@ -646,11 +653,8 @@ const statusWidth = 4
 func (m *Model) flatten(left int, now time.Time) []entry {
 	out := make([]entry, 0, len(m.Rows))
 	for _, row := range m.Rows {
-		status := workflowGlyph(row.WorkflowStatus, row.Outcome)
-		if row.Workflow == "" {
-			status = statusGlyph(row.Verdict)
-		}
-		out = append(out, entry{key: row.Key, status: status,
+		status, tone := workflowLetter(row)
+		out = append(out, entry{key: row.Key, status: status, tone: tone,
 			text: columns(row, left-statusWidth, now)})
 	}
 	return out
@@ -2457,27 +2461,6 @@ func workflowStyle(status, outcome string) string {
 	return ""
 }
 
-// workflowGlyph is the status cell for a recorded execution status. A terminal
-// route is distinguished by its outcome, never by the name of its state.
-func workflowGlyph(status, outcome string) string {
-	switch status {
-	case "":
-		return "…"
-	case "queued":
-		return "…"
-	case "running":
-		return "▶"
-	case "suspended":
-		return "⚠"
-	case "terminal":
-		if outcome == "delivered" {
-			return "✔"
-		}
-		return "⊘"
-	}
-	return "?"
-}
-
 // verdictStyle colours a row by the verdict it reports. Only a working verdict
 // is green; stalled is a measurement, not a fault, so it is yellow.
 func verdictStyle(verdict string) string {
@@ -2501,8 +2484,6 @@ func verdictStyle(verdict string) string {
 	case "unmeasured":
 		return cyanStyle
 	case "lease-pending":
-		// A pending lease is healthy serialization, not a fault: it is
-		// informational, like an unmeasured row, and never red.
 		return cyanStyle
 	default:
 		return ""
@@ -2518,47 +2499,49 @@ func verdictLabel(verdict string) string {
 	return verdict
 }
 
-// statusGlyph is the high-level status of a root line: live, finished well, or
-// finished needing attention. The glyph is the column's text; its colour is
-// statusStyle, independent of the instance's liveness verdict.
-func statusGlyph(verdict string) string {
-	switch verdict {
-	case "suspended":
-		return "⚠"
-	case "succeeded":
-		return "✔"
-	case "closed":
-		return "⊘"
-	case "lease-pending":
-		return "⏸"
-	case "queued":
-		return "…"
-	case "failed":
-		return "✖"
-	default:
-		return "▶"
+// workflowLetter is the ST cell and its colour. The writer's execution status
+// is the authority; the queue row supplies the admission phase when no workflow
+// exists. One letter is chosen in this order: queued, suspended, terminal,
+// running authoring, running holding, running work, unknown.
+func workflowLetter(row Row) (string, string) {
+	status := row.WorkflowStatus
+	if status == "" {
+		status = row.QueueStatus
 	}
-}
-
-// statusStyle colours the status glyph: a completion is green, a suspended or
-// closed route is yellow, and a live route keeps the terminal's own colour.
-func statusStyle(status string) string {
 	switch status {
-	case "⚠":
-		return yellowStyle
-	case "⊘":
-		return yellowStyle
-	case "⏸":
-		return cyanStyle
-	case "…":
-		return cyanStyle
-	case "✖":
-		return redStyle
-	case "✔":
-		return greenStyle
-	default:
-		return ""
+	case "queued":
+		return "q", cyanStyle
+	case "suspended":
+		return "s", yellowStyle
+	case "terminal":
+		if row.Outcome == "delivered" || (row.Outcome == "" && row.Verdict == "succeeded") {
+			return "t", greenStyle
+		}
+		return "t", yellowStyle
+	case "running":
+		if row.Kind == "author" {
+			return "r", greenStyle
+		}
+		if row.StateKind == "holding" {
+			return "h", cyanStyle
+		}
+		return "x", ""
 	}
+	// A leaf with no workflow still carries a verdict. Use it only for the
+	// statuses it can classify; an unreadable or unmeasured row stays unknown.
+	switch row.Verdict {
+	case "queued":
+		return "q", cyanStyle
+	case "suspended", "lease-pending":
+		return "s", yellowStyle
+	case "succeeded":
+		return "t", greenStyle
+	case "closed":
+		return "t", yellowStyle
+	case "working", "stalled", "dead":
+		return "x", ""
+	}
+	return "?", yellowStyle
 }
 
 // headerRow joins the three column cells of the header band. Each cell is
@@ -3057,11 +3040,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 				if m.marks.rows[visible.key] {
 					escape = boldStyle + escape
 				}
-				jobLine = style(prefix, statusStyle(visible.status), colour) + style(rest, escape, colour)
+				jobLine = style(prefix, visible.tone, colour) + style(rest, escape, colour)
 			case m.marks.rows[visible.key]:
-				jobLine = style(prefix, statusStyle(visible.status), colour) + style(rest, boldStyle, colour)
+				jobLine = style(prefix, visible.tone, colour) + style(rest, boldStyle, colour)
 			default:
-				jobLine = style(prefix, statusStyle(visible.status), colour) + rest
+				jobLine = style(prefix, visible.tone, colour) + rest
 			}
 		}
 

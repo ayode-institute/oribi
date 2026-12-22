@@ -919,6 +919,27 @@ func workflowStatusOf(instance render.Instance) string {
 }
 
 // outcomeOf names the terminal outcome, or "" for a route that is not terminal.
+func stateKindOf(instance render.Instance) string {
+	if instance.Workflow == nil {
+		return ""
+	}
+	return string(instance.Workflow.StateKind)
+}
+
+func queueKindOf(instance render.Instance) string {
+	if instance.Queue == nil {
+		return ""
+	}
+	return instance.Queue.Kind
+}
+
+func queueStatusOf(instance render.Instance) string {
+	if instance.Queue == nil {
+		return ""
+	}
+	return string(instance.Queue.Status)
+}
+
 func outcomeOf(instance render.Instance) string {
 	if instance.Workflow == nil || instance.Workflow.Terminal == nil {
 		return ""
@@ -933,6 +954,9 @@ func (s liveState) rowsOf() []tui.Row {
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
 			Workflow:       workflowText(instance),
 			WorkflowStatus: workflowStatusOf(instance),
+			StateKind:      stateKindOf(instance),
+			Kind:           queueKindOf(instance),
+			QueueStatus:    queueStatusOf(instance),
 			Outcome:        outcomeOf(instance),
 			Idle:           instance.Idle, Step: stepOf(instance),
 			Instance: instance.Instance,
