@@ -1019,3 +1019,34 @@ func TestScanLiveAddsOneQueuedRowPerIssueForDistinctIssues(t *testing.T) {
 		}
 	}
 }
+
+// The board rows carry the queue kind/status and workflow state kind the ST
+// letter needs; a nil leaf still yields the row.
+func TestRowsCarryTheStatusLetterInputs(t *testing.T) {
+	state := liveState{document: render.Live{Instances: []render.Instance{
+		{Key: "queued", Verdict: "queued", Queue: &records.PendingLease{Kind: "author", Status: records.StatusQueued}},
+		{Key: "authoring", Verdict: "working", Queue: &records.PendingLease{Kind: "author", Status: records.StatusRunning}},
+		{Key: "holding", Verdict: "working", Workflow: &records.Workflow{Status: records.StatusRunning, StateKind: records.StateKindHolding}},
+		{Key: "terminal", Verdict: "succeeded", Workflow: &records.Workflow{Status: records.StatusTerminal, StateKind: records.StateKindTerminal, Terminal: &records.TerminalCompletion{Outcome: records.TerminalDelivered, Delivered: true}}},
+	}}}
+	rows := state.rowsOf()
+	if len(rows) != 4 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	byKey := map[string]tui.Row{}
+	for _, row := range rows {
+		byKey[row.Key] = row
+	}
+	if byKey["queued"].Kind != "author" || byKey["queued"].QueueStatus != "queued" {
+		t.Fatalf("queued row = %+v", byKey["queued"])
+	}
+	if byKey["authoring"].Kind != "author" || byKey["authoring"].QueueStatus != "running" {
+		t.Fatalf("authoring row = %+v", byKey["authoring"])
+	}
+	if byKey["holding"].StateKind != "holding" {
+		t.Fatalf("holding row = %+v", byKey["holding"])
+	}
+	if byKey["terminal"].Outcome != "delivered" {
+		t.Fatalf("terminal row = %+v", byKey["terminal"])
+	}
+}

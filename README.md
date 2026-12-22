@@ -524,7 +524,7 @@ Oribi surfaces these where it reads them:
 - the interactive board opens the same list with `e`: `↑`/`↓` move, `Enter`
   selects the issue, `a` answers an open escalation, and `A` opens the AI
   Assistant for an open escalation;
-- a suspended job is `⚠` on the live board, and its **selected details** state
+- a suspended job is `s` on the live board, and its **selected details** state
   the queue ticket, the suspension, the question and finding, the `decisionRef`,
   and the escalation correlation and owner; `a` opens the answer prompt there
   too;
@@ -751,12 +751,12 @@ Processes 421/1000 (5s)   [··························�
 Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
 Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
 ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
-▶  [implemented     5s      api-checked-1      -     -        - …0000002]| verdict   working (verdict-working)        | The details column follows the centre
-▶   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | state     tool_input · idle 5s             | cursor. With the records pane focused it
-⚠   suspended 28h   0s      fixing-6           -     -        - …0000006 | model     openrouter/openai/gpt-6-luna eff | describes the selected line; with the
-▶   implemented     1s      implemented-1      -     -        - …0000007 | ort=high                                   | strip selected it explains the strip.
-…   not recorded    -       -                  -     -        - …0000008 | progress  reasoning=10963 content=0 toolAr |
-⚠   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | gs=5579 endedToolCalls=6 turns=0 frames=0  |
+x  [implemented     5s      api-checked-1      -     -        - …0000002]| verdict   working (verdict-working)        | The details column follows the centre
+x   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | state     tool_input · idle 5s             | cursor. With the records pane focused it
+s   suspended 28h   0s      fixing-6           -     -        - …0000006 | model     openrouter/openai/gpt-6-luna eff | describes the selected line; with the
+x   implemented     1s      implemented-1      -     -        - …0000007 | ort=high                                   | strip selected it explains the strip.
+?   not recorded    -       -                  -     -        - …0000008 | progress  reasoning=10963 content=0 toolAr |
+s   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | gs=5579 endedToolCalls=6 turns=0 frames=0  |
                                                                        | seq=412                                    |                                           
                                                                        | message   turns=1 bytes=1000 parts{reasoni |                                           
                                                                        | ng=1}                                      |                                           
@@ -784,7 +784,7 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
 | 6 | load history | disk-busy history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
 | 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
-| 9 … | one line per live or finished instance, with its status glyph | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
+| 9 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 While the **questions list** is open (`e`), row 8's three headings become one
@@ -900,11 +900,25 @@ renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
 
-The left pane's first column is execution status: `…` queued, `▶` running,
-`⚠` suspended, `✔` terminal delivered, `⊘` terminal authorised non-delivery,
-and `…` for a leaf whose writer recorded no workflow. A suspended route shows
-`suspended <elapsed>`; a terminal route shows `<state> <outcome>`. Every line
-carries the glyph, and the column's pad keeps the `ST` heading clear of the
+The left pane's first column is the **ST letter**:
+
+| Letter | Meaning |
+|---|---|
+| `q` | queued — arrived in Eland, no action taken |
+| `r` | author routing — the authoring ticket is executing |
+| `x` | executing — a route is running at a work state |
+| `h` | holding — a route is running at `disposition` |
+| `s` | suspended — halted in its current state, whatever the state kind |
+| `t` | terminal — the route completed; `WORKFLOW` states delivered or the non-delivery outcome |
+| `?` | unknown — no usable workflow, queue or verdict record |
+
+The letter is chosen in that order: `q`, `s`, `t`, `r`, `h`, `x`, `?`. A queued
+authoring ticket is therefore `q`, not `r`; a suspended disposition is `s`, not
+`h`; and a suspended route at `closed` is `s`, not `t`. An implementation agent
+is `x`: `implemented` is a work state, never a holding state.
+
+A suspended route shows `suspended <elapsed>`; a terminal route shows
+`<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
 `WORKFLOW` values. A finished route leaves the board only when the operator
 acknowledges it — a resume or a new run clears the mark, as does removing the
 link.
@@ -1122,15 +1136,15 @@ progress. The arbiter never writes the board; Oribi only reads its record.
 
 ## The job line
 
-Each live instance is **one line**: its status glyph, the writer-recorded
+Each live instance is **one line**: its ST letter, the writer-recorded
 execution status, its idle time, the step it is serving, the measured use summed
 over every agent log, and the key. Nothing hangs under it, and no key expands it.
 
 ```
-▶  [implemented     5s      implemented-1      -     -        - …-00000002]
-▶   implemented     20m0s   feature-reviewed-3 -     -        - …-00000003
-⚠   suspended 28h   1h0m0s  fixing-6           -     -        - …-00000011
-⊘   closed superseded 1h0m0s closed-2          -     -        - …-00000012
+x  [implemented     5s      implemented-1      -     -        - …-00000002]
+x   implemented     20m0s   feature-reviewed-3 -     -        - …-00000003
+s   suspended 28h   1h0m0s  fixing-6           -     -        - …-00000011
+t   closed superseded 1h0m0s closed-2          -     -        - …-00000012
 ```
 
 The fixed column fits the status and the first unit of a suspension's age; the

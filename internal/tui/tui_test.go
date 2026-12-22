@@ -136,7 +136,7 @@ func TestHeaderBandLayout(t *testing.T) {
 		t.Errorf("row 8 = %q, want the title bar", rows[7])
 	}
 	// The body starts at row 9 and the legend is the last row.
-	if !strings.Contains(rows[8], "▶") || !strings.Contains(rows[8], "working") {
+	if !strings.Contains(rows[8], "x") || !strings.Contains(rows[8], "working") {
 		t.Errorf("row 9 = %q, want the first body row", rows[8])
 	}
 	if !strings.Contains(rows[len(rows)-1], "q quit") {
@@ -319,9 +319,9 @@ func TestJobLineAlignsWithTheColumnHeading(t *testing.T) {
 	if !strings.HasPrefix(rows[7], "ST  WORKFLOW") {
 		t.Fatalf("row 8 = %q, want the status gutter in the heading", rows[7])
 	}
-	// The selected row opens its bracket in the last status cell: ▶, two pads,
+	// The selected row opens its bracket in the last status cell: x, two pads,
 	// then the bracket where the workflow column starts.
-	if !strings.HasPrefix(rows[8], "▶  [working") {
+	if !strings.HasPrefix(rows[8], "x  [working") {
 		t.Fatalf("row 9 = %q, want the selected job line under the heading", rows[8])
 	}
 }
@@ -1473,8 +1473,32 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 	if verdictStyle("suspended") != yellowStyle || verdictStyle("succeeded") != greenStyle {
 		t.Fatal("the finished statuses do not carry their specified colours")
 	}
-	if statusGlyph("working") != "▶" || statusGlyph("succeeded") != "✔" || statusGlyph("suspended") != "⚠" {
-		t.Fatal("the status column glyphs do not match the contract")
+}
+
+// The ST letter is one value per row, chosen in a fixed precedence: queued,
+// suspended, terminal, authoring, holding, executing, unknown.
+func TestWorkflowLetterPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		row  Row
+		want string
+	}{
+		{Row{Verdict: "queued"}, "q"},
+		{Row{QueueStatus: "queued", Kind: "author"}, "q"},
+		{Row{WorkflowStatus: "suspended", StateKind: "holding"}, "s"},
+		{Row{QueueStatus: "suspended", Kind: "author"}, "s"},
+		{Row{WorkflowStatus: "terminal", Outcome: "delivered"}, "t"},
+		{Row{WorkflowStatus: "terminal", Outcome: "superseded"}, "t"},
+		{Row{WorkflowStatus: "running", Kind: "author"}, "r"},
+		{Row{WorkflowStatus: "running", StateKind: "holding"}, "h"},
+		{Row{WorkflowStatus: "running", StateKind: "work"}, "x"},
+		{Row{Verdict: "working"}, "x"},
+		{Row{Verdict: "succeeded"}, "t"},
+		{Row{Verdict: "closed"}, "t"},
+		{Row{Verdict: "unmeasured"}, "?"},
+	} {
+		if got, _ := workflowLetter(tc.row); got != tc.want {
+			t.Fatalf("workflowLetter(%+v) = %q, want %q", tc.row, got, tc.want)
+		}
 	}
 }
 
@@ -1496,8 +1520,8 @@ func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
 	if verdictStyle("lease-pending") != cyanStyle {
 		t.Fatal("a pending lease must read as informational, not as a fault")
 	}
-	if statusGlyph("lease-pending") != "⏸" {
-		t.Fatalf("glyph = %q", statusGlyph("lease-pending"))
+	if letter, _ := workflowLetter(Row{Verdict: "lease-pending"}); letter != "s" {
+		t.Fatalf("lease-pending letter = %q, want s", letter)
 	}
 	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
 		t.Fatalf("columns = %q", rendered)
@@ -1975,7 +1999,7 @@ func TestSelectedJobRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
 	model.Selected = 0
 	model.Focus = FocusDetails
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "▶  [") || !strings.Contains(rows[8], "job-1]") {
+	if !strings.Contains(rows[8], "x  [") || !strings.Contains(rows[8], "job-1]") {
 		t.Fatalf("row 9 = %q, want a bracketed selection while the pane is unfocused", rows[8])
 	}
 	// There is no second line under the job: nothing else can be bracketed.
@@ -2485,16 +2509,13 @@ func TestWrappedHistoryLineMarksTheNode(t *testing.T) {
 	}
 
 	// Every row of the logical line is still marked as the cursor's: the line is
-	// one selection even though the mark is on one node.
-	left, center, _ := columnWidths(160)
+	// one selection even though the mark is on one node. The centre cell begins
+	// after the divider, so status-cell colours cannot shift the check.
 	marked := 0
 	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true)) {
-		runes := []rune(row)
-		for _, offset := range []int{left + 3, left + 2} {
-			if len(runes) >= offset+center && strings.HasPrefix(string(runes[offset:offset+center]), selectStyle) {
-				marked++
-				break
-			}
+		parts := strings.SplitN(row, " | ", 3)
+		if len(parts) >= 2 && strings.HasPrefix(parts[1], selectStyle) {
+			marked++
 		}
 	}
 	if marked < lastRow-firstRow+1 {
@@ -3403,8 +3424,11 @@ func TestQueuedAndFailedAreCountedApartFromLive(t *testing.T) {
 	if verdictStyle("queued") != cyanStyle || verdictStyle("failed") != redStyle {
 		t.Fatal("queue statuses do not carry their specified colours")
 	}
-	if statusGlyph("queued") != "…" || statusGlyph("failed") != "✖" {
-		t.Fatalf("queue glyphs = %q/%q", statusGlyph("queued"), statusGlyph("failed"))
+	if letter, _ := workflowLetter(Row{Verdict: "queued"}); letter != "q" {
+		t.Fatalf("queued letter = %q, want q", letter)
+	}
+	if letter, _ := workflowLetter(Row{Verdict: "failed"}); letter != "?" {
+		t.Fatalf("failed letter = %q, want ?", letter)
 	}
 }
 
@@ -3424,11 +3448,11 @@ func TestSuspendedIsAHaltedStatusNotLive(t *testing.T) {
 	if verdictStyle("suspended") != yellowStyle {
 		t.Fatal("a suspended route must read as needing attention")
 	}
-	if statusGlyph("suspended") != "⚠" {
-		t.Fatalf("glyph = %q", statusGlyph("suspended"))
+	if letter, _ := workflowLetter(Row{Verdict: "suspended"}); letter != "s" {
+		t.Fatalf("suspended letter = %q, want s", letter)
 	}
-	if statusGlyph("closed") != "⊘" {
-		t.Fatalf("closed glyph = %q", statusGlyph("closed"))
+	if letter, _ := workflowLetter(Row{Verdict: "closed"}); letter != "t" {
+		t.Fatalf("closed letter = %q, want t", letter)
 	}
 	if workflowStyle("suspended", "") != yellowStyle ||
 		workflowStyle("terminal", "delivered") != greenStyle ||
