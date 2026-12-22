@@ -419,9 +419,37 @@ func (m *Model) questionDetailLines(width int, colour bool) []string {
 	return lines
 }
 
+// questionTally is the top-right status: open questions and the open
+// escalations among them. Green means both are zero; yellow means either needs
+// attention.
+func (m *Model) questionTally() (string, string) {
+	open, escalations := 0, 0
+	for _, question := range m.Questions {
+		if !questionOpen(question) {
+			continue
+		}
+		open++
+		if question.Answerable {
+			escalations++
+		}
+	}
+	text := fmt.Sprintf("%d %s   %d %s", open, plural(open, "question"), escalations, plural(escalations, "escalation"))
+	if open > 0 || escalations > 0 {
+		return text, yellowStyle
+	}
+	return text, greenStyle
+}
+
+func plural(count int, word string) string {
+	if count == 1 {
+		return word
+	}
+	return word + "s"
+}
+
 func questionCounts(questions []Question) (open, answered int) {
 	for _, question := range questions {
-		if question.Open {
+		if questionOpen(question) {
 			open++
 		}
 		if question.Status == "answered" {
@@ -429,4 +457,11 @@ func questionCounts(questions []Question) (open, answered int) {
 		}
 	}
 	return open, answered
+}
+
+// questionOpen reports a question that has not been answered: a suspended
+// escalation, a plain question record with no response, or an arbiter decision
+// still in progress.
+func questionOpen(question Question) bool {
+	return question.Open || question.Status == "asked" || question.Status == "arbiter"
 }

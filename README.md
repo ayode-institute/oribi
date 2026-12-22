@@ -744,7 +744,7 @@ the selected job, so there is nothing to expand.
 
 ```
 ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
-CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |                                           
+CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |              0 questions   0 escalations
 Memory  [ 71.5% ██████████████████████████████████████░░░░|░░░░░|░░░░] | /home   [ 81.0% ████████████████████|░░|░] |                                           
 Swap    [ 12.0% ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 95.0% ████████████████████|██|░] |                                           
 Processes 421/1000 (5s)   [··········································] | Disk    [ 33.0% ████████░░░░░░░░░░░░|░░|░] |                                           
@@ -778,7 +778,8 @@ ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SEL
 | Row | Left column | Centre column | Right column |
 |---|---|---|---|
 | 1 | title, root and read state | (spans the rest) | |
-| 2-4 | CPU, Memory, Swap | `/`, `/home`, `/tmp` | (blank; reserved) |
+| 2 | CPU | `/` | the question tally: `0 questions   0 escalations` |
+| 3-4 | Memory, Swap | `/home`, `/tmp` | (blank; reserved) |
 | 5 | process-count history | `Disk` gauge | (blank; reserved) |
 | 6 | load history | disk-busy history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
@@ -791,6 +792,11 @@ While the **questions list** is open (`e`), row 8's three headings become one
 question's full detail. While the **AI Assistant** is open (`A`), row 8 becomes
 `AI ASSISTANT` and the body becomes the conversation, options and message input.
 The header band itself does not change.
+
+The row-2 tally counts **open questions** — including a question with no
+response and an arbiter decision still in progress — and **open answerable
+escalations**. It is green when both are zero and yellow when either is
+non-zero; `--no-color` keeps the words and drops only the colour.
 
 The last row is the **control legend**, and it follows the cursor: every pane
 names `↑/↓` and `PgUp/Dn page`, while `←/→ log` is named in the log

@@ -745,6 +745,7 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		return declaredForLeaf(state.leaves[key], step)
 	}
 	model.Rows, model.ReadAt = state.rowsOf(), time.Now().UTC()
+	model.Questions = state.questionsOf()
 	if state.err != nil {
 		model.Err = state.err.Error()
 	} else if len(model.Rows) > 0 {

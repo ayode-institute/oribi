@@ -2837,9 +2837,10 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	}
+	questionTally, questionTallyStyle := m.questionTally()
 	return []string{
 		style(line(title, width), titleStyle, colour),
-		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), blank(right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), "", colour),
+		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), line(fmt.Sprintf("%*s", right, questionTally), right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), questionTallyStyle, colour),
 		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", center), blank(right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), "", colour),
 		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", center), blank(right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), "", colour),
 		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", center), blank(right), cyanStyle, usageStyle(stats.Disk), "", colour),

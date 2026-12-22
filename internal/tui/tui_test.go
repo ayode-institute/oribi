@@ -100,9 +100,9 @@ func TestHeaderBandLayout(t *testing.T) {
 			t.Errorf("row %d is %d columns, want %d", index+1, got, width)
 		}
 	}
-	// The third column is reserved for the live tally: it carries that line on the
-	// band's last row and nothing above it.
-	for index := 1; index < HeaderBandRows-2; index++ {
+	// Row 2 carries the question tally; the remaining rows above the live tally
+	// leave the third column blank.
+	for index := 2; index < HeaderBandRows-2; index++ {
 		divider := strings.Index(rows[index], " | ")
 		rest := rows[index][divider+3:]
 		third := rest[strings.Index(rest, " | ")+3:]
@@ -116,6 +116,9 @@ func TestHeaderBandLayout(t *testing.T) {
 	third := rest[strings.Index(rest, " | ")+3:]
 	if !strings.Contains(third, "live") {
 		t.Errorf("row 7 third column = %q, want the live tally", third)
+	}
+	if !strings.Contains(rows[1], "0 questions") || !strings.Contains(rows[1], "0 escalations") {
+		t.Errorf("row 2 = %q, want the zero question tally", rows[1])
 	}
 	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
 		t.Errorf("row 2 = %q", rows[1])
@@ -3525,5 +3528,32 @@ func TestHistorySelectionUsesRowPositionNotStep(t *testing.T) {
 	model.DetailCursor = 2
 	if got := model.selectedHistoryInstance(); got != "old-inst" {
 		t.Fatalf("older row selects %q, want old-inst", got)
+	}
+}
+
+// The questions tally is green only when nothing needs attention; an open
+// question or escalation makes the whole tally yellow.
+func TestQuestionTallyColours(t *testing.T) {
+	model := testModel()
+	model.Questions = nil
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], greenStyle) || !strings.Contains(rows[1], "0 questions") {
+		t.Fatalf("zero tally = %q, want green", rows[1])
+	}
+	model.Questions = []Question{{Open: true, Answerable: false}}
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 question") ||
+		!strings.Contains(rows[1], "0 escalations") {
+		t.Fatalf("open question tally = %q, want yellow", rows[1])
+	}
+	model.Questions = []Question{{Status: "asked"}}
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 question") {
+		t.Fatalf("asked question tally = %q, want yellow", rows[1])
+	}
+	model.Questions = []Question{{Open: true, Answerable: true}}
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 escalation") {
+		t.Fatalf("escalation tally = %q, want yellow", rows[1])
 	}
 }
