@@ -14,8 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 func sampleStats() hostStats {
@@ -63,7 +61,7 @@ func TestTooShortPrintsTheHeightNotice(t *testing.T) {
 	}
 }
 
-// TestHeaderBandLayout pins the eight-row band, the divider column, and what
+// TestHeaderBandLayout pins the nine-row band, the divider column, and what
 // occupies each row, which is the whole point of duplicating the board.
 func TestHeaderBandLayout(t *testing.T) {
 	const width, height = 160, 30
@@ -76,6 +74,13 @@ func TestHeaderBandLayout(t *testing.T) {
 	}
 	left, center, right := columnWidths(width)
 	for index := 1; index < HeaderBandRows; index++ {
+		if index == HeaderBandRows-2 {
+			// The tab layer is one full-width row, not a three-column band.
+			if got := displayWidth(rows[index]); got != width {
+				t.Errorf("tab row is %d columns, want %d", got, width)
+			}
+			continue
+		}
 		divider := strings.Index(rows[index], " | ")
 		if divider < 0 {
 			t.Errorf("row %d has no divider: %q", index+1, rows[index])
@@ -102,7 +107,7 @@ func TestHeaderBandLayout(t *testing.T) {
 	}
 	// Row 2 carries the question tally; the remaining rows above the live tally
 	// leave the third column blank.
-	for index := 2; index < HeaderBandRows-2; index++ {
+	for index := 2; index < HeaderBandRows-3; index++ {
 		divider := strings.Index(rows[index], " | ")
 		rest := rows[index][divider+3:]
 		third := rest[strings.Index(rest, " | ")+3:]
@@ -110,14 +115,14 @@ func TestHeaderBandLayout(t *testing.T) {
 			t.Errorf("row %d third column = %q, want blank", index+1, third)
 		}
 	}
-	tally := rows[HeaderBandRows-2]
+	tally := rows[HeaderBandRows-3]
 	divider := strings.Index(tally, " | ")
 	rest := tally[divider+3:]
 	third := rest[strings.Index(rest, " | ")+3:]
 	if !strings.Contains(third, "live") {
 		t.Errorf("row 7 third column = %q, want the live tally", third)
 	}
-	if !strings.Contains(rows[1], "0 questions") || !strings.Contains(rows[1], "0 escalations") {
+	if !strings.Contains(rows[1], "0q") || !strings.Contains(rows[1], "pending") || !strings.Contains(rows[1], "0 resolved") {
 		t.Errorf("row 2 = %q, want the zero question tally", rows[1])
 	}
 	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
@@ -132,12 +137,15 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
 	}
-	if !strings.Contains(rows[7], "WORKFLOW") || !strings.Contains(rows[7], "SELECTED DETAILS") || !strings.Contains(rows[7], "SELECTION DETAILS") {
-		t.Errorf("row 8 = %q, want the title bar", rows[7])
+	if !strings.Contains(rows[7], "Workflows") || !strings.Contains(rows[7], "Escalations") { // plain frame
+		t.Errorf("row 8 = %q, want the tab layer", rows[7])
 	}
-	// The body starts at row 9 and the legend is the last row.
-	if !strings.Contains(rows[8], "x") || !strings.Contains(rows[8], "working") {
-		t.Errorf("row 9 = %q, want the first body row", rows[8])
+	if !strings.Contains(rows[8], "WORKFLOW") || !strings.Contains(rows[8], "SELECTED DETAILS") || !strings.Contains(rows[8], "SELECTION DETAILS") {
+		t.Errorf("row 9 = %q, want the title bar", rows[8])
+	}
+	// The body starts at row 10 and the legend is the last row.
+	if !strings.Contains(rows[9], "x") || !strings.Contains(rows[9], "working") {
+		t.Errorf("row 10 = %q, want the first body row", rows[9])
 	}
 	if !strings.Contains(rows[len(rows)-1], "q quit") {
 		t.Errorf("last row = %q, want the legend", rows[len(rows)-1])
@@ -146,9 +154,9 @@ func TestHeaderBandLayout(t *testing.T) {
 
 // TestRowSevenIsTheTitleBar pins that the pane title bar is one black-on-cyan
 // band across both panes when colour is on, and plain text when it is off.
-func TestRowSevenIsTheTitleBar(t *testing.T) {
+func TestRowEightIsTheTitleBar(t *testing.T) {
 	const width, height = 160, 30
-	const row = 7 // row 8 of the screen
+	const row = 8 // row 9 of the screen
 	colour := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), true))
 	plain := split(testModel().Render(width, height, sampleStats(), &hostSampler{}, time.Now(), false))
 
@@ -287,14 +295,14 @@ func TestBoardShowsOneLinePerJob(t *testing.T) {
 	}}
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	left := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
-	if !strings.Contains(left(rows[8]), "job-1") {
-		t.Fatalf("row 9 = %q, want the first job line", rows[8])
+	if !strings.Contains(left(rows[9]), "job-1") {
+		t.Fatalf("row 10 = %q, want the first job line", rows[9])
 	}
-	if !strings.Contains(left(rows[9]), "job-2") {
-		t.Fatalf("row 10 = %q, want the second job line", rows[9])
+	if !strings.Contains(left(rows[10]), "job-2") {
+		t.Fatalf("row 11 = %q, want the second job line", rows[10])
 	}
-	if got := strings.TrimSpace(left(rows[10])); got != "" {
-		t.Fatalf("row 11 = %q, want no producer line below the jobs", got)
+	if got := strings.TrimSpace(left(rows[11])); got != "" {
+		t.Fatalf("row 12 = %q, want no producer line below the jobs", got)
 	}
 	for _, removed := range []string{"▾", "▸", "Hartebeest", "Klipspringer", "Blesbok"} {
 		if strings.Contains(strings.Join(rows[HeaderBandRows:], "\n"), removed) {
@@ -302,7 +310,7 @@ func TestBoardShowsOneLinePerJob(t *testing.T) {
 		}
 	}
 	// Every producer's fact the removed lines named is in the record pane.
-	pane := strings.Join(rows[8:], "\n")
+	pane := strings.Join(rows[9:], "\n")
 	for _, want := range []string{"issue     o/p#1", "role      implementer", "step      step-2"} {
 		if !strings.Contains(pane, want) {
 			t.Errorf("the record pane lost %q", want)
@@ -316,20 +324,18 @@ func TestBoardShowsOneLinePerJob(t *testing.T) {
 func TestJobLineAlignsWithTheColumnHeading(t *testing.T) {
 	model := jobModel()
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.HasPrefix(rows[7], "ST  WORKFLOW") {
-		t.Fatalf("row 8 = %q, want the status gutter in the heading", rows[7])
+	if !strings.HasPrefix(rows[8], "ST  WORKFLOW") {
+		t.Fatalf("row 9 = %q, want the status gutter in the heading", rows[8])
 	}
 	// The selected row opens its bracket in the last status cell: x, two pads,
 	// then the bracket where the workflow column starts.
-	if !strings.HasPrefix(rows[8], "x  [working") {
-		t.Fatalf("row 9 = %q, want the selected job line under the heading", rows[8])
+	if !strings.HasPrefix(rows[9], "x  [working") {
+		t.Fatalf("row 10 = %q, want the selected job line under the heading", rows[9])
 	}
 }
 
-// TestMovedLineIsStillMarkedByItsJob pins that a job's row is what a change is
-// measured against: no marker takes part in the diff, so only a changed job is
-// bold.
-func TestMovedLineIsStillMarkedByItsJob(t *testing.T) {
+// A read that changes a job line does not add a recent-change bold mark.
+func TestChangedLineIsNotMarkedBold(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	model := jobModel()
 	model.Rows = append(model.Rows, Row{
@@ -340,12 +346,12 @@ func TestMovedLineIsStillMarkedByItsJob(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	}
 	render()
-	model.Selected = 1 // the cursor is not on the job that changes
+	model.Selected = 1
 	model.Rows[0].Step = "api-checked-1"
 	model.ReadAt = base.Add(time.Second)
 	rows := render()
-	if !strings.Contains(rows[8], boldStyle) {
-		t.Fatalf("row 9 = %q, want the changed job marked bold", rows[8])
+	if boldInBody(rows) {
+		t.Fatalf("a changed job line was marked bold: %q", rows[9])
 	}
 }
 
@@ -452,15 +458,6 @@ func TestRecordPaneUsesJQColours(t *testing.T) {
 	if strings.Contains(coloured, jqKey+"xxx") {
 		t.Error("a wrapped continuation repainted its first token as a key")
 	}
-	// A changed row keeps both its palette and its bold mark.
-	bold := boldColoured(recordColour("role      agent-delivery", true))
-	if !strings.Contains(bold, jqStringBold+"agent-delivery") {
-		t.Error("a bold row must keep a bold green value")
-	}
-	if !strings.Contains(bold, resetStyle+boldStyle) {
-		t.Error("a bold row must re-assert bold after a colour reset")
-	}
-
 	// The cursor is one surface: its row drops the palette and is inverse.
 	model.Focus = FocusDetails
 	model.DetailCursor = 1
@@ -667,6 +664,10 @@ func TestShiftTabMovesFocusBackwards(t *testing.T) {
 	}
 	// From the job list it wraps to the selection details, the last pane in the cycle.
 	model.key("back-tab")
+	if model.Focus != FocusTabs {
+		t.Fatalf("focus = %d, want the tab layer", model.Focus)
+	}
+	model.key("back-tab")
 	if model.Focus != FocusSelection {
 		t.Fatalf("focus = %d, want the selection details pane", model.Focus)
 	}
@@ -769,6 +770,12 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"F", "F", "follow"},
 		{"e", "e", "escalations"},
 		{"E", "E", "escalations"},
+		{"ctrl-w", "\x17", "ctrl-w"},
+		{"ctrl-e", "\x05", "ctrl-e"},
+		{"t", "t", "text"},
+		{"T", "T", "text"},
+		{"g", "g", "graphic"},
+		{"G", "G", "graphic"},
 		{"a", "a", "answer"},
 		{"A", "A", "assistant"},
 		{"q", "q", "quit"},
@@ -879,8 +886,8 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 	if got := cursors(rows); got != 1 {
 		t.Fatalf("the job list must show exactly one cursor, got %d", got)
 	}
-	if !strings.Contains(rows[8], selectStyle) {
-		t.Fatalf("row 9 = %q, want the job cursor", rows[8])
+	if !strings.Contains(rows[9], selectStyle) {
+		t.Fatalf("row 10 = %q, want the job cursor", rows[9])
 	}
 
 	model.key("tab") // move to the records pane; the cursor lands on the log strip
@@ -888,29 +895,33 @@ func TestCursorFollowsTheFocusedPane(t *testing.T) {
 	if got := cursors(rows); got != 1 {
 		t.Fatalf("the pane must take over the cursor, not add a second: got %d", got)
 	}
-	if !strings.Contains(rows[8], selectStyle) || !strings.Contains(rows[8], "alpha") {
-		t.Fatalf("row 9 = %q, want the pane cursor on the first record line", rows[8])
+	if !strings.Contains(rows[9], selectStyle) || !strings.Contains(rows[9], "alpha") {
+		t.Fatalf("row 10 = %q, want the pane cursor on the first record line", rows[9])
 	}
 
 	model.key("down")
 	rows = render()
-	if !strings.Contains(rows[9], "beta") || !strings.Contains(rows[9], selectStyle) {
-		t.Fatalf("row 10 = %q, want the pane cursor on the second record line", rows[9])
+	if !strings.Contains(rows[10], "beta") || !strings.Contains(rows[10], selectStyle) {
+		t.Fatalf("row 11 = %q, want the pane cursor on the second record line", rows[10])
 	}
-	if strings.Contains(rows[8], selectStyle) {
+	if strings.Contains(rows[9], selectStyle) {
 		t.Fatal("only the cursor line may be inverse")
 	}
 
-	// Tab cycles jobs → details → logs → selection → jobs.
+	// Tab cycles jobs → details → logs → selection → tabs → jobs.
 	model.key("tab")
 	model.key("tab")
+	model.key("tab")
+	if model.Focus != FocusTabs {
+		t.Fatalf("after three tabs the focus is %d, want the tab layer", model.Focus)
+	}
 	model.key("tab")
 	rows = render()
 	if model.Focus != FocusJobs {
 		t.Fatalf("after a full cycle the focus is %d, want the job list", model.Focus)
 	}
-	if !strings.Contains(rows[8], selectStyle) {
-		t.Fatalf("row 9 = %q, want the job cursor back", rows[8])
+	if !strings.Contains(rows[9], selectStyle) {
+		t.Fatalf("row 10 = %q, want the job cursor back", rows[9])
 	}
 }
 
@@ -944,10 +955,10 @@ func TestPaneShowsTheWholeRecord(t *testing.T) {
 		"step      step-2",
 	}}
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[7], "SELECTED DETAILS") {
-		t.Fatalf("row 8 heading = %q, want SELECTED DETAILS", rows[7])
+	if !strings.Contains(rows[8], "SELECTED DETAILS") {
+		t.Fatalf("row 9 heading = %q, want SELECTED DETAILS", rows[8])
 	}
-	body := strings.Join(rows[8:], "\n")
+	body := strings.Join(rows[9:], "\n")
 	for _, want := range []string{"verdict   working", "issue     o/p#1", "role      implementer", "step      step-2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the pane lost %q", want)
@@ -965,95 +976,27 @@ func boldInBody(rows []string) bool {
 	return false
 }
 
-// TestChangeMarksPersistUntilTheLineChangesAgain pins the delta marks: a line that
-// moved at a read is bold, it stays bold through frames that only move the cursor,
-// and it clears at the next read that does not change it.
-func TestChangeMarksPersistUntilTheLineChangesAgain(t *testing.T) {
+// A changed registry read or record read does not bold lines or sections.
+func TestChangesDoNotAddBoldMarks(t *testing.T) {
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	model := jobModel()
 	model.Rows = append(model.Rows, Row{
 		Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "deployed-1-archive",
 	})
 	model.ReadAt, model.RecordAt = base, base
-	render := func() []string {
-		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, base, true))
-	}
-
-	if rows := render(); boldInBody(rows) {
-		t.Fatal("the first read must not mark anything")
-	}
-	// A read that changed nothing marks nothing, and seeds the comparison.
-	model.ReadAt = base.Add(time.Second)
-	model.RecordAt = base.Add(time.Second)
-	if rows := render(); boldInBody(rows) {
-		t.Fatal("an unchanged read must not mark anything")
-	}
-
-	// The job's verdict changes at the next read: that one line is bold. The cursor
-	// sits on the other job, because the cursor's inverse wins over the mark.
-	model.Selected = 1
-	model.Rows[0].Verdict = "stalled"
-	model.ReadAt = base.Add(2 * time.Second)
-	rows := render()
-	if !strings.Contains(rows[8], boldStyle) {
-		t.Fatalf("row 9 = %q, want the changed line bold", rows[8])
-	}
-	if strings.Contains(rows[9], boldStyle) {
-		t.Fatalf("row 10 = %q, an unchanged line must stay plain", rows[9])
-	}
-
-	// Frames that change nothing leave the mark where it was.
-	if rows := render(); !strings.Contains(rows[8], boldStyle) {
-		t.Fatal("the mark must persist until the line changes again")
-	}
-
-	// The next read finds it unchanged, so the mark clears.
-	model.ReadAt = base.Add(3 * time.Second)
-	if rows := render(); boldInBody(rows) {
-		t.Fatal("a mark must clear at the read that no longer sees the change")
-	}
-}
-
-// TestDetailMarksFollowTheRecordCycle pins that the pane's marks are driven by its
-// own reads, not by the registry's.
-func TestDetailMarksFollowTheRecordCycle(t *testing.T) {
-	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	model := jobModel()
-	model.ReadAt, model.RecordAt = base, base
 	model.Records = Record{Whole: []string{"progress  reasoning=1", "model     a/b"}}
 	render := func() []string {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, base, true))
 	}
-
-	render() // seeds
-	model.RecordAt = base.Add(time.Second)
-	render() // unchanged record
-
+	render()
+	model.Selected = 1
+	model.Rows[0].Verdict = "stalled"
 	model.Records = Record{Whole: []string{"progress  reasoning=2", "model     a/b"}}
-	model.RecordAt = base.Add(2 * time.Second)
+	model.ReadAt = base.Add(time.Second)
+	model.RecordAt = base.Add(time.Second)
 	rows := render()
-	if !strings.Contains(rows[8], boldStyle) || !strings.Contains(textwidth.StripANSI(rows[8]), "reasoning=2") {
-		t.Fatalf("row 9 = %q, want the changed section bold", rows[8])
-	}
-	// The mark survives the palette's resets: bold is re-asserted after each one.
-	if !strings.Contains(rows[8], resetStyle+boldStyle) {
-		t.Fatalf("row 9 = %q, want bold re-asserted after a colour reset", rows[8])
-	}
-	if strings.Contains(rows[9], boldStyle) {
-		t.Fatalf("row 10 = %q, the unchanged section must stay plain", rows[9])
-	}
-
-	// The registry refreshing must not disturb the pane's marks.
-	model.ReadAt = base.Add(3 * time.Second)
-	if rows := render(); !strings.Contains(rows[8], boldStyle) {
-		t.Fatal("a registry read must not clear the pane's marks")
-	}
-
-	// The pane's next read finds it unchanged, so the mark clears.
-	model.RecordAt = base.Add(4 * time.Second)
-	rows = render()
-	if strings.Contains(rows[8], boldStyle) {
-		t.Fatalf("row 9 = %q, the mark must clear at the pane's next read", rows[8])
+	if boldInBody(rows) {
+		t.Fatalf("changed row/detail was marked bold:\n%s", strings.Join(rows, "\n"))
 	}
 }
 
@@ -1107,16 +1050,16 @@ func TestRecordsPaneSplitsIntoRecordAndDescription(t *testing.T) {
 	model.DetailCursor = 1 // the verdict line
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 
-	if !strings.Contains(rows[9], "verdict   working (progress)") {
-		t.Fatalf("row 10 = %q, want the verdict on the left", rows[9])
+	if !strings.Contains(rows[10], "verdict   working (progress)") {
+		t.Fatalf("row 11 = %q, want the verdict on the left", rows[10])
 	}
-	panel := strings.Join(rows[8:11], "\n")
+	panel := strings.Join(rows[9:12], "\n")
 	if !strings.Contains(panel, "The verdict the writer recorded") {
 		t.Fatalf("description column = %q, want the verdict description", panel)
 	}
 	// Two dividers on the record-pane rows: the pane divider and the one inside it.
 	var note strings.Builder
-	for index := 8; index < 12; index++ {
+	for index := 9; index < 13; index++ {
 		cells := strings.SplitN(rows[index], " | ", 3)
 		if len(cells) != 3 {
 			t.Fatalf("row %d = %q, want the pane divider and the description divider", index+1, rows[index])
@@ -1470,7 +1413,7 @@ func TestFinishedRoutesAreCountedApartFromLive(t *testing.T) {
 			t.Fatalf("tally = %q, want %q", tally, want)
 		}
 	}
-	if verdictStyle("suspended") != yellowStyle || verdictStyle("succeeded") != greenStyle {
+	if verdictStyle("suspended") != yellowStyle || verdictStyle("succeeded") != yellowStyle {
 		t.Fatal("the finished statuses do not carry their specified colours")
 	}
 }
@@ -1484,7 +1427,13 @@ func TestWorkflowLetterPrecedence(t *testing.T) {
 	}{
 		{Row{Verdict: "queued"}, "q"},
 		{Row{QueueStatus: "queued", Kind: "author"}, "q"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "question"}, "sq"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "failure"}, "sf"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "lease"}, "sl"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "decision"}, "sd"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "dependency"}, "se"},
 		{Row{WorkflowStatus: "suspended", StateKind: "holding"}, "s"},
+		{Row{QueueStatus: "suspended", Kind: "author", SuspensionReason: "question"}, "sq"},
 		{Row{QueueStatus: "suspended", Kind: "author"}, "s"},
 		{Row{WorkflowStatus: "terminal", Outcome: "delivered"}, "t"},
 		{Row{WorkflowStatus: "terminal", Outcome: "superseded"}, "t"},
@@ -1520,8 +1469,8 @@ func TestLeasePendingIsLiveAndLabelled(t *testing.T) {
 	if verdictStyle("lease-pending") != cyanStyle {
 		t.Fatal("a pending lease must read as informational, not as a fault")
 	}
-	if letter, _ := workflowLetter(Row{Verdict: "lease-pending"}); letter != "s" {
-		t.Fatalf("lease-pending letter = %q, want s", letter)
+	if letter, _ := workflowLetter(Row{Verdict: "lease-pending"}); letter != "sl" {
+		t.Fatalf("lease-pending letter = %q, want sl", letter)
 	}
 	if rendered := columns(Row{Key: "lease-00000001", Verdict: "lease-pending", Idle: "-", Step: "waiting-1"}, 120, time.Now()); !strings.Contains(rendered, "lease pending") {
 		t.Fatalf("columns = %q", rendered)
@@ -1553,22 +1502,22 @@ func TestScrollbarAppearsOnlyWhenTheRecordOverflows(t *testing.T) {
 		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	}
 	rows := render()
-	if cell := detailRecordCell(t, rows[8]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
+	if cell := detailRecordCell(t, rows[9]); strings.HasSuffix(cell, "█") || strings.HasSuffix(cell, "│") {
 		t.Fatalf("a short record drew a scrollbar: %q", cell)
 	}
 
 	model.Records = Record{Whole: make([]string, 40)}
 	rows = render()
-	if cell := detailRecordCell(t, rows[8]); !strings.HasSuffix(cell, "█") {
+	if cell := detailRecordCell(t, rows[9]); !strings.HasSuffix(cell, "█") {
 		t.Fatalf("the first record row = %q, want the thumb at the top", cell)
 	}
-	if cell := detailRecordCell(t, rows[8+model.paneRows-1]); !strings.HasSuffix(cell, "│") {
+	if cell := detailRecordCell(t, rows[9+model.paneRows-1]); !strings.HasSuffix(cell, "│") {
 		t.Fatalf("the last record row = %q, want the track while the window is at the top", cell)
 	}
 
 	model.key("end")
 	rows = render()
-	if cell := detailRecordCell(t, rows[8+model.paneRows-1]); !strings.HasSuffix(cell, "█") {
+	if cell := detailRecordCell(t, rows[9+model.paneRows-1]); !strings.HasSuffix(cell, "█") {
 		t.Fatalf("after End the last record row = %q, want the thumb", cell)
 	}
 }
@@ -1999,12 +1948,12 @@ func TestSelectedJobRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
 	model.Selected = 0
 	model.Focus = FocusDetails
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(rows[8], "x  [") || !strings.Contains(rows[8], "job-1]") {
-		t.Fatalf("row 9 = %q, want a bracketed selection while the pane is unfocused", rows[8])
+	if !strings.Contains(rows[9], "x  [") || !strings.Contains(rows[9], "job-1]") {
+		t.Fatalf("row 10 = %q, want a bracketed selection while the pane is unfocused", rows[9])
 	}
 	// There is no second line under the job: nothing else can be bracketed.
-	if got := strings.TrimSpace(strings.SplitN(rows[9], " | ", 2)[0]); got != "" {
-		t.Fatalf("row 10 = %q, the job list has only one line", got)
+	if got := strings.TrimSpace(strings.SplitN(rows[10], " | ", 2)[0]); got != "" {
+		t.Fatalf("row 11 = %q, the job list has only one line", got)
 	}
 }
 
@@ -2069,16 +2018,16 @@ func TestSelectionIsBrightWhiteAndTheCursorIsInverse(t *testing.T) {
 	model.Focus = FocusDetails
 	listPart := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
 	rows := render()
-	if !strings.Contains(listPart(rows[8]), selectionStyle) {
-		t.Fatalf("unfocused selected line = %q, want the selection style", rows[8])
+	if !strings.Contains(listPart(rows[9]), selectionStyle) {
+		t.Fatalf("unfocused selected line = %q, want the selection style", rows[9])
 	}
-	if strings.Contains(listPart(rows[8]), selectStyle) {
-		t.Fatalf("unfocused selected line = %q, the cursor style belongs to the focused pane", rows[8])
+	if strings.Contains(listPart(rows[9]), selectStyle) {
+		t.Fatalf("unfocused selected line = %q, the cursor style belongs to the focused pane", rows[9])
 	}
 	model.Focus = FocusJobs
 	rows = render()
-	if !strings.Contains(listPart(rows[8]), selectStyle) {
-		t.Fatalf("focused selected line = %q, want the cursor style", rows[8])
+	if !strings.Contains(listPart(rows[9]), selectStyle) {
+		t.Fatalf("focused selected line = %q, want the cursor style", rows[9])
 	}
 }
 
@@ -2360,6 +2309,7 @@ func TestSelectionDetailsPaneScrolls(t *testing.T) {
 
 	// Moving the centre selection makes new text; the pane starts at the top.
 	model.key("down")
+	model.key("tab") // tab layer
 	model.key("tab") // job list
 	model.key("tab") // records, a different detail source
 	if model.SelectionOffset != 0 || model.SelectionCursor != 0 {
@@ -2410,8 +2360,9 @@ func TestWindowKeepsTheSelectedJobVisible(t *testing.T) {
 	if !strings.Contains(left(rows[last]), "job-30") {
 		t.Fatalf("last body row = %q, want the selected job", rows[last])
 	}
-	if model.ListOffset != 10 {
-		t.Fatalf("list offset = %d, want 10 (job-30 at the last body row)", model.ListOffset)
+	wantOffset := 30 - (30 - HeaderBandRows - 1 - 1)
+	if model.ListOffset != wantOffset {
+		t.Fatalf("list offset = %d, want %d (job-30 at the last body row)", model.ListOffset, wantOffset)
 	}
 }
 
@@ -3455,7 +3406,7 @@ func TestSuspendedIsAHaltedStatusNotLive(t *testing.T) {
 		t.Fatalf("closed letter = %q, want t", letter)
 	}
 	if workflowStyle("suspended", "") != yellowStyle ||
-		workflowStyle("terminal", "delivered") != greenStyle ||
+		workflowStyle("terminal", "delivered") != yellowStyle ||
 		workflowStyle("terminal", "superseded") != yellowStyle ||
 		workflowStyle("running", "") != greenStyle {
 		t.Fatal("the workflow palette does not follow the execution status")
@@ -3561,23 +3512,51 @@ func TestQuestionTallyColours(t *testing.T) {
 	model := testModel()
 	model.Questions = nil
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	if !strings.Contains(rows[1], greenStyle) || !strings.Contains(rows[1], "0 questions") {
-		t.Fatalf("zero tally = %q, want green", rows[1])
+	if !strings.Contains(rows[1], greenStyle) || !strings.Contains(rows[1], "0q") ||
+		!strings.Contains(rows[1], "pending") || !strings.Contains(rows[1], "0 resolved") {
+		t.Fatalf("zero tally = %q, want green pending/resolved counters", rows[1])
 	}
 	model.Questions = []Question{{Open: true, Answerable: false}}
 	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 question") ||
-		!strings.Contains(rows[1], "0 escalations") {
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1q") ||
+		!strings.Contains(rows[1], "0e") {
 		t.Fatalf("open question tally = %q, want yellow", rows[1])
 	}
 	model.Questions = []Question{{Status: "asked"}}
 	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 question") {
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1q") {
 		t.Fatalf("asked question tally = %q, want yellow", rows[1])
 	}
 	model.Questions = []Question{{Open: true, Answerable: true}}
 	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1 escalation") {
+	if !strings.Contains(rows[1], yellowStyle) || !strings.Contains(rows[1], "1e") {
 		t.Fatalf("escalation tally = %q, want yellow", rows[1])
+	}
+	model.Questions = []Question{{Kind: "decision", Status: "answered", Open: false}}
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], greenStyle) || !strings.Contains(rows[1], "1 resolved") ||
+		strings.Contains(rows[1], "1q") {
+		t.Fatalf("resolved decision tally = %q, want green with resolved", rows[1])
+	}
+}
+
+// Moving the cursor out of the job list keeps the status and verdict colours on
+// the unselected job lines.
+func TestJobColoursStayWhenCursorLeavesPane(t *testing.T) {
+	model := jobModel()
+	model.Rows = append(model.Rows, Row{
+		Key: "job-2", Verdict: "stalled", Idle: "20m0s", Step: "api-checked-2",
+	})
+	focused := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	model.Focus = FocusDetails
+	unfocused := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	// Row index 9 is the selected job-1 (cursor/selection style); row 10 is
+	// unselected job-2, whose verdict colour must survive focus leaving the pane.
+	if !strings.Contains(unfocused[9], selectionStyle) {
+		t.Fatalf("selected job line lost its unfocused selection mark: %q", unfocused[9])
+	}
+	if !strings.Contains(focused[10], verdictStyle("stalled")) ||
+		!strings.Contains(unfocused[10], verdictStyle("stalled")) {
+		t.Fatalf("job-2 lost its verdict colour with focus=%d: focused=%q unfocused=%q", model.Focus, focused[10], unfocused[10])
 	}
 }

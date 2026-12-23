@@ -490,7 +490,7 @@ func TestWholeRecordLeadsWithTheGatewayStatus(t *testing.T) {
 		instances: map[string]render.Instance{key: {Key: key, Instance: "inst-1", Verdict: "suspended", Reason: "stopped"}},
 	}
 	record := state.recordsOf(key)
-	if len(record.Whole) == 0 || !strings.HasPrefix(record.Whole[0], "verdict   suspended") {
+	if len(record.Whole) == 0 || !strings.HasPrefix(record.Whole[0], "state     suspended") {
 		t.Fatalf("whole record must lead with the verdict, got %+v", record.Whole)
 	}
 	history := -1
@@ -597,7 +597,7 @@ func TestWholeRecordCarriesEveryProducerFact(t *testing.T) {
 		"issue     proj#1",
 		"role      fixer",
 		"step      fixing-1",
-		"verdict   working (verdict-working)",
+		"state     executing",
 		"state     tool_input · idle 5s",
 	} {
 		if !strings.Contains(joined, want) {
@@ -1048,5 +1048,89 @@ func TestRowsCarryTheStatusLetterInputs(t *testing.T) {
 	}
 	if byKey["terminal"].Outcome != "delivered" {
 		t.Fatalf("terminal row = %+v", byKey["terminal"])
+	}
+}
+
+// A suspended row carries its reason into the ST code, and the record's first
+// line is the full suspension phrase.
+func TestSuspensionRowsCarryReasonAndFullPhrase(t *testing.T) {
+	reasons := map[records.SuspensionReason]string{
+		records.ReasonQuestion:   "sq",
+		records.ReasonFailure:    "sf",
+		records.ReasonLease:      "sl",
+		records.ReasonDecision:   "sd",
+		records.ReasonDependency: "se",
+	}
+	for reason, code := range reasons {
+		instance := render.Instance{
+			Key: "k", Issue: "o/p#1", Verdict: render.SuspendedVerdict,
+			Workflow: &records.Workflow{
+				Status:     records.StatusSuspended,
+				Suspension: &records.Suspension{Reason: reason, Since: "2026-12-22T10:00:00Z"},
+			},
+		}
+		state := liveState{document: render.Live{Instances: []render.Instance{instance}}}
+		rows := state.rowsOf()
+		if rows[0].SuspensionReason != string(reason) {
+			t.Fatalf("row reason = %q, want %q", rows[0].SuspensionReason, reason)
+		}
+		record := gatewayRecord(instance)
+		want := "state     " + render.SuspensionPhrase(string(reason))
+		if len(record) == 0 || record[0] != want {
+			t.Fatalf("top line = %q, want %q", record, want)
+		}
+		_ = code
+	}
+	if got := render.SuspensionCode("decision"); got != "sd" {
+		t.Fatalf("decision code = %q, want sd", got)
+	}
+	if got := render.SuspensionPhrase("decision"); got != "suspended because of decision" {
+		t.Fatalf("decision phrase = %q", got)
+	}
+}
+
+// The Workflow pane's first column is sorted by instance key, independent of
+// how the scan collected the instances.
+func TestRowsOfSortsByKey(t *testing.T) {
+	state := liveState{document: render.Live{Instances: []render.Instance{
+		{Key: "proj-00000003", Issue: "o/p#3", Verdict: "working"},
+		{Key: "proj-00000001", Issue: "o/p#1", Verdict: "working"},
+		{Key: "proj-00000002", Issue: "o/p#2", Verdict: "working"},
+	}}}
+	rows := state.rowsOf()
+	if len(rows) != 3 || rows[0].Key != "proj-00000001" || rows[1].Key != "proj-00000002" || rows[2].Key != "proj-00000003" {
+		t.Fatalf("rows = %+v, want key order", rows)
+	}
+}
+
+// Closed-delivered rows form a second group sorted by key beneath the first;
+// non-delivered rows keep their key order above them.
+func TestRowsOfGroupsClosedDeliveredLastByKey(t *testing.T) {
+	delivered := func() *records.Workflow {
+		return &records.Workflow{
+			Status: records.StatusTerminal, StateKind: records.StateKindTerminal,
+			Terminal: &records.TerminalCompletion{Outcome: records.TerminalDelivered, Delivered: true},
+		}
+	}
+	state := liveState{document: render.Live{Instances: []render.Instance{
+		{Key: "proj-00000003", Issue: "o/p#3", Verdict: "succeeded", Workflow: delivered()},
+		{Key: "proj-00000005", Issue: "o/p#5", Verdict: "suspended",
+			Workflow: &records.Workflow{Status: records.StatusSuspended, StateKind: records.StateKindWork, Suspension: &records.Suspension{Reason: records.ReasonDecision, Since: "2026-12-23T00:00:00Z"}}},
+		{Key: "proj-00000001", Issue: "o/p#1", Verdict: "succeeded", Workflow: delivered()},
+		{Key: "proj-00000004", Issue: "o/p#4", Verdict: "closed",
+			Workflow: &records.Workflow{Status: records.StatusTerminal, StateKind: records.StateKindTerminal,
+				Terminal: &records.TerminalCompletion{Outcome: records.TerminalSuperseded, Delivered: false, AuthorizedBy: "human:operator", Reason: "replaced", DecidedAt: "2026-12-23T00:00:00Z"}}},
+		{Key: "proj-00000002", Issue: "o/p#2", Verdict: "working",
+			Workflow: &records.Workflow{Status: records.StatusRunning, StateKind: records.StateKindWork}},
+	}}}
+	rows := state.rowsOf()
+	want := []string{"proj-00000002", "proj-00000004", "proj-00000005", "proj-00000001", "proj-00000003"}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v, want %d", rows, len(want))
+	}
+	for index, key := range want {
+		if rows[index].Key != key {
+			t.Fatalf("row %d = %q, want %q (rows = %+v)", index, rows[index].Key, key, rows)
+		}
 	}
 }

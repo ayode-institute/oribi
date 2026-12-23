@@ -10,8 +10,11 @@ https://ayode.institute
 
 Oribi reads a registry and reports what it says. It answers two questions — *is
 this step still working?* and *what do we know about this issue?* — without
-guessing and without scanning. Its only mutation is the operator-confirmed
-removal of one `_succeeded` index link.
+guessing and without scanning on the live board; the question history is read on
+demand when Escalations opens or is refreshed. Its only registry mutation is the
+operator-confirmed removal of one `_succeeded` index link. Its answer, assistant
+and decision actions are loopback MCP calls to Eland, which owns the decision,
+session and queue transition.
 
 ## Layout
 
@@ -77,6 +80,16 @@ model and are not read.
 - Every change is measured: a new invariant or conclusion needs a test that fails
   without it, and a conformance scenario belongs in `internal/corpus`.
 - A refusal is a first-class result: name the input that was refused.
+
+## Code search
+
+`.puku.json` configures the curated documentation and source paths used by
+puku's semantic and hybrid search. When puku is available, use
+`puku query callers|affected|symbol|references|explain` for code-graph
+questions and `puku query lexical|exact|semantic|hybrid` for text evidence; the
+index must exist (`puku index build` or `puku index refresh`). Puku is a static
+index: verify cited files and never treat an unavailable or stale index as
+coverage.
 
 ## Out of scope
 

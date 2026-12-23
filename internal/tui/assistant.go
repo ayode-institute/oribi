@@ -47,8 +47,8 @@ type AssistantView struct {
 
 // startAssistant opens the assistant for the selected question.
 func (m *Model) startAssistant() bool {
-	question, ok := m.selectedQuestion()
-	if !ok || !question.Answerable || m.AssistantPort == nil || m.Answer == nil || question.LaunchFile == "" {
+	question, ok := m.detailQuestion()
+	if !ok || !question.Answerable || m.AssistantPort == nil || m.Answer == nil {
 		return false
 	}
 	m.QuestionNotice = ""

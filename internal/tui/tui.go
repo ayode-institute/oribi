@@ -6,13 +6,14 @@
 
 // Package tui renders the interactive view of a registry.
 //
-// The layout is the fleet board's, deliberately: a fixed eight-row header band
+// The layout is the fleet board's, deliberately: a fixed nine-row header band
 // that never scrolls and is never used for body rows, split at the pane divider.
 // Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
 // gauges on the right; row 5 carries the process history beside the disk gauge;
-// row 6 the load history beside a blank; row 7 the job column headings beside
-// SELECTED DETAILS and SELECTION DETAILS; row 8 the verdict tally beside a blank.
-// The last row is the control legend. Host metrics are host-local, so they stay
+// row 6 the load history beside a blank; row 7 the byte-rate band and the live
+// tally; row 8 the Workflows/Escalations tab layer; row 9 the pane headings
+// beside SELECTED DETAILS and SELECTION DETAILS. The last row is the control
+// legend. Host metrics are host-local, so they stay
 // live when the registry is stale or unreadable.
 //
 // The body has three columns: one line per live instance on the left, that
@@ -25,10 +26,10 @@
 // journal entry the telemetry measured but does not carry. Tab reaches that
 // column too; it has its own visible cursor, scrolls to keep it in view with the
 // arrow and page keys, and draws a scrollbar when its text is taller than the
-// body. `e` replaces the body with the questions list: every escalation,
-// question and response the live rows and their current runs record, with the
-// selected row's full text below it. Nothing here is decorated with data it did
-// not read.
+// body. `e` replaces the body with the questions view: the live rows' current
+// escalations, questions and decisions, the full question history below them
+// (every record the storage tree holds, newest first), and the selected row's
+// full text. Nothing here is decorated with data it did not read.
 package tui
 
 import (
@@ -51,8 +52,8 @@ const (
 	MinimumHeight = 14
 	// WidthNotice is the exact message shown when the screen is too narrow.
 	WidthNotice = "Unable to render with screen width < 143 characters"
-	// HeaderBandRows is the fixed height of the header band: rows 1-8.
-	HeaderBandRows = 8
+	// HeaderBandRows is the fixed height of the header band: rows 1-9.
+	HeaderBandRows = 9
 
 	// WarnPercent and AlertPercent are the ONE definition of the shared
 	// percentage-gauge thresholds: green below 80, yellow from 80 to below 90,
@@ -118,6 +119,10 @@ const (
 	FocusDetails
 	FocusLogs
 	FocusSelection
+	FocusTabs
+	FocusQuestionList
+	FocusQuestionHistory
+	FocusQuestionDetail
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -294,6 +299,9 @@ type Row struct {
 	// WorkflowStatus is the version-2 execution status: running, suspended,
 	// terminal or queued. Empty means the writer recorded no workflow.
 	WorkflowStatus string
+	// SuspensionReason is the recorded suspension reason when the route is
+	// suspended (question, failure, lease, decision, dependency, completion).
+	SuspensionReason string
 	// Outcome is the terminal outcome when the status is terminal. It is empty
 	// for a running or suspended route.
 	Outcome string
@@ -311,6 +319,12 @@ type Row struct {
 	// Escalation is the human escalation the row is suspended on, when one is
 	// recorded and answerable. Nil for every other row.
 	Escalation *Escalation
+}
+
+// ClosedDelivered reports whether the row is a delivered terminal route — the
+// board's closed-delivered group.
+func (r Row) ClosedDelivered() bool {
+	return r.WorkflowStatus == "terminal" && r.Outcome == "delivered"
 }
 
 // Escalation is one recorded question waiting for a human answer. It carries
@@ -340,6 +354,39 @@ type AnswerPrompt struct {
 	CorrelationID string
 	Question      string
 	Text          string
+}
+
+// DecisionRequest is one operator action on a bare decision suspension. The
+// runner forwards it to Eland, which validates authority and performs the
+// writer transition.
+type DecisionRequest struct {
+	Question     Question
+	Ticket       uint64
+	Issue        string
+	Action       string
+	AuthorizedBy string
+	Reason       string
+	Outcome      string
+	Instructions string
+}
+
+// DecisionActions is the open action menu for one decision row. Mode is
+// "actions" or "outcomes".
+type DecisionActions struct {
+	Question Question
+	Mode     string
+	Selected int
+}
+
+// DecisionPrompt is the open text prompt for a decision action.
+type DecisionPrompt struct {
+	Question     Question
+	Action       string
+	Outcome      string
+	Stage        string
+	Reason       string
+	Text         string
+	AuthorizedBy string
 }
 
 // JobUsage is the measured use of every agent log in a job, summed. TotalTokens
@@ -395,7 +442,26 @@ type Model struct {
 	QuestionSelected int
 	QuestionOffset   int
 	questionListRows int
-	QuestionNotice   string
+	// QuestionHistory is every escalation, question and response the storage tree
+	// records, newest first. It is a separate pane below the current list: its
+	// cursor and window are independent, and QuestionHistoryFocus says which of
+	// the two lists the detail block follows.
+	QuestionHistory         []Question
+	QuestionHistorySelected int
+	QuestionHistoryOffset   int
+	QuestionHistoryFocus    bool
+	questionHistoryRows     int
+	questionHistoryIssue    string
+	QuestionNotice          string
+	// QuestionDetailCursor and QuestionDetailOffset are the cursor and window of
+	// the Escalations detail pane. questionDetailRows and questionDetailCount
+	// remember the last frame's window and line count so the keys can move the
+	// cursor before the next frame is drawn.
+	QuestionDetailCursor int
+	QuestionDetailOffset int
+	questionDetailRows   int
+	questionDetailCount  int
+	questionDetailKey    string
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
@@ -414,6 +480,15 @@ type Model struct {
 	// Analyse produces the deterministic progress analysis for one job. The caller
 	// holds the registry leaf; the board reads only what it is given.
 	Analyse func(key string) []AnalysisLine
+	// GraphFor produces the selected job's route graphic at the right column's
+	// width and redraw instant: an owning-agent diagram read from the run's
+	// accepted route and state history. It is shown in the right column instead
+	// of the progress text when Graphic is set, while the job list holds the
+	// cursor. The instant lets an active visit's wall time tick on each redraw.
+	GraphFor func(key string, width int, now time.Time) []AnalysisLine
+	// Graphic selects the route graphic rather than the progress text for the
+	// job list's right column. It is changed with t)ext and g)raphic.
+	Graphic bool
 	// MCPFor names the MCP servers a step declared, given the job and the step id
 	// a history row records. The caller reads the run's route; the board only
 	// renders it.
@@ -444,6 +519,15 @@ type Model struct {
 	// performs the call off the event loop, so a slow Eland never freezes the
 	// board.
 	pendingAnswer *AnswerRequest
+	// Decide submits an action on a bare decision suspension to Eland. Actor is
+	// the default human:<identity> authority shown in the decision prompt.
+	Decide            func(DecisionRequest) (string, error)
+	Actor             string
+	DecisionActions   *DecisionActions
+	DecisionPrompt    *DecisionPrompt
+	DecisionNotice    string
+	DecisionRequested bool
+	pendingDecision   *DecisionRequest
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
 	// lands on a job and the records have been read again, so it is never a
@@ -451,6 +535,14 @@ type Model struct {
 	analysis    []AnalysisLine
 	analysisKey string
 	analysisAt  time.Time
+	// graph is the route graphic on screen, graphKey the job it describes and
+	// graphAt the read it was computed from, so it is never a stale diagram shown
+	// against another job.
+	graph      []AnalysisLine
+	graphKey   string
+	graphAt    time.Time
+	graphNow   time.Time
+	graphWidth int
 	// HistoryStat is the selected history instance's metrics, and
 	// HistoryStatInstance is the instance it describes. Pending is set while a
 	// read is in flight. The block is shown only when the selected row matches.
@@ -543,91 +635,6 @@ type Model struct {
 	// entries is the one line per job from the last frame, so a key acts on
 	// exactly what is on screen.
 	entries []entry
-	// marks names the lines that changed at the last registry read, held until the
-	// next one.
-	marks changeMarks
-}
-
-// changeMarks is what moved at the last registry read.
-//
-// It is keyed by entity — a job's key, a detail line's label — not by screen row,
-// because a scroll or a resize moves rows without changing anything, and a
-// row-keyed diff would mark the whole pane every time the cursor moved.
-type changeMarks struct {
-	rowsAt     time.Time
-	detailAt   time.Time
-	rows       map[string]bool
-	detail     map[string]bool
-	prevRows   map[string]string
-	prevDetail map[string]string
-}
-
-// trackChanges recomputes the marks when a new read has landed and leaves them
-// alone otherwise, so a mark persists until that line changes again rather than
-// until the next keypress or scroll.
-//
-// The job list and the pane change on different cycles — the registry on its
-// refresh, the pane whenever its record lands — so each is tracked against its
-// own read.
-func (m *Model) trackChanges(wrapped []wrappedLine) {
-	m.trackRows()
-	m.trackDetail(wrapped)
-}
-
-// trackRows marks the job lines that moved at the last registry read.
-func (m *Model) trackRows() {
-	if m.ReadAt.IsZero() {
-		return
-	}
-	if !m.marks.rowsAt.IsZero() && m.marks.rowsAt.Equal(m.ReadAt) {
-		return
-	}
-	rows := make(map[string]string, len(m.entries))
-	for _, visible := range m.entries {
-		rows[visible.key] = visible.text
-	}
-	if m.marks.rowsAt.IsZero() {
-		// The first read is not a change: marking it would bold the whole screen.
-		m.marks.rows = nil
-	} else {
-		m.marks.rows = changedKeys(m.marks.prevRows, rows)
-	}
-	m.marks.prevRows, m.marks.rowsAt = rows, m.ReadAt
-}
-
-// trackDetail marks the pane's sections that moved when its record last landed.
-func (m *Model) trackDetail(wrapped []wrappedLine) {
-	if m.RecordAt.IsZero() {
-		return
-	}
-	if !m.marks.detailAt.IsZero() && m.marks.detailAt.Equal(m.RecordAt) {
-		return
-	}
-	detail := map[string]string{}
-	for _, row := range wrapped {
-		if row.label != "" {
-			detail[row.label] = row.text
-		}
-	}
-	if m.marks.detailAt.IsZero() {
-		m.marks.detail = nil
-	} else {
-		m.marks.detail = changedKeys(m.marks.prevDetail, detail)
-	}
-	m.marks.prevDetail, m.marks.detailAt = detail, m.RecordAt
-}
-
-// changedKeys returns the keys present in both snapshots whose value differs.
-// A line that has appeared or disappeared is not marked: the reader is looking for
-// what moved, not for what the last read did not have.
-func changedKeys(before, now map[string]string) map[string]bool {
-	changed := map[string]bool{}
-	for key, value := range now {
-		if previous, known := before[key]; known && previous != value {
-			changed[key] = true
-		}
-	}
-	return changed
 }
 
 // entry is one visible line of the board: one per job.
@@ -637,10 +644,13 @@ type entry struct {
 	key string
 	// text is the line's columns, without the leading status letter.
 	text string
-	// status is the ST letter: q, r, x, h, s, t or ?.
+	// status is the ST cell: q, r, x, h, sq/sf/sl/sd/se/s, t or ?.
 	status string
 	// tone is the colour of the status cell.
 	tone string
+	// divider marks the horizontal line between the live/active rows and the
+	// closed-delivered group at the bottom of the pane. It is not selectable.
+	divider bool
 }
 
 // statusWidth is the leading status column: the ST letter, a space, and the pad that
@@ -650,9 +660,21 @@ const statusWidth = 4
 
 // flatten turns the rows into the visible lines. A job is one line: there is
 // nothing below it to open, because its record pane carries every producer.
+// Closed-delivered rows sit below a horizontal divider when both groups exist;
+// the divider is not a job and the cursor skips it.
 func (m *Model) flatten(left int, now time.Time) []entry {
-	out := make([]entry, 0, len(m.Rows))
-	for _, row := range m.Rows {
+	completed := -1
+	for index, row := range m.Rows {
+		if row.ClosedDelivered() {
+			completed = index
+			break
+		}
+	}
+	out := make([]entry, 0, len(m.Rows)+1)
+	for index, row := range m.Rows {
+		if index == completed && completed > 0 {
+			out = append(out, entry{divider: true})
+		}
 		status, tone := workflowLetter(row)
 		out = append(out, entry{key: row.Key, status: status, tone: tone,
 			text: columns(row, left-statusWidth, now)})
@@ -758,6 +780,9 @@ func scrollbarCell(row, start, size int) string {
 // caller windows it to the body's rows, so the column can scroll without
 // discarding the lines below the fold.
 func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
+	if m.graphShown() {
+		return m.graphColumn(width, colour)
+	}
 	if m.analysisShown() {
 		return m.analysisColumn(width, colour)
 	}
@@ -769,6 +794,34 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 		return lines
 	}
 	return m.descriptionLines(m.details, width, now)
+}
+
+// graphShown reports whether the details column is showing the selected job's
+// route graphic instead of its progress text. Moving the cursor into the right
+// column keeps the graphic so it can be scrolled; the centre panes show their
+// own selection details there instead.
+func (m *Model) graphShown() bool {
+	return m.Graphic && (m.Focus == FocusJobs || m.Focus == FocusSelection) && len(m.entries) > 0
+}
+
+// graphColumn wraps the selected job's route graphic into the right column.
+func (m *Model) graphColumn(width int, colour bool) []string {
+	source := m.graph
+	if m.GraphFor == nil || m.graphKey != m.selectedKey() {
+		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "no route graph available for this job."}}
+	} else if len(m.graph) == 0 {
+		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "no route graph recorded for this job."}}
+	}
+	lines := []string{}
+	for _, line := range source {
+		for _, row := range wrapAnalysis(line.Text, width) {
+			if line.Adverse {
+				row = style(row, adverseStyle, colour)
+			}
+			lines = append(lines, row)
+		}
+	}
+	return lines
 }
 
 // analysisShown reports whether the details column is showing the analysis for
@@ -831,6 +884,30 @@ func (m *Model) syncAnalysis() {
 	moved := entry.key != m.analysisKey
 	m.analysis = m.Analyse(entry.key)
 	m.analysisKey, m.analysisAt = entry.key, m.ReadAt
+	if moved {
+		m.SelectionCursor, m.SelectionOffset = 0, 0
+	}
+}
+
+// syncGraph keeps the route graphic showing the selected job while graphic mode
+// is active. It recomputes when the cursor lands on another job, the records are
+// read again, or a new redraw second arrives, so an active visit's wall time
+// ticks and the diagram never lags the selection.
+func (m *Model) syncGraph(width int, now time.Time) {
+	if !m.Graphic || m.GraphFor == nil || len(m.entries) == 0 {
+		if !m.Graphic {
+			m.graph, m.graphKey, m.graphAt, m.graphNow, m.graphWidth = nil, "", time.Time{}, time.Time{}, 0
+		}
+		return
+	}
+	entry := m.entries[m.Selected]
+	stamp := now.Truncate(time.Second)
+	if entry.key == m.graphKey && m.ReadAt.Equal(m.graphAt) && m.graphWidth == width && stamp.Equal(m.graphNow) {
+		return
+	}
+	moved := entry.key != m.graphKey
+	m.graph = m.GraphFor(entry.key, width, now)
+	m.graphKey, m.graphAt, m.graphNow, m.graphWidth = entry.key, m.ReadAt, stamp, width
 	if moved {
 		m.SelectionCursor, m.SelectionOffset = 0, 0
 	}
@@ -1293,10 +1370,13 @@ func (m *Model) moveHistoryMCP(delta int) bool {
 // job's current instance and that instance is still live. Only that row's wall
 // ticks; an older row, even one with no stop row, is history.
 func (m *Model) historyInstanceIsRunning(instance string) bool {
-	if instance == "" || m.Selected < 0 || m.Selected >= len(m.Rows) {
+	if instance == "" {
 		return false
 	}
-	row := m.Rows[m.Selected]
+	row, ok := m.selectedRow()
+	if !ok {
+		return false
+	}
 	return row.Instance == instance && (row.Verdict == "working" || row.Verdict == "stalled")
 }
 
@@ -1402,7 +1482,7 @@ var detailDescriptions = map[string]string{
 	"evidence":    "The supervisor's run key, which names Klipspringer's raw evidence directory.",
 	"history":     "The instances that have worked this issue, newest first.",
 	"verdict":     "The verdict the writer recorded, with the reason it recorded.",
-	"state":       "The instance state and idle time the writer recorded.",
+	"state":       "The recorded state phrase, and the instance state and idle time the writer recorded.",
 	"refusal":     "The reason the writer recorded for refusing this instance.",
 	"model":       "The model identity the writer recorded, kept as provenance.",
 	"progress":    "The progress counters the writer recorded for the current instance.",
@@ -1442,6 +1522,14 @@ func (m *Model) focusName() string {
 		return "logs"
 	case FocusSelection:
 		return "selection"
+	case FocusTabs:
+		return "tabs"
+	case FocusQuestionList:
+		return "questions"
+	case FocusQuestionHistory:
+		return "history"
+	case FocusQuestionDetail:
+		return "detail"
 	}
 	return "jobs"
 }
@@ -1454,10 +1542,6 @@ const (
 	jqKey    = "\x1b[1;34m"
 	jqString = "\x1b[0;32m"
 	jqNull   = "\x1b[0;90m"
-	// The bold variants keep a changed row's mark: jqString and jqNull lead with
-	// SGR 0, which would clear the bold the row carries.
-	jqStringBold = "\x1b[1;32m"
-	jqNullBold   = "\x1b[1;90m"
 )
 
 // bracketRow marks one physical row of a selected logical line without moving
@@ -1656,19 +1740,6 @@ func recordColour(text string, label bool) string {
 		seen++
 	}
 	return out.String()
-}
-
-// boldColoured draws a palette-coloured row bold. Every colour ends with a reset,
-// which would also end the bold, so bold is re-asserted after each reset; the
-// green and null prefixes are swapped for their bold counterparts for the same
-// reason.
-func boldColoured(text string) string {
-	text = strings.ReplaceAll(text, jqString, jqStringBold)
-	text = strings.ReplaceAll(text, jqNull, jqNullBold)
-	if !strings.Contains(text, resetStyle) {
-		return boldStyle + text + resetStyle
-	}
-	return boldStyle + strings.ReplaceAll(text, resetStyle, resetStyle+boldStyle) + resetStyle
 }
 
 // looksJSONDetail reports whether a details line is, or contains, a JSON
@@ -2453,16 +2524,16 @@ func workflowStyle(status, outcome string) string {
 	case "suspended":
 		return yellowStyle
 	case "terminal":
-		if outcome == "delivered" {
-			return greenStyle
-		}
+		// A terminal route is not actively running, so it is yellow even when
+		// the outcome is delivered.
 		return yellowStyle
 	}
 	return ""
 }
 
 // verdictStyle colours a row by the verdict it reports. Only a working verdict
-// is green; stalled is a measurement, not a fault, so it is yellow.
+// is green; stalled is a measurement, not a fault, so it is yellow. A succeeded
+// or closed task is finished, not running, so it is yellow too.
 func verdictStyle(verdict string) string {
 	switch verdict {
 	case "working":
@@ -2472,7 +2543,7 @@ func verdictStyle(verdict string) string {
 	case "suspended":
 		return yellowStyle
 	case "succeeded":
-		return greenStyle
+		return yellowStyle
 	case "closed":
 		return yellowStyle
 	case "queued":
@@ -2512,11 +2583,8 @@ func workflowLetter(row Row) (string, string) {
 	case "queued":
 		return "q", cyanStyle
 	case "suspended":
-		return "s", yellowStyle
+		return render.SuspensionCode(row.SuspensionReason), yellowStyle
 	case "terminal":
-		if row.Outcome == "delivered" || (row.Outcome == "" && row.Verdict == "succeeded") {
-			return "t", greenStyle
-		}
 		return "t", yellowStyle
 	case "running":
 		if row.Kind == "author" {
@@ -2532,10 +2600,12 @@ func workflowLetter(row Row) (string, string) {
 	switch row.Verdict {
 	case "queued":
 		return "q", cyanStyle
-	case "suspended", "lease-pending":
-		return "s", yellowStyle
+	case "suspended":
+		return render.SuspensionCode(row.SuspensionReason), yellowStyle
+	case "lease-pending":
+		return render.SuspensionCode("lease"), yellowStyle
 	case "succeeded":
-		return "t", greenStyle
+		return "t", yellowStyle
 	case "closed":
 		return "t", yellowStyle
 	case "working", "stalled", "dead":
@@ -2773,7 +2843,8 @@ func orDash(text string) string {
 }
 
 // headerBand renders exactly HeaderBandRows lines. Row 1 is the title, rows 2-7
-// are split into the three columns, and row 8 is the panes' title bar.
+// are split into the three columns, row 8 is the Workflows/Escalations tab
+// layer, and row 9 is the panes' title bar.
 func (m *Model) headerBand(width, left, center, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
 	title, titleStyle := m.titleText()
 	cpu, swap := "", ""
@@ -2817,10 +2888,12 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	}
 	if m.Assistant != nil {
 		titleBar = []string{line("AI ASSISTANT", width)}
+	} else if m.DecisionActions != nil || m.DecisionPrompt != nil {
+		titleBar = []string{line("DECISION ACTIONS", width)}
 	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	}
-	questionTally, questionTallyStyle := m.questionTally()
+	questionTally, questionTallyStyle := m.questionTally(right)
 	return []string{
 		style(line(title, width), titleStyle, colour),
 		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), line(fmt.Sprintf("%*s", right, questionTally), right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), questionTallyStyle, colour),
@@ -2833,6 +2906,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		// the live tally and nothing else, so the fleet's size is read at the edge
 		// of the band rather than under the filesystem gauges.
 		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
+		m.tabsRow(width, colour),
 		titleBarRow(titleBar, colour),
 	}
 }
@@ -2871,6 +2945,16 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
+	if m.DecisionActions != nil {
+		lines = append(lines, m.decisionActionsBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.DecisionPrompt != nil {
+		lines = append(lines, m.decisionPromptBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
 	if m.QuestionsOpen {
 		lines = append(lines, m.questionsBody(width, rows, now, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
@@ -2904,6 +2988,13 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		m.paneRows = 1
 	}
 	m.reconcile(rows)
+	// The graphic lays out to one column less than the right column so a
+	// scrollbar cell can be appended without wrapping the diagram.
+	graphWidth := right - 1
+	if graphWidth < 1 {
+		graphWidth = 1
+	}
+	m.syncGraph(graphWidth, now)
 
 	// The scrollbar is the record column's last cell when the record outgrows the
 	// pane. Measure at the full width first; when the bar is needed, re-wrap one
@@ -2919,7 +3010,6 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	m.details = details
 	m.detailLines = len(details)
 	m.resolveDetailAnchor()
-	m.trackChanges(details)
 	maxDetail := len(details) - m.paneRows
 	if maxDetail < 0 {
 		maxDetail = 0
@@ -3005,46 +3095,46 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		extraRow := false
 		if position < len(m.entries) {
 			visible := m.entries[position]
-			prefix := line(visible.status, statusWidth)
-			rest := line(visible.text, left-statusWidth)
-			if position == m.Selected {
-				// Brackets mark the selection whether or not this pane holds the
-				// cursor; inverse is only the cursor. The opening bracket takes
-				// the status pad, so the text keeps its column. The closing one
-				// follows the last non-space character, so a wide pane does not
-				// leave it stranded at the far edge. A row that fills the column
-				// takes the divider's leading space for the bracket: the full
-				// key stays readable and the row keeps its width.
-				prefix = line(visible.status, statusWidth-1) + "["
-				available := left - statusWidth
-				content := strings.TrimRight(visible.text, " ")
-				if displayWidth(content) >= available {
-					content = line(content, available)
-					rest = content + "]"
-					extraRow = true
-				} else {
-					rest = line(content+"]", available)
+			if visible.divider {
+				jobLine = line(strings.Repeat("─", left), left)
+			} else {
+				prefix := line(visible.status, statusWidth)
+				rest := line(visible.text, left-statusWidth)
+				if position == m.Selected {
+					// Brackets mark the selection whether or not this pane holds the
+					// cursor; inverse is only the cursor. The opening bracket takes
+					// the status pad, so the text keeps its column. The closing one
+					// follows the last non-space character, so a wide pane does not
+					// leave it stranded at the far edge. A row that fills the column
+					// takes the divider's leading space for the bracket: the full
+					// key stays readable and the row keeps its width.
+					prefix = line(visible.status, statusWidth-1) + "["
+					available := left - statusWidth
+					content := strings.TrimRight(visible.text, " ")
+					if displayWidth(content) >= available {
+						content = line(content, available)
+						rest = content + "]"
+						extraRow = true
+					} else {
+						rest = line(content+"]", available)
+					}
 				}
-			}
-			switch {
-			// Exactly one pane shows the cursor: the one with focus.
-			case position == m.Selected && m.Focus == FocusJobs:
-				// One surface: the status cell is inside the cursor row too.
-				jobLine = style(prefix+rest, selectStyle, colour)
-			case position == m.Selected:
-				// The bracketed selection stays bright white while the cursor is
-				// in another pane.
-				jobLine = style(prefix+rest, selectionStyle, colour)
-			case m.Focus == FocusJobs:
-				escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
-				if m.marks.rows[visible.key] {
-					escape = boldStyle + escape
+				switch {
+				// Exactly one pane shows the cursor: the one with focus.
+				case position == m.Selected && m.Focus == FocusJobs:
+					// One surface: the status cell is inside the cursor row too.
+					jobLine = style(prefix+rest, selectStyle, colour)
+				case position == m.Selected:
+					// The bracketed selection stays bright white while the cursor is
+					// in another pane.
+					jobLine = style(prefix+rest, selectionStyle, colour)
+				default:
+					// Colour belongs to the row, not to the cursor's location: moving
+					// the cursor to another pane leaves every unselected job's status
+					// and verdict colours intact.
+					escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
+					jobLine = style(prefix, visible.tone, colour) + style(rest, escape, colour)
 				}
-				jobLine = style(prefix, visible.tone, colour) + style(rest, escape, colour)
-			case m.marks.rows[visible.key]:
-				jobLine = style(prefix, visible.tone, colour) + style(rest, boldStyle, colour)
-			default:
-				jobLine = style(prefix, visible.tone, colour) + rest
 			}
 		}
 
@@ -3118,8 +3208,6 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 						record = style(record, m.detailCursorStyle(), colour)
 					case selected && historyMark:
 						record = style(record, selectionStyle, colour)
-					case m.marks.detail[details[at].label] && colour:
-						record = boldColoured(recordColour(record, label))
 					case colour:
 						record = recordColour(record, label)
 					}
@@ -3140,7 +3228,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			divider = "| "
 		}
 		rightCell := line(rightText, selectionWidth)
-		if (m.DetailLogs || m.analysisShown()) && colour {
+		if (m.DetailLogs || m.analysisShown() || m.graphShown()) && colour {
 			// The details and the analysis are already styled; line() sanitises
 			// control characters and would strip the escapes, leaving their text
 			// behind. fit them first, then pad the visible cells.
@@ -3167,6 +3255,18 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 func (m *Model) hintBar() string {
 	if m.Assistant != nil {
 		return m.assistantHintBar()
+	}
+	if m.DecisionPrompt != nil {
+		return m.decisionPromptHintBar()
+	}
+	if m.DecisionActions != nil {
+		return m.decisionActionsHintBar()
+	}
+	if m.Focus == FocusTabs {
+		if m.QuestionsOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · Tab→current · ⇧Tab→detail · q quit"
+		}
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
@@ -3211,6 +3311,8 @@ func (m *Model) hintBar() string {
 		}
 	}
 	switch m.Focus {
+	case FocusTabs:
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · Tab→jobs · ⇧Tab→selection · q quit"
 	case FocusDetails:
 		return legends + " | ↑/↓ · PgUp/Dn page · Home/End · ←/→ log" + follow + " · Tab→selection" + escalations + refresh + answer + notice
 	case FocusLogs:
@@ -3218,7 +3320,7 @@ func (m *Model) hintBar() string {
 	case FocusSelection:
 		return legends + " | ↑/↓ · PgUp/Dn page · Home/End · ⇧Tab→details" + escalations + refresh + answer + notice
 	}
-	return legends + " | ↑/↓ · PgUp/Dn page · Home/End · Tab→logs" + escalations + refresh + answer + notice
+	return legends + " | ↑/↓ · PgUp/Dn page · Home/End · Tab→logs · t)ext · g)raphic" + escalations + refresh + answer + notice
 }
 
 // reconcile keeps the selection and the job list scroll inside the visible window.
@@ -3249,6 +3351,59 @@ func indexInStripped(lines []string, want string, near int) int {
 		}
 	}
 	return best
+}
+
+// moveJobSelection moves the job-list cursor by delta selectable rows, skipping
+// the group divider. Fewer than delta rows remaining stops on the last job.
+func (m *Model) moveJobSelection(delta int) {
+	if len(m.entries) == 0 || delta == 0 {
+		return
+	}
+	step := 1
+	if delta < 0 {
+		step = -1
+		delta = -delta
+	}
+	index := m.Selected
+	if index < 0 || index >= len(m.entries) || m.entries[index].divider {
+		m.setJobSelectionEdge(delta < 0)
+		index = m.Selected
+	}
+	for delta > 0 {
+		next := index + step
+		for next >= 0 && next < len(m.entries) && m.entries[next].divider {
+			next += step
+		}
+		if next < 0 || next >= len(m.entries) {
+			break
+		}
+		index = next
+		delta--
+	}
+	m.Selected = index
+}
+
+// setJobSelectionEdge puts the job-list cursor on the first or last selectable
+// row, skipping the group divider.
+func (m *Model) setJobSelectionEdge(last bool) {
+	if len(m.entries) == 0 {
+		m.Selected = 0
+		return
+	}
+	if last {
+		for index := len(m.entries) - 1; index >= 0; index-- {
+			if !m.entries[index].divider {
+				m.Selected = index
+				return
+			}
+		}
+	}
+	for index := 0; index < len(m.entries); index++ {
+		if !m.entries[index].divider {
+			m.Selected = index
+			return
+		}
+	}
 }
 
 // restoreSelected puts the cursor back on key after the rows were rebuilt. A job
@@ -3292,6 +3447,13 @@ func (m *Model) reconcile(rows int) {
 	}
 	if m.Selected < 0 {
 		m.Selected = 0
+	}
+	if m.entries[m.Selected].divider {
+		if m.Selected+1 < len(m.entries) {
+			m.Selected++
+		} else if m.Selected > 0 {
+			m.Selected--
+		}
 	}
 	if m.Selected < m.ListOffset {
 		m.ListOffset = m.Selected

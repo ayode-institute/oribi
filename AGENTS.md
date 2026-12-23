@@ -11,7 +11,8 @@ https://ayode.institute
 Read `README.md`. This is a public MIT project. It reads a registry and reports
 what it says. It writes nothing except the operator-confirmed removal of one
 `_succeeded` index link (`r` in the TUI): that unlinks exactly the named entry
-and alters nothing else.
+and alters nothing else. Its answer, assistant and decision actions are loopback
+MCP calls to Eland, which owns the decision, session and queue transition.
 
 ## A reader never forms a second opinion
 
@@ -54,6 +55,15 @@ bytes.
 
 A refusal is a first-class result: name the input that was refused, never repair
 it silently.
+
+## Code retrieval
+
+`.puku.json` selects the curated documentation and source paths for puku. When
+puku is available, build or refresh the index (`puku index build` or
+`puku index refresh`) and use its code-graph and search commands (`puku query
+callers|affected|symbol|references|explain`, `lexical|exact|semantic|hybrid`)
+to inspect callers and documentation. Verify cited files before relying on an
+answer; puku is a static index, not proof of behaviour.
 
 ## Workflow
 
