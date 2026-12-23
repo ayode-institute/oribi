@@ -301,8 +301,8 @@ func TestBoardShowsOneLinePerJob(t *testing.T) {
 	if !strings.Contains(left(rows[10]), "job-2") {
 		t.Fatalf("row 11 = %q, want the second job line", rows[10])
 	}
-	if got := strings.TrimSpace(left(rows[11])); got != "" {
-		t.Fatalf("row 12 = %q, want no producer line below the jobs", got)
+	if !strings.Contains(left(rows[11]), "TOTAL open") {
+		t.Fatalf("row 12 = %q, want the open subtotal below the jobs", rows[11])
 	}
 	for _, removed := range []string{"▾", "▸", "Hartebeest", "Klipspringer", "Blesbok"} {
 		if strings.Contains(strings.Join(rows[HeaderBandRows:], "\n"), removed) {
@@ -1437,16 +1437,47 @@ func TestWorkflowLetterPrecedence(t *testing.T) {
 		{Row{QueueStatus: "suspended", Kind: "author"}, "s"},
 		{Row{WorkflowStatus: "terminal", Outcome: "delivered"}, "t"},
 		{Row{WorkflowStatus: "terminal", Outcome: "superseded"}, "t"},
+		{Row{WorkflowStatus: "running", Verdict: "working", Kind: "author"}, "r"},
+		{Row{WorkflowStatus: "running", Verdict: "working", StateKind: "holding"}, "h"},
+		{Row{WorkflowStatus: "running", Verdict: "working", StateKind: "work"}, "x"},
 		{Row{WorkflowStatus: "running", Kind: "author"}, "r"},
 		{Row{WorkflowStatus: "running", StateKind: "holding"}, "h"},
 		{Row{WorkflowStatus: "running", StateKind: "work"}, "x"},
+		{Row{WorkflowStatus: "running", Verdict: "dead", StateKind: "work"}, "?"},
+		{Row{WorkflowStatus: "running", Verdict: "stalled", StateKind: "work"}, "?"},
+		{Row{WorkflowStatus: "running", Verdict: "unmeasured", Kind: "author"}, "?"},
+		{Row{WorkflowStatus: "running", Verdict: "dead", StateKind: "holding"}, "?"},
 		{Row{Verdict: "working"}, "x"},
+		{Row{Verdict: "dead"}, "?"},
 		{Row{Verdict: "succeeded"}, "t"},
 		{Row{Verdict: "closed"}, "t"},
 		{Row{Verdict: "unmeasured"}, "?"},
 	} {
 		if got, _ := workflowLetter(tc.row); got != tc.want {
 			t.Fatalf("workflowLetter(%+v) = %q, want %q", tc.row, got, tc.want)
+		}
+	}
+}
+
+// A stale running workflow record does not show as executing when the liveness
+// verdict says the task is not working; its status cell keeps the verdict tone.
+func TestStaleRunningWorkflowDoesNotClaimExecuting(t *testing.T) {
+	for verdict, tone := range map[string]string{
+		"dead":       redStyle,
+		"failed":     redStyle,
+		"stalled":    yellowStyle,
+		"suspended":  yellowStyle,
+		"unmeasured": cyanStyle,
+	} {
+		for _, row := range []Row{
+			{WorkflowStatus: "running", StateKind: "work", Verdict: verdict},
+			{WorkflowStatus: "running", StateKind: "holding", Verdict: verdict},
+			{WorkflowStatus: "running", Kind: "author", Verdict: verdict},
+		} {
+			letter, gotTone := workflowLetter(row)
+			if letter != "?" || gotTone != tone {
+				t.Fatalf("workflowLetter(%+v) = %q/%q, want ?/%q", row, letter, gotTone, tone)
+			}
 		}
 	}
 }
@@ -1951,9 +1982,9 @@ func TestSelectedJobRowKeepsItsBracketsWhenUnfocused(t *testing.T) {
 	if !strings.Contains(rows[9], "x  [") || !strings.Contains(rows[9], "job-1]") {
 		t.Fatalf("row 10 = %q, want a bracketed selection while the pane is unfocused", rows[9])
 	}
-	// There is no second line under the job: nothing else can be bracketed.
-	if got := strings.TrimSpace(strings.SplitN(rows[10], " | ", 2)[0]); got != "" {
-		t.Fatalf("row 11 = %q, the job list has only one line", got)
+	// The summary line under the job carries no selection bracket.
+	if got := strings.SplitN(rows[10], " | ", 2)[0]; strings.Contains(got, "[") {
+		t.Fatalf("row 11 = %q, the summary line must not be bracketed", got)
 	}
 }
 

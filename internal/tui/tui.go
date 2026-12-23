@@ -651,7 +651,13 @@ type entry struct {
 	// divider marks the horizontal line between the live/active rows and the
 	// closed-delivered group at the bottom of the pane. It is not selectable.
 	divider bool
+	// summary marks a group subtotal line (open or closed below the divider).
+	// It is not selectable.
+	summary bool
 }
+
+// selectable reports whether the cursor may land on the entry.
+func (e entry) selectable() bool { return !e.divider && !e.summary }
 
 // statusWidth is the leading status column: the ST letter, a space, and the pad that
 // keeps the ST heading from running into WORKFLOW. Every body line carries it, so
@@ -661,25 +667,82 @@ const statusWidth = 4
 // flatten turns the rows into the visible lines. A job is one line: there is
 // nothing below it to open, because its record pane carries every producer.
 // Closed-delivered rows sit below a horizontal divider when both groups exist;
-// the divider is not a job and the cursor skips it.
+// the divider and the two group subtotal lines are not jobs and the cursor
+// skips them.
 func (m *Model) flatten(left int, now time.Time) []entry {
-	completed := -1
-	for index, row := range m.Rows {
+	if len(m.Rows) == 0 {
+		return nil
+	}
+	openRows, closedRows := []Row{}, []Row{}
+	for _, row := range m.Rows {
 		if row.ClosedDelivered() {
-			completed = index
-			break
+			closedRows = append(closedRows, row)
+		} else {
+			openRows = append(openRows, row)
 		}
 	}
-	out := make([]entry, 0, len(m.Rows)+1)
-	for index, row := range m.Rows {
-		if index == completed && completed > 0 {
-			out = append(out, entry{divider: true})
+	out := make([]entry, 0, len(m.Rows)+3)
+	appendRows := func(rows []Row) {
+		for _, row := range rows {
+			status, tone := workflowLetter(row)
+			out = append(out, entry{key: row.Key, status: status, tone: tone,
+				text: columns(row, left-statusWidth, now)})
 		}
-		status, tone := workflowLetter(row)
-		out = append(out, entry{key: row.Key, status: status, tone: tone,
-			text: columns(row, left-statusWidth, now)})
 	}
+	appendRows(openRows)
+	out = append(out, entry{summary: true, text: summaryColumns(left-statusWidth, "TOTAL open", openRows, now)})
+	if len(openRows) > 0 && len(closedRows) > 0 {
+		out = append(out, entry{divider: true})
+	}
+	appendRows(closedRows)
+	out = append(out, entry{summary: true, text: summaryColumns(left-statusWidth, "TOTAL closed", closedRows, now)})
 	return out
+}
+
+// summaryColumns renders one group subtotal aligned with the usage columns.
+// The totals are absent (all dashes) when any row's usage is unavailable, so a
+// partial sum is never presented as a total.
+func summaryColumns(left int, label string, rows []Row, now time.Time) string {
+	return line(label, verdictWidth) + " " + line("", idleWidth) + " " +
+		line("", stepWidth) + " " + usageColumns(summaryUsage(rows, now), left, now) + " " +
+		line("", keyWidth(left))
+}
+
+// summaryUsage sums the measured usage of one group. Every row must carry a
+// measured usage record; a single absent record makes the whole total unknown
+// (nil), and a single absent cost leaves the cost cell unknown while the
+// measurable counters can still sum. A running row's wall time advances with
+// the frame clock, matching its own row.
+func summaryUsage(rows []Row, now time.Time) *JobUsage {
+	total := &JobUsage{}
+	costKnown := true
+	cost := 0.0
+	for _, row := range rows {
+		if row.Usage == nil {
+			return nil
+		}
+		usage := row.Usage
+		total.TotalTokens += usage.TotalTokens
+		total.ToolCalls += usage.ToolCalls
+		total.Agents += usage.Agents
+		wall := usage.Wall
+		if usage.Running && !usage.WallAt.IsZero() && now.After(usage.WallAt) {
+			wall += now.Sub(usage.WallAt)
+		}
+		total.Wall += wall
+		if usage.CostUSD == nil {
+			costKnown = false
+		} else {
+			cost += *usage.CostUSD
+		}
+		if usage.CostEstimated {
+			total.CostEstimated = true
+		}
+	}
+	if costKnown {
+		total.CostUSD = &cost
+	}
+	return total
 }
 
 // detailsHeading names what the pane is showing.
@@ -2587,6 +2650,13 @@ func workflowLetter(row Row) (string, string) {
 	case "terminal":
 		return "t", yellowStyle
 	case "running":
+		// A running workflow record is not proof of execution: the graph treats
+		// only liveness verdict working as actively running, so the status cell
+		// must not claim executing when the liveness row says dead, stalled,
+		// suspended or unmeasured.
+		if row.Verdict != "" && row.Verdict != "working" {
+			return "?", nonRunningTone(row.Verdict)
+		}
 		if row.Kind == "author" {
 			return "r", greenStyle
 		}
@@ -2608,10 +2678,22 @@ func workflowLetter(row Row) (string, string) {
 		return "t", yellowStyle
 	case "closed":
 		return "t", yellowStyle
-	case "working", "stalled", "dead":
+	case "working":
 		return "x", ""
+	case "stalled", "dead":
+		return "?", nonRunningTone(row.Verdict)
 	}
 	return "?", yellowStyle
+}
+
+// nonRunningTone keeps the liveness verdict's colour when a stale running
+// workflow cannot be shown as executing: dead/failed is red, stalled/suspended
+// yellow, and unmeasured or queued informational cyan.
+func nonRunningTone(verdict string) string {
+	if tone := verdictStyle(verdict); tone != "" {
+		return tone
+	}
+	return yellowStyle
 }
 
 // headerRow joins the three column cells of the header band. Each cell is
@@ -3097,6 +3179,8 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			visible := m.entries[position]
 			if visible.divider {
 				jobLine = line(strings.Repeat("─", left), left)
+			} else if visible.summary {
+				jobLine = style(line(strings.Repeat(" ", statusWidth)+visible.text, left), visible.tone, colour)
 			} else {
 				prefix := line(visible.status, statusWidth)
 				rest := line(visible.text, left-statusWidth)
@@ -3365,13 +3449,13 @@ func (m *Model) moveJobSelection(delta int) {
 		delta = -delta
 	}
 	index := m.Selected
-	if index < 0 || index >= len(m.entries) || m.entries[index].divider {
+	if index < 0 || index >= len(m.entries) || !m.entries[index].selectable() {
 		m.setJobSelectionEdge(delta < 0)
 		index = m.Selected
 	}
 	for delta > 0 {
 		next := index + step
-		for next >= 0 && next < len(m.entries) && m.entries[next].divider {
+		for next >= 0 && next < len(m.entries) && !m.entries[next].selectable() {
 			next += step
 		}
 		if next < 0 || next >= len(m.entries) {
@@ -3384,7 +3468,7 @@ func (m *Model) moveJobSelection(delta int) {
 }
 
 // setJobSelectionEdge puts the job-list cursor on the first or last selectable
-// row, skipping the group divider.
+// row, skipping the group divider and subtotal lines.
 func (m *Model) setJobSelectionEdge(last bool) {
 	if len(m.entries) == 0 {
 		m.Selected = 0
@@ -3392,18 +3476,43 @@ func (m *Model) setJobSelectionEdge(last bool) {
 	}
 	if last {
 		for index := len(m.entries) - 1; index >= 0; index-- {
-			if !m.entries[index].divider {
+			if m.entries[index].selectable() {
 				m.Selected = index
 				return
 			}
 		}
 	}
 	for index := 0; index < len(m.entries); index++ {
-		if !m.entries[index].divider {
+		if m.entries[index].selectable() {
 			m.Selected = index
 			return
 		}
 	}
+}
+
+// selectableEntryNear returns the nearest selectable job entry from index,
+// preferring later rows before earlier ones.
+func (m *Model) selectableEntryNear(index int) int {
+	if len(m.entries) == 0 {
+		return 0
+	}
+	if index < 0 {
+		index = 0
+	}
+	if index >= len(m.entries) {
+		index = len(m.entries) - 1
+	}
+	for at := index; at < len(m.entries); at++ {
+		if m.entries[at].selectable() {
+			return at
+		}
+	}
+	for at := index - 1; at >= 0; at-- {
+		if m.entries[at].selectable() {
+			return at
+		}
+	}
+	return index
 }
 
 // restoreSelected puts the cursor back on key after the rows were rebuilt. A job
@@ -3448,12 +3557,8 @@ func (m *Model) reconcile(rows int) {
 	if m.Selected < 0 {
 		m.Selected = 0
 	}
-	if m.entries[m.Selected].divider {
-		if m.Selected+1 < len(m.entries) {
-			m.Selected++
-		} else if m.Selected > 0 {
-			m.Selected--
-		}
+	if !m.entries[m.Selected].selectable() {
+		m.Selected = m.selectableEntryNear(m.Selected)
 	}
 	if m.Selected < m.ListOffset {
 		m.ListOffset = m.Selected
