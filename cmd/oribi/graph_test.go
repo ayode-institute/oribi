@@ -63,9 +63,9 @@ func TestRouteGraphShowsOwningAgentsWithCurrentAndVisitedMarkers(t *testing.T) {
 		"🟩 current running · 🟨 current not running · 🟦 visited · ⬜ future",
 		"current   implemented · agent-implementation",
 		"[*]",
-		"🟦 agent-triage x 1 1s",
-		"🟦 agent-planning x 1 2h 3m 12s",
-		"🟩 agent-implementation x 1 5s",
+		"🟦 agent-triage x 1. 1s / 1s",
+		"🟦 agent-planning x 1. 2h 3m 12s / 2h 3m 12s",
+		"🟩 agent-implementation x 1. 5s / 5s",
 		"⬜ agent-fixer x 0",
 		"⬜ agent-archivist x 0",
 		"[*] closed",
@@ -122,7 +122,7 @@ func TestRouteGraphMarksTerminalCurrentInsteadOfItsOwner(t *testing.T) {
 	for _, want := range []string{
 		"current   closed · agent-archivist · terminal",
 		"🟨 [*] closed",
-		"🟦 agent-archivist x 1 1s",
+		"🟦 agent-archivist x 1. 1s / 1s",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("terminal route graph lacks %q:\n%s", want, joined)
@@ -152,34 +152,38 @@ func TestRouteGraphSumsVisitsAcrossStatesOwnedBySameAgent(t *testing.T) {
 		currentRun: "run-1", currentState: "planned", running: false, width: 80,
 		now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC),
 	}))
-	if !strings.Contains(joined, "🟦 agent-triage x 2 1m 8s") {
+	if !strings.Contains(joined, "🟦 agent-triage x 2. 3s / 1m 8s") {
 		t.Fatalf("agent-triage did not sum its two visits across states:\n%s", joined)
 	}
 }
 
-// A running visit ticks its wall time on each redraw without double-counting the
-// visit count or losing completed visits.
+// A running visit shows its current elapsed time over the cumulative wall time
+// and ticks on each redraw without double-counting the visit count or losing
+// completed visits.
 func TestRouteGraphLiveTicksActiveNodeWallTime(t *testing.T) {
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	route := graphRouteFixture()
 	history := []records.RouteState{
 		{Run: "run-1", From: "triaged", To: "planned", DurationMs: 2_000},
+		{Run: "run-1", From: "planned", To: "implemented", DurationMs: 10_000},
+		{Run: "run-1", From: "implemented", To: "fixing", DurationMs: 4_000},
+		{Run: "run-1", From: "fixing", To: "implemented", DurationMs: 1_000},
 	}
 	first := textsOf(routeGraph(routeGraphInput{
-		route: route, history: history, currentRun: "run-1", currentState: "planned",
+		route: route, history: history, currentRun: "run-1", currentState: "implemented",
 		running: true, activeStart: base, width: 80, now: base.Add(3 * time.Second),
 	}))
 	second := textsOf(routeGraph(routeGraphInput{
-		route: route, history: history, currentRun: "run-1", currentState: "planned",
+		route: route, history: history, currentRun: "run-1", currentState: "implemented",
 		running: true, activeStart: base, width: 80, now: base.Add(8 * time.Second),
 	}))
-	if !strings.Contains(first, "🟩 agent-planning x 1 3s") {
-		t.Fatalf("first active redraw lacks 3s active time:\n%s", first)
+	if !strings.Contains(first, "🟩 agent-implementation x 2. 3s / 7s") {
+		t.Fatalf("first active redraw lacks 3s current over 7s total:\n%s", first)
 	}
-	if !strings.Contains(second, "🟩 agent-planning x 1 8s") {
-		t.Fatalf("second active redraw did not tick to 8s:\n%s", second)
+	if !strings.Contains(second, "🟩 agent-implementation x 2. 8s / 12s") {
+		t.Fatalf("second active redraw did not tick to 8s over 12s:\n%s", second)
 	}
-	if !strings.Contains(second, "🟦 agent-triage x 1 2s") {
+	if !strings.Contains(second, "🟦 agent-planning x 1. 10s / 10s") {
 		t.Fatalf("completed visit was lost on the active redraw:\n%s", second)
 	}
 }
@@ -226,10 +230,10 @@ func TestRouteGraphReportsMissingDurationData(t *testing.T) {
 		now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC),
 	})
 	joined := textsOf(lines)
-	if !strings.Contains(joined, "🟦 agent-triage x 1 wall time unavailable") {
+	if !strings.Contains(joined, "🟦 agent-triage x 1. wall time unavailable") {
 		t.Fatalf("missing durationMs did not make wall time unavailable:\n%s", joined)
 	}
-	if strings.Contains(joined, "agent-triage x 1 0s") {
+	if strings.Contains(joined, "agent-triage x 1. 0s") {
 		t.Fatalf("missing durationMs was invented as zero seconds:\n%s", joined)
 	}
 	reason := "duration  unavailable: agent-triage: 1 of 1 recorded visit(s) record no durationMs"
@@ -260,7 +264,7 @@ func TestRouteGraphReportsActiveVisitWithoutStart(t *testing.T) {
 		now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC),
 	})
 	joined := textsOf(lines)
-	if !strings.Contains(joined, "🟩 agent-planning x 1 wall time unavailable") {
+	if !strings.Contains(joined, "🟩 agent-planning x 1. wall time unavailable") {
 		t.Fatalf("active visit without start did not report unavailable wall time:\n%s", joined)
 	}
 	if !strings.Contains(joined, "duration  unavailable: agent-planning: active visit start: workflow timestamp is absent") {

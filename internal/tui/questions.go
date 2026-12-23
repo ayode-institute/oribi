@@ -689,7 +689,7 @@ func (m *Model) rowIndexForQuestion(question Question) int {
 	}
 	key := m.Rows[rowIndex].Key
 	for index := range m.entries {
-		if !m.entries[index].divider && m.entries[index].key == key {
+		if m.entries[index].selectable() && m.entries[index].key == key {
 			return index
 		}
 	}

@@ -107,16 +107,16 @@ func TestGraphicModeRedrawsActiveWallTimeOnEachSecond(t *testing.T) {
 		calls++
 		return []AnalysisLine{
 			{Text: "ROUTE GRAPH"},
-			{Text: "🟩 agent-planning x 1 " + formatTestElapsed(now.Sub(base))},
+			{Text: "🟩 agent-planning x 1. " + formatTestElapsed(now.Sub(base)) + " / " + formatTestElapsed(now.Sub(base))},
 		}
 	}
 	model.Graphic = true
 	first := model.Render(160, 30, sampleStats(), &hostSampler{}, base, false)
-	if !strings.Contains(first, "agent-planning x 1 0s") {
+	if !strings.Contains(first, "agent-planning x 1. 0s / 0s") {
 		t.Fatalf("first graphic frame lacks the zero elapsed time:\n%s", first)
 	}
 	second := model.Render(160, 30, sampleStats(), &hostSampler{}, base.Add(time.Second), false)
-	if !strings.Contains(second, "agent-planning x 1 1s") {
+	if !strings.Contains(second, "agent-planning x 1. 1s / 1s") {
 		t.Fatalf("second graphic frame did not tick to 1s:\n%s", second)
 	}
 	if calls != 2 {

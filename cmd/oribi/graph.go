@@ -112,9 +112,19 @@ type routeVisitStats struct {
 	// visits counts completed or stopped visits plus the active visit, when one
 	// is running.
 	visits int
-	// duration is the sum of recorded visit durations plus the active visit's
-	// elapsed time at the redraw instant.
+	// duration is the cumulative wall time: recorded visit durations plus the
+	// active visit's elapsed time at the redraw instant.
 	duration time.Duration
+	// activeElapsed is the current visit's elapsed time at the redraw instant.
+	activeElapsed time.Duration
+	// latest is the most recent recorded visit's duration, or the active visit's
+	// elapsed time when active. latestSeq/latestTS/latestIndex order the recorded
+	// rows so "most recent" does not depend on input order.
+	latest      time.Duration
+	latestSet   bool
+	latestSeq   uint64
+	latestTS    string
+	latestIndex int
 	// recorded counts visits represented by @state rows; missing is how many of
 	// those rows omitted a usable durationMs.
 	recorded int
@@ -122,6 +132,25 @@ type routeVisitStats struct {
 	// active marks a currently running visit that is not yet in @state.
 	active        bool
 	activeMissing bool
+}
+
+// laterRecordedVisit reports whether row at index is more recent than the visit
+// stats currently remembered. A recorded seq is the strongest order; a parsed
+// timestamp breaks ties and covers fixtures without seq; input order is the
+// final fallback.
+func laterRecordedVisit(row records.RouteState, index int, stats *routeVisitStats) bool {
+	if !stats.latestSet {
+		return true
+	}
+	if row.Seq != stats.latestSeq {
+		return row.Seq > stats.latestSeq
+	}
+	if left, leftErr := time.Parse(time.RFC3339Nano, row.Timestamp()); leftErr == nil {
+		if right, rightErr := time.Parse(time.RFC3339Nano, stats.latestTS); rightErr == nil && !left.Equal(right) {
+			return left.After(right)
+		}
+	}
+	return index > stats.latestIndex
 }
 
 // routeGraphInput is everything the graphic reads for one redraw. The active
@@ -144,8 +173,10 @@ type routeGraphInput struct {
 // node is an owning agent role, marked 🟩 when it owns the current state of an
 // actively running task, 🟨 when it owns the current state of a task that is not
 // running, 🟦 when it owns a state the current run has visited, and ⬜ otherwise.
-// Each agent label carries the current run's visit count as `x N` and, when all
-// visit durations are known, the cumulative wall time. Edges are the accepted
+// Each agent label carries the current run's visit count as `x N.` and, when all
+// visit durations are known, the current (most recent) visit's elapsed time over
+// the cumulative wall time; an actively running visit's current time ticks live.
+// Edges are the accepted
 // route's state transitions collapsed to the agents that own them; the start
 // marker enters the entry state's agent and terminal states point to a [*]
 // terminal node. When the available width cannot hold the boxed diagram, it
@@ -233,7 +264,7 @@ func routeGraph(input routeGraphInput) []tui.AnalysisLine {
 	historyUnreadable := strings.TrimSpace(historyErr) != ""
 	terminalVisited := false
 	if !historyUnreadable {
-		for _, row := range history {
+		for index, row := range history {
 			if currentRun != "" && row.Run != currentRun {
 				continue
 			}
@@ -249,10 +280,18 @@ func routeGraph(input routeGraphInput) []tui.AnalysisLine {
 			visit := statFor(owner)
 			visit.visits++
 			visit.recorded++
+			duration := time.Duration(row.DurationMs) * time.Millisecond
 			if row.DurationMs > 0 {
-				visit.duration += time.Duration(row.DurationMs) * time.Millisecond
+				visit.duration += duration
 			} else {
 				visit.missing++
+			}
+			if laterRecordedVisit(row, index, visit) {
+				visit.latest = duration
+				visit.latestSet = true
+				visit.latestSeq = row.Seq
+				visit.latestTS = row.Timestamp()
+				visit.latestIndex = index
 			}
 		}
 	}
@@ -276,6 +315,7 @@ func routeGraph(input routeGraphInput) []tui.AnalysisLine {
 				if elapsed < 0 {
 					elapsed = 0
 				}
+				visit.activeElapsed = elapsed
 				visit.duration += elapsed
 			}
 		}
@@ -323,11 +363,16 @@ func routeGraph(input routeGraphInput) []tui.AnalysisLine {
 		} else if visit := stats[agent]; visit == nil || visit.visits == 0 {
 			label += " x 0"
 		} else {
-			label += fmt.Sprintf(" x %d", visit.visits)
-			if visit.missing > 0 || visit.activeMissing {
+			label += fmt.Sprintf(" x %d.", visit.visits)
+			switch {
+			case visit.missing > 0 || visit.activeMissing:
 				label += " wall time unavailable"
-			} else {
-				label += " " + formatWallDuration(visit.duration)
+			default:
+				current := visit.latest
+				if visit.active {
+					current = visit.activeElapsed
+				}
+				label += " " + formatWallDuration(current) + " / " + formatWallDuration(visit.duration)
 			}
 		}
 		labels[agent] = label

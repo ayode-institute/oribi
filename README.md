@@ -906,14 +906,17 @@ accepted route and its `@state` history. Each node is an owning **agent role**
 others by routed lines and arrows: transitions between agents are routed through
 the right-hand rails, the `[*]` start marker enters the entry state's agent, and
 each terminal state points to a `[*]` terminal box. Each owning-agent box also
-shows the current run's visit count as `x N` and, when every recorded duration is
-known, the cumulative wall time of all visits to states that agent owns (for
-example `🟦 agent-triage x 1 2h 3m 12s`). A running active visit is counted and
-its elapsed time is added up to the current redraw, so its cumulative duration
-ticks in real time; the workflow record supplies the active visit's start, and a
-missing or unparsable start or a `@state` row without `durationMs` is reported as
-unavailable with its reason rather than shown as zero. An agent with no visits in
-this run shows `x 0` and no duration. The terminal sink keeps its `[*] <state>`
+shows the current run's visit count as `x N.` and, when every recorded duration is
+known, the current (most recent) visit's elapsed time over the cumulative wall
+time of all visits to states that agent owns (for example
+`🟦 agent-triage x 1. 2h 3m 12s / 2h 3m 12s`, or
+`🟩 agent-disposition x 5. 1m 3s / 25m 2s`). For an actively running visit the
+current time is its live elapsed time and both values advance on each redraw
+(the total includes the active visit's elapsed time). The workflow record
+supplies the active visit's start, and a missing or unparsable start or a
+`@state` row without `durationMs` is reported as unavailable with its reason
+rather than shown as zero. An agent with no visits in this run shows `x 0` and
+no duration. The terminal sink keeps its `[*] <state>`
 notation and does not carry an agent visit count; the agent that owns the
 terminal state carries its closed visit. A square marks each node: 🟩
 is the current agent (owning the workflow's current state) when the task is
@@ -957,15 +960,18 @@ The left pane's first column is the **ST code**:
 | `se` | suspended because of external dependency |
 | `s` | suspended with no recognised reason recorded |
 | `t` | terminal — the route completed; `WORKFLOW` states delivered or the non-delivery outcome |
-| `?` | unknown — no usable workflow, queue or verdict record |
+| `?` | unknown or not actively executing — no usable workflow, queue or verdict record, or a stale running workflow whose liveness verdict is dead, stalled, suspended, failed or unmeasured |
 
 The code is chosen in that order: `q`, suspended (`sq`/`sf`/`sl`/`sd`/`se`, or
 `s` when the reason is absent), `t`, `r`, `h`, `x`, `?`. A queued authoring
 ticket is therefore `q`, not `r`; a suspended disposition is `sd`, not `h`; and
 a suspended route at `closed` keeps its suspension code, not `t`. An
 implementation agent is `x`: `implemented` is a work state, never a holding
-state. For a suspended route the center pane's top line states the full phrase,
-for example `state     suspended because of decision`.
+state. `r`, `h` and `x` are shown only while the liveness verdict is `working`;
+a workflow record still marked `running` whose verdict says `dead`, `stalled`,
+`suspended`, `failed` or `unmeasured` is `?` in the verdict's tone instead of
+claiming execution. For a suspended route the center pane's top line states the
+full phrase, for example `state     suspended because of decision`.
 
 A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
@@ -973,8 +979,14 @@ A suspended route shows `suspended <elapsed>`; a terminal route shows
 acknowledges it — a resume or a new run clears the mark, as does removing the
 link. The Workflows pane groups its rows: every row except a closed-delivered
 one (terminal outcome `delivered`) is listed first in key order, then a
-horizontal divider, then the closed-delivered rows in key order. The cursor
-skips the divider.
+horizontal divider, then the closed-delivered rows in key order. Two subtotal
+lines sit after their groups: `TOTAL open` after the open rows and `TOTAL closed`
+after the closed-delivered rows. Each subtotal sums its group's `TTOK`, `TOOL`,
+`COST`, `AGENTS` and `WALL` in the same aligned columns as the rows (with
+`AGENTS`/`WALL` present when the pane is wide enough for those columns); a
+running row's wall time advances with the frame clock. If any row in a group has
+no measured usage, the totals show dashes rather than a partial sum. The cursor
+skips the divider and both subtotal lines.
 
 `STEP` is the step the job's newest instance served: the liveness row's `step`,
 with the supervisor's row as the fallback when the liveness row recorded none.
