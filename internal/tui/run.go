@@ -44,6 +44,11 @@ type Stats func(key, instance string) HistoryStat
 // their current runs record.
 type Questions func() []Question
 
+// QuestionHistory reads every escalation, question and response the storage
+// tree records, including completed runs. It is the Escalations view's history
+// pane; a nil callback leaves that pane empty.
+type QuestionHistory func() []Question
+
 // Journal reads the raw journal entry for one tool call: the arguments the
 // telemetry measured but does not carry.
 type Journal func(key, instance, callID string) []string
@@ -60,7 +65,7 @@ type Details func(key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, questions Questions, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, questions Questions, questionHistory QuestionHistory, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -112,6 +117,22 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	journalWanted := ""
 	journalReads := make(chan journalMsg, 1)
 	answers := make(chan answerMsg, 1)
+	decisions := make(chan decisionMsg, 1)
+	historyReads := make(chan historyMsg, 1)
+	historyFetching, historyAgain := false, false
+	requestHistory := func() {
+		if questionHistory == nil {
+			return
+		}
+		if historyFetching {
+			historyAgain = true
+			return
+		}
+		historyFetching = true
+		go func() {
+			historyReads <- historyMsg{rows: questionHistory()}
+		}()
+	}
 	var assistantEvents <-chan assistant.Event
 	if model.AssistantPort != nil {
 		assistantEvents = model.AssistantPort.Events()
@@ -272,6 +293,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		fmt.Print(screen.Update(model.Render(width, height, stats, sampler, time.Now(), colour), width, height))
 	}
 	request()
+	if model.QuestionsOpen {
+		requestHistory()
+	}
 	draw()
 
 	for {
@@ -296,6 +320,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if refreshAgain {
 				refreshAgain = false
 				request()
+			}
+		case msg := <-historyReads:
+			historyFetching = false
+			model.adoptQuestionHistory(msg.rows)
+			if historyAgain {
+				historyAgain = false
+				requestHistory()
 			}
 		case msg := <-logReads:
 			logCached[msg.id] = msg.lines
@@ -359,10 +390,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 		case event := <-assistantEvents:
 			model.applyAssistant(event)
-			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
+			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 		case result := <-answers:
 			model.applyAnswer(result)
-			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
+			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
+		case result := <-decisions:
+			model.applyDecision(result)
+			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 		case <-refreshTicker.C:
 			request()
 		case <-cpuPrime:
@@ -376,8 +410,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			// A running visit's wall is in its history row, so the record is read
 			// again while the selected job is live: one leaf a second, not the
 			// fleet, and only the row the reader is looking at.
-			if model.Selected >= 0 && model.Selected < len(model.Rows) {
-				if verdict := model.Rows[model.Selected].Verdict; verdict == "working" || verdict == "stalled" {
+			if row, ok := model.selectedRow(); ok {
+				if row.Verdict == "working" || row.Verdict == "stalled" {
 					wantRecord()
 				}
 			}
@@ -392,14 +426,24 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				key = "refresh"
 			}
 			wasKey, wasLog := model.SelectedKey(), model.LogName
+			wasQuestionsOpen := model.QuestionsOpen
 			if !model.key(key) {
 				return nil
 			}
-			textMode.Store(model.AnswerPrompt != nil || model.AssistantWantsText())
+			if model.QuestionsOpen && (!wasQuestionsOpen || key == "refresh") {
+				requestHistory()
+			}
+			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
 				go func(request AnswerRequest) {
 					summary, err := model.Answer(request)
 					answers <- answerMsg{request: request, summary: summary, err: err}
+				}(*request)
+			}
+			if request := model.takePendingDecision(); request != nil {
+				go func(request DecisionRequest) {
+					summary, err := model.Decide(request)
+					decisions <- decisionMsg{request: request, summary: summary, err: err}
 				}(*request)
 			}
 			// A history row is also a log selection: moving the details cursor
@@ -438,6 +482,16 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		if model.AnswerRequested {
 			model.AnswerRequested = false
 			request()
+			if model.QuestionsOpen {
+				requestHistory()
+			}
+		}
+		if model.DecisionRequested {
+			model.DecisionRequested = false
+			request()
+			if model.QuestionsOpen {
+				requestHistory()
+			}
 		}
 		wantJournal()
 		draw()
@@ -450,6 +504,11 @@ type snapshotMsg struct {
 	readAt    time.Time
 	failure   string
 	questions []Question
+}
+
+// historyMsg is one completed on-demand question-history read.
+type historyMsg struct {
+	rows []Question
 }
 
 // logMsg is one completed log read.
@@ -494,6 +553,9 @@ func (m *Model) key(pressed string) bool {
 	if m.AnswerPrompt != nil {
 		return m.answerKey(pressed)
 	}
+	if m.DecisionPrompt != nil {
+		return m.decisionPromptKey(pressed)
+	}
 	if m.RemovePrompt != "" {
 		switch pressed {
 		case "quit":
@@ -520,6 +582,64 @@ func (m *Model) key(pressed string) bool {
 	if m.Assistant != nil {
 		return m.assistantKey(pressed)
 	}
+	if m.DecisionActions != nil {
+		return m.decisionActionsKey(pressed)
+	}
+	// Ctrl-W and Ctrl-E switch the top-level tabs from anywhere outside a modal
+	// editor, including from a body pane or the tab layer itself.
+	switch pressed {
+	case "ctrl-w":
+		if m.QuestionsOpen {
+			m.setActiveTab(0)
+		}
+		return true
+	case "ctrl-e":
+		if !m.QuestionsOpen {
+			m.setActiveTab(1)
+		}
+		return true
+	}
+	if m.Focus == FocusTabs {
+		switch pressed {
+		case "left":
+			m.selectTab(-1)
+			return true
+		case "right":
+			m.selectTab(1)
+			return true
+		case "tab":
+			if m.QuestionsOpen {
+				m.setQuestionFocus(FocusQuestionList)
+			} else {
+				m.setFocus(FocusJobs)
+			}
+			return true
+		case "back-tab":
+			if m.QuestionsOpen {
+				m.setQuestionFocus(FocusQuestionDetail)
+			} else {
+				m.setFocus(FocusSelection)
+			}
+			return true
+		case "quit":
+			return false
+		case "escape":
+			if m.QuestionsOpen {
+				m.setActiveTab(0)
+			}
+			return true
+		case "escalations":
+			if m.QuestionsOpen {
+				m.setActiveTab(0)
+			} else {
+				m.openQuestions()
+			}
+			return true
+		}
+		if m.QuestionsOpen {
+			return true
+		}
+	}
 	if m.QuestionsOpen {
 		return m.questionsKey(pressed)
 	}
@@ -532,6 +652,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.AnswerNotice != "" && pressed != "refresh" {
 		m.AnswerNotice = ""
+	}
+	if m.DecisionNotice != "" && pressed != "refresh" {
+		m.DecisionNotice = ""
 	}
 	before := m.selectionIdentity()
 	// Follow's cancel rule is "moved off the line", not "is not on the line": a
@@ -554,12 +677,23 @@ func (m *Model) key(pressed string) bool {
 				Question: row.Escalation.Question,
 			}
 		}
+	case "text":
+		if m.Focus == FocusJobs && m.Graphic {
+			m.Graphic = false
+			m.SelectionCursor, m.SelectionOffset = 0, 0
+		}
+	case "graphic":
+		if m.Focus == FocusJobs && !m.Graphic {
+			m.Graphic = true
+			m.SelectionCursor, m.SelectionOffset = 0, 0
+		}
 	case "tab", "focus":
-		m.setFocus((m.Focus + 1) % 4)
+		m.setFocus((m.Focus + 1) % 5)
 	case "back-tab":
-		m.setFocus((m.Focus + 3) % 4)
+		m.setFocus((m.Focus + 4) % 5)
 	case "up":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			m.moveDetailCursor(-1)
 		case FocusLogs:
@@ -567,12 +701,11 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.moveSelection(-1)
 		default:
-			if m.Selected > 0 {
-				m.Selected--
-			}
+			m.moveJobSelection(-1)
 		}
 	case "down":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			m.moveDetailCursor(1)
 		case FocusLogs:
@@ -580,12 +713,11 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.moveSelection(1)
 		default:
-			if m.Selected < len(m.entries)-1 {
-				m.Selected++
-			}
+			m.moveJobSelection(1)
 		}
 	case "page-up":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			m.moveDetailPage(-1)
 		case FocusLogs:
@@ -593,12 +725,11 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.moveSelection(-m.selectionPage())
 		default:
-			if m.Selected -= 10; m.Selected < 0 {
-				m.Selected = 0
-			}
+			m.moveJobSelection(-10)
 		}
 	case "page-down":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			m.moveDetailPage(1)
 		case FocusLogs:
@@ -606,12 +737,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.moveSelection(m.selectionPage())
 		default:
-			if m.Selected += 10; m.Selected >= len(m.entries) {
-				m.Selected = len(m.entries) - 1
-				if m.Selected < 0 {
-					m.Selected = 0
-				}
-			}
+			m.moveJobSelection(10)
 		}
 	case "left", "right":
 		delta := 1
@@ -658,6 +784,7 @@ func (m *Model) key(pressed string) bool {
 		}
 	case "home":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			// Home starts the record; the collection strip is reached by scrolling to it.
 			m.setDetailCursor(0)
@@ -666,10 +793,11 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.setSelectionCursor(0)
 		default:
-			m.Selected = 0
+			m.setJobSelectionEdge(false)
 		}
 	case "end":
 		switch m.Focus {
+		case FocusTabs:
 		case FocusDetails:
 			m.setDetailCursor(m.detailLines - 1)
 		case FocusLogs:
@@ -677,7 +805,7 @@ func (m *Model) key(pressed string) bool {
 		case FocusSelection:
 			m.setSelectionCursor(m.selectionLines - 1)
 		default:
-			m.Selected = len(m.entries) - 1
+			m.setJobSelectionEdge(true)
 		}
 	}
 	// Moving the cursor off the newest line cancels follow: the reader asked to
@@ -903,8 +1031,18 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "answer"
 		case 'A':
 			output <- "assistant"
+		case 'o', 'O':
+			output <- "actions"
 		case 'e', 'E':
 			output <- "escalations"
+		case 't', 'T':
+			output <- "text"
+		case 'g', 'G':
+			output <- "graphic"
+		case 0x17: // Ctrl-W
+			output <- "ctrl-w"
+		case 0x05: // Ctrl-E
+			output <- "ctrl-e"
 		case 'y', 'Y':
 			output <- "yes"
 		case 'n', 'N':

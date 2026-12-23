@@ -39,7 +39,6 @@ func assistantModel() (*Model, *fakeAssistant, Question) {
 	model.QuestionSelected = 0
 	port := &fakeAssistant{events: make(chan assistant.Event, 4)}
 	model.AssistantPort = port
-	model.Questions[0].LaunchFile = "/run/steps/implemented-1/launch.json"
 	return model, port, model.Questions[0]
 }
 

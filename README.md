@@ -10,7 +10,8 @@ https://ayode.institute
 
 Oribi reads a registry and reports what it says. It answers two questions —
 *is this step still working?* and *what do we know about this issue?* — without
-guessing and without scanning.
+guessing, and without scanning on the live board. The question history is read
+from the storage tree on demand when the Escalations view opens or is refreshed.
 
 ![A male oribi standing in grassland in Murchison Falls National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg/960px-Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg)
 
@@ -23,9 +24,10 @@ Oribi is a reader. It repairs nothing. Every conclusion it prints is a conclusio
 a writer already recorded, cited to the row that recorded it, except the
 short-lived `transitioning...` state described below. Its only mutation of the
 registry is the operator-confirmed removal of a single `_succeeded` index link;
-it unlinks exactly that entry. Its `answer` command and interactive `a` key make
-one loopback MCP request to Eland, which owns the decision file and the queue
-transition. It also writes local reader state outside the registry — a
+it unlinks exactly that entry. Its `answer` command and its interactive answer,
+assistant and decision actions make loopback MCP requests to Eland, which owns
+the decision file, assistant session and queue transition. It also writes local
+reader state outside the registry — a
 `transitions.json` memory for the live view and an on-disk usage cache — neither
 of which touches a leaf or any index.
 
@@ -37,7 +39,7 @@ of which touches a leaf or any index.
 - [Configuration files](#configuration-files)
 - [Install](#install)
 - [Commands](#commands)
-- [AI Assistant](#ai-assistant-opt-in)
+- [AI Assistant](#ai-assistant-eland-owned)
 - [The interactive view](#the-interactive-view)
 - [The job line](#the-job-line)
 - [The liveness decision](#the-liveness-decision)
@@ -198,7 +200,7 @@ because it is the path the writer recorded.
 
 Oribi needs no configuration file to read a registry. `--root` names the registry and `--storage-root` names the storage tree; every other reader input is a flag or an environment variable (`NO_COLOR`; `XDG_STATE_HOME`/`XDG_CACHE_HOME` for local reader state).
 
-The optional AI Assistant is the one configured feature: `$XDG_CONFIG_HOME/oribi/config.json` (or `~/.config/oribi/config.json`), overridden by `--config`. It is disabled when the file is absent. The assistant role document and routing document live beside it under `assistant/`; see [AI Assistant](#ai-assistant-opt-in).
+The optional AI Assistant is configured and launched by Eland, not Oribi; see [AI Assistant](#ai-assistant-eland-owned). Oribi itself reads no assistant configuration file.
 
 ## Install
 
@@ -448,15 +450,39 @@ oribi questions --root /srv/registry
 oribi questions --root ~/eland/registry --storage-root ~/eland --json
 ```
 
-The command lists every question it can reach from the live rows. The queue row
-supplies the ticket and its open or answered state; the current run's step
-records supply the question, the arbiter decision and the response. One
+The command lists one row per active issue in the Workflow pane, even when that
+issue has raised no question or escalation yet (its row is `unknown` until a
+record exists), plus any synthetic queue/storage error row. The queue row
+supplies the ticket and its current state; the current run's step records supply
+the question, the arbiter decision and the response. One
 correlation is one row, so a queue escalation and the matching `question.json`
-and `escalation.json` are not repeated.
+and `escalation.json` are not repeated. A bare `decision` suspension with no
+readable escalation is shown as a `decision` row, not a question; a `decision`
+suspension whose `decisionRef` names a readable versioned escalation remains an
+answerable question.
+
+The **STATUS** column uses one uppercase status and lowercase outcomes:
+`OPEN` means a human must act before the route can proceed (only a live queue
+suspension); `waiting` means a question or arbiter record is awaiting a response;
+`resolved` means an answer or decision was recorded; `unresolved` is a historical
+escalate/stop/unavailable record with no closing answer and no live suspension;
+`expired` is an unresolved record from an older run superseded by a newer run
+for the same issue; `unknown` means a referenced record is missing or could not
+be identified; and
+`unreadable` means a record exists but cannot be decoded or read. The **ACTOR**
+column names who must act, who is awaited, or who resolved it (`human`,
+`arbiter`, `policy`), and is blank for `unresolved`, `unknown` and `unreadable`.
+Historical `unresolved` rows are not pending.
+
+The header's **Questions**, **Escalations** and **Decisions** counters are
+**pending** counts (`OPEN` and `waiting` questions, `OPEN` answerable
+escalations, `OPEN` decisions); **Resolved** counts `resolved` questions and
+decisions together. The JSON document carries the same counters, including
+`resolved`, alongside the rows.
 
 ```text
-root /srv/registry at 2026-12-21T22:18:08Z — 2 question(s), 2 open, 0 answered
-open      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 2026-12-21T21:54:32Z · owner human:operator
+root /srv/registry at 2026-12-21T22:18:08Z — 1 question(s) pending, 1 escalation(s) pending, 0 decision(s) pending, 0 resolved
+OPEN      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 2026-12-21T21:54:32Z · actor human · owner human:operator
           question  The accepted plan requires ...
           finding   no arbiter is configured for this route; owned by human:operator
           decision  escalate
@@ -468,12 +494,19 @@ open      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 202
 
 A human response is read from the queue's `decisionFile`; an arbiter response is
 read from `query.response.json` and its `decision.json`. A record that cannot be
-decoded is printed as `unreadable` with its reason, never skipped. `--json`
-prints the same rows as a document.
+decoded is printed as `unreadable` with its reason, never skipped; a missing
+record is `unknown`. `--json` prints the same rows as a document.
 
 The list covers the live rows and their current run. A past run that the queue
-no longer names is not walked; its step records remain under its run directory,
-and `oribi show` still reads the current step's escalation and arbiter decisions.
+no longer names is not walked by this command; its step records remain under its
+run directory, and `oribi show` still reads the current step's escalation and
+arbiter decisions. The interactive **Escalations** view adds that full history on
+demand: it reads the storage tree (including writer-published
+`@session.storage.issueDir`/`runDir` references) when the view opens or is
+refreshed, never on every live-board refresh. An unreadable storage directory,
+decisions directory or record, and an issue directory with no readable recorded
+identity, are each shown as an `unreadable` row with the reason rather than
+omitted.
 
 ### `oribi answer` — answer a suspended escalation
 
@@ -521,8 +554,9 @@ Oribi surfaces these where it reads them:
 
 - `oribi questions` is the list: one row per correlation, with the question,
   decision, response and record paths;
-- the interactive board opens the same list with `e`: `↑`/`↓` move, `Enter`
-  selects the issue, `a` answers an open escalation, and `A` opens the AI
+- the interactive board opens the same list with `e`, with the full question
+  history below it: `←`/`→` switch panes, `↑`/`↓` move, `Enter` selects the
+  issue, `a` answers an open escalation, and `A` opens the AI
   Assistant for an open escalation;
 - a suspended job is `s` on the live board, and its **selected details** state
   the queue ticket, the suspension, the question and finding, the `decisionRef`,
@@ -609,110 +643,27 @@ lease-pending case with no key; and the legacy leaves that still carry
 `oribi version` prints the build's version (`devel` for a plain `make build`;
 `install.sh` stamps the revision).
 
-## AI Assistant (opt-in)
+## AI Assistant (Eland-owned)
 
-Oribi can launch a separate Klipspringer instance for an open, answerable
-escalation. It is an assistant, not a route actor: it explains the question,
-proposes answer options, and converses with the operator. Only the operator can
-submit an option.
+Oribi shows an assistant conversation for an open, answerable escalation, but
+Eland owns the session. Oribi sends only the ticket identity and operator
+messages through Eland's loopback MCP endpoint; Eland resolves the question from
+its own queue and escalation records, derives the requesting step's launch
+context, applies its configured assistant role, model and access, and launches a
+Klipspringer **observer** session. Eland also owns the transcript under its
+storage root and records `assistant-*` rows in `@interventions`.
 
-```sh
-oribi live --root /srv/registry --storage-root /srv/eland --config ~/.config/oribi/config.json
-```
+Oribi needs no assistant configuration file and no `--config` flag. The
+assistant is configured in Eland (`~/.config/eland/assistant.json`); see Eland's
+README for the configuration and MCP tools (`assistant_start`, `assistant_send`,
+`assistant_status`, `assistant_stop`, `assistant_select`). If Eland's assistant
+is disabled or refuses the ticket, the refusal is shown in the assistant view.
 
-The config is optional. Without it, `A` is not offered.
-
-```json
-{
-  "version": 1,
-  "assistant": {
-    "enabled": true,
-    "role": "oribi-assistant",
-    "model": "example/assistant-model",
-    "effort": "high",
-    "agents": "/home/operator/.config/oribi/assistant/agents.json",
-    "report": "/home/operator/.config/oribi/assistant/model-validation-report.json",
-    "roleDocument": "/home/operator/.config/oribi/assistant/role.md",
-    "access": "mirror",
-    "turnTimeout": "10m",
-    "maxTurns": 24,
-    "klipspringer": "/home/operator/projects/klipspringer/bin/klipspringer"
-  }
-}
-```
-
-The default path is `$XDG_CONFIG_HOME/oribi/config.json`, or
-`~/.config/oribi/config.json`. `--config` overrides it. `roleDocument` defaults
-to `assistant/role.md` beside the config.
-
-`model` and `effort` are the Oribi chooser. Oribi does not name a provider:
-Blesbok selects among the providers in the dedicated `oribi-assistant` role.
-The routing document (`agents`) and its live `validate-models` report must
-already contain that role. Oribi refuses the launch when any role choice does not
-resolve to the configured model and effort, and it never rewrites the routing
-document or report.
-
-```json
-{
-  "agents": {
-    "oribi-assistant": {
-      "selection": "price",
-      "choices": [
-        {"provider": "provider-a", "model": "assistant-model-high"},
-        {"provider": "provider-b", "model": "assistant-model-high"}
-      ]
-    }
-  }
-}
-```
-
-The role document is the assistant's standing behaviour. Oribi writes a
-Blesbok-v1 manifest beside it at launch, hashing the exact bytes.
-
-**Why the routing document and report are required.** Klipspringer does not
-choose a model; its instruction manifest names a role. Blesbok resolves that
-role against the routing document, which declares each provider, each model's
-API id, context window and request parameters, and the role's ordered choices.
-The live `validate-models` report binds a launch to a clean validation of the
-exact routing-document bytes. A model name alone is not enough: without a role
-choice the gateway has nothing to resolve, and without a matching report it
-would be launching against unvalidated bytes. Oribi therefore verifies that the
-dedicated role's choices all resolve to the configured model and effort; it
-never edits the routing document or manufactures a report.
-
-### What the assistant receives
-
-The requesting step's `launch.json` is the source of access and directories:
-
-- the same `projectDirectory`, `sassaby-root`, `storage-root`, `registry-leaf`
-  and `issue-ref`;
-- the same `child-environment`, `permissions`, MCP declaration and capture
-  roots;
-- its own `state-root`, `state-dir`, `log-dir`, `ready-file`, `prompt-file` and
-  `oribi-assistant-...` step.
-
-It runs as a Klipspringer **observer**, so it publishes its own `@session`
-ready, bound and stop rows and its own journal in the same leaf — it is logged
-like any other agent — without replacing the requesting instance's liveness or
-telemetry. Oribi also writes `conversation.jsonl` in the assistant's state
-directory with the question, user messages, assistant turns, options and the
-selected option.
-
-### Protocol
-
-The assistant is instructed to answer each turn with one JSON object:
-
-```json
-{
-  "message": "What I understand and the trade-offs.",
-  "options": [
-    {"label": "Short name", "answer": "The exact text to submit.", "rationale": "Why."}
-  ]
-}
-```
-
-Oribi shows `message` as conversation and `options` as selectable rows. Prose
-remains prose; malformed or incomplete options are not invented.
+Oribi displays `message` as conversation and `options` as selectable rows; prose
+remains prose and malformed or incomplete options are not invented. Selecting an
+option records the selection with Eland and submits its exact `answer` through
+the same Eland `answer_queue_entry` path as the manual prompt. The assistant
+never writes the answer or the queue.
 
 ### Keys
 
@@ -726,15 +677,12 @@ remains prose; malformed or incomplete options are not invented.
 | `Esc` | return to the questions list; the assistant keeps running |
 | `x` | stop the assistant |
 
-Selecting an option submits its `answer` through the same Eland
-`answer_queue_entry` path as the manual prompt. The assistant never writes the
-answer or the queue. The assistant view is offered only for an open, answerable
-escalation; disposition, repair and revision decisions remain in
-`oribi answer`.
+The assistant view is offered only for an open, answerable escalation;
+disposition, repair and revision decisions remain in `oribi answer`.
 
 ## The interactive view
 
-`--mode=tui` renders the fleet the way the board does: a **fixed eight-row header
+`--mode=tui` renders the fleet the way the board does: a **fixed nine-row header
 band** that never scrolls, the live instances below it, and the selected
 instance's record beside them. The body has **three columns**: the job list on
 the left, the selected instance's whole record over its chosen log in the centre,
@@ -744,19 +692,19 @@ the selected job, so there is nothing to expand.
 
 ```
 ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
-CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |              0 questions   0 escalations
+CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |          0q  0e  0d  pending  0 resolved
 Memory  [ 71.5% ██████████████████████████████████████░░░░|░░░░░|░░░░] | /home   [ 81.0% ████████████████████|░░|░] |                                           
 Swap    [ 12.0% ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 95.0% ████████████████████|██|░] |                                           
 Processes 421/1000 (5s)   [··········································] | Disk    [ 33.0% ████████░░░░░░░░░░░░|░░|░] |                                           
 Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
 Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
 ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
-x  [implemented     5s      api-checked-1      -     -        - …0000002]| verdict   working (verdict-working)        | The details column follows the centre
+x  [implemented     5s      api-checked-1      -     -        - …0000002]| state     executing        | The details column follows the centre
 x   implemented     20m0s   …e-reviewed-3      -     -        - …0000003 | state     tool_input · idle 5s             | cursor. With the records pane focused it
-s   suspended 28h   0s      fixing-6           -     -        - …0000006 | model     openrouter/openai/gpt-6-luna eff | describes the selected line; with the
+sq  suspended 28h   0s      fixing-6           -     -        - …0000006 | model     openrouter/openai/gpt-6-luna eff | describes the selected line; with the
 x   implemented     1s      implemented-1      -     -        - …0000007 | ort=high                                   | strip selected it explains the strip.
 ?   not recorded    -       -                  -     -        - …0000008 | progress  reasoning=10963 content=0 toolAr |
-s   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | gs=5579 endedToolCalls=6 turns=0 frames=0  |
+sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | gs=5579 endedToolCalls=6 turns=0 frames=0  |
                                                                        | seq=412                                    |                                           
                                                                        | message   turns=1 bytes=1000 parts{reasoni |                                           
                                                                        | ng=1}                                      |                                           
@@ -778,25 +726,82 @@ s   suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | Row | Left column | Centre column | Right column |
 |---|---|---|---|
 | 1 | title, root and read state | (spans the rest) | |
-| 2 | CPU | `/` | the question tally: `0 questions   0 escalations` |
+| 2 | CPU | `/` | the question tally: `0q  0e  0d  pending  0 resolved` |
 | 3-4 | Memory, Swap | `/home`, `/tmp` | (blank; reserved) |
 | 5 | process-count history | `Disk` gauge | (blank; reserved) |
 | 6 | load history | disk-busy history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
-| 8 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
-| 9 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
+| 8 | **Tabs**: `Workflows` / `Escalations` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
+| 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
+| 10 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
-While the **questions list** is open (`e`), row 8's three headings become one
-`ESCALATIONS / QUESTIONS` bar, and the body becomes the list and the selected
-question's full detail. While the **AI Assistant** is open (`A`), row 8 becomes
-`AI ASSISTANT` and the body becomes the conversation, options and message input.
-The header band itself does not change.
+The **Tabs** row (row 8, immediately below the stats view) switches between the
+two screens: **Workflows** (the board) and **Escalations** (the questions and
+decisions list). Each tab's first character is underlined as its accelerator:
+`Ctrl-W` switches to Workflows and `Ctrl-E` to Escalations from any non-modal
+pane; while the cursor is on the tab layer it stays there. `Tab`/`Shift-Tab`
+moves the cursor to the tab layer; `←`/`→` switches the active tab while the
+cursor is there; `Tab` then enters the active screen. The inverse-white cursor is
+drawn only in the pane that holds it: when the cursor is on the tab layer, only
+the active tab is inverse-white and no body pane draws a cursor. Selected rows in
+the current and history lists, and the selected detail line, keep bright-white
+`[brackets]` when the cursor moves to another pane, so each downstream pane
+shows which upstream item was selected. `e` still opens Escalations directly
+with the cursor on the current list.
 
-The row-2 tally counts **open questions** — including a question with no
-response and an arbiter decision still in progress — and **open answerable
-escalations**. It is green when both are zero and yellow when either is
-non-zero; `--no-color` keeps the words and drops only the colour.
+While the **questions list** is open, row 9's three headings become one
+`ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'
+**current** list, the **question history**, and the selected row's full
+**detail**. `Tab` cycles the cursor through the tab layer, the current list, the
+history list and the detail pane; `Shift-Tab` cycles backwards. `↑`/`↓`,
+`PgUp`/`PgDn` and `Home`/`End` move within the focused pane. `←`/`→` switches
+between the current list and the history pane. The current list has one row per
+issue currently active in the Workflow pane, even when that issue has raised no
+question or escalation (the row is `unknown` until a question record exists).
+The detail block follows the list pane holding the cursor, so selecting an open
+issue in the middle history pane shows its detail in the bottom pane, including
+its available `options` (`answer`/`assistant` for an answerable escalation, or
+the decision action labels for an open decision). The top pane is the history
+pane's filter: **QUESTION HISTORY** shows only the records whose issue matches
+the issue of the selected row in the current list, and moving the current
+selection to another issue switches the history to that issue's records,
+including arbiter decisions and older escalations even for an active issue that
+has no current question. The history is every question,
+escalation, decision and response the storage tree records for that issue,
+newest first, so the current question is the top row when it belongs to that
+issue; it is read when the view opens or is refreshed (`R`), not on every
+live-board refresh. An unreadable storage directory or record is shown as `unreadable`, and an
+issue identity that cannot be read is `unknown`, each with its reason. The
+**STATUS** column shows `OPEN` only for a live human-actionable suspension;
+historical escalate/stop records are `unresolved`, or `expired` when a newer run
+for that issue supersedes the run that recorded them, and neither is counted
+pending.
+The **ACTOR** column names the responsible party: `human` for `OPEN`, `arbiter`
+for `waiting` and arbiter resolutions, and the recorded authority (`human` or
+`policy`) for a resolved decision; it is blank for `unresolved`, `unknown` and
+`unreadable`. The recorded owner and authorization remain in the detail pane.
+While the **AI Assistant** is open
+(`A`), row 9 becomes `AI ASSISTANT` and the body becomes the conversation,
+options and message input. The stats rows themselves do not change.
+
+The row-2 tally counts **pending questions** — including a question with no
+response and an arbiter decision still in progress — **pending answerable
+escalations**, **pending decisions**, and **resolved** records (answered
+questions and answered decisions). The short form `0q  0e  0d  pending  0
+resolved` is used when the right column is narrow. It is green when nothing is
+pending and yellow when any pending counter is non-zero; `--no-color` keeps the
+words and drops only the colour.
+
+A **decision** row opens an actions panel with three writer-backed actions:
+**Accept the work** (authorise the route to proceed past `route-cycle-budget`
+with its approved plan and current head), **Cut a new route** (supersede the
+ticket and enqueue route authoring with new instructions), and **Abandon**
+(close as an authorised non-delivery outcome). The prompt collects the reason,
+and for a cut the new route instructions; for abandon it first chooses the
+non-delivery outcome. Oribi sends only the action, actor, reason, outcome and
+instructions to Eland's `decide_queue_entry`; Eland owns authority validation,
+decision records, prompt files and queue transitions.
 
 The last row is the **control legend**, and it follows the cursor: every pane
 names `↑/↓` and `PgUp/Dn page`, while `←/→ log` is named in the log
@@ -893,6 +898,43 @@ a finding that keeps coming back. `--no-color` drops the colour and the words
 carry the meaning alone. Values wrap at word boundaries under their own heading,
 so a narrow pane never splits a word.
 
+With the job list's cursor on a job, `t` selects the **text** mode (the progress
+analysis above) and `g` selects the **graphic** mode. The graphic replaces the
+right column with the selected job's route graph, read from the current run's
+accepted route and its `@state` history. Each node is an owning **agent role**
+(`steps[<state>].agent`), not a route state, drawn as a box connected to the
+others by routed lines and arrows: transitions between agents are routed through
+the right-hand rails, the `[*]` start marker enters the entry state's agent, and
+each terminal state points to a `[*]` terminal box. Each owning-agent box also
+shows the current run's visit count as `x N` and, when every recorded duration is
+known, the cumulative wall time of all visits to states that agent owns (for
+example `🟦 agent-triage x 1 2h 3m 12s`). A running active visit is counted and
+its elapsed time is added up to the current redraw, so its cumulative duration
+ticks in real time; the workflow record supplies the active visit's start, and a
+missing or unparsable start or a `@state` row without `durationMs` is reported as
+unavailable with its reason rather than shown as zero. An agent with no visits in
+this run shows `x 0` and no duration. The terminal sink keeps its `[*] <state>`
+notation and does not carry an agent visit count; the agent that owns the
+terminal state carries its closed visit. A square marks each node: 🟩
+is the current agent (owning the workflow's current state) when the task is
+actively running, 🟨 is the current agent when the task is not running, 🟦 an
+agent the current run visited, and ⬜ an agent not visited in this run. Green is
+reserved for actively running tasks; a suspended, terminal, queued or otherwise
+non-running task uses yellow for its current marker. When the current state is
+terminal, the current marker marks the `[*]` terminal node instead of the agent
+that owns the terminal state, which is then shown as visited; the `current` line
+names the route state, its owning agent, and `terminal`. The graph is laid out to
+the right
+column's width; at a width too narrow for boxes and rails it falls back to a
+compact adjacency list. A state from an older run does not mark its agent
+visited or contribute visits or wall time. An unreadable or absent accepted
+route, or an unreadable `@state` history, is reported with its reason rather than
+drawn as a partial graph; with unreadable history the node counts are shown as
+`x ?`. The
+`t`/`g` keys act only while the job list holds the cursor; moving into the right
+column with `Tab` keeps the graphic so a diagram taller than the pane can be
+scrolled.
+
 Row 8 is the panes' **title bar**: black text on a cyan background, one style
 across all three cells and both dividers, so no cell can come out a different
 colour. Like the selection marker it is an SGR attribute, so `--no-color`
@@ -900,28 +942,39 @@ renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
 text colour the bar exists to fix.
 
-The left pane's first column is the **ST letter**:
+The left pane's first column is the **ST code**:
 
-| Letter | Meaning |
+| Code | Meaning |
 |---|---|
 | `q` | queued — arrived in Eland, no action taken |
 | `r` | author routing — the authoring ticket is executing |
 | `x` | executing — a route is running at a work state |
 | `h` | holding — a route is running at `disposition` |
-| `s` | suspended — halted in its current state, whatever the state kind |
+| `sq` | suspended because of question |
+| `sf` | suspended because of failure |
+| `sl` | suspended because awaiting lease |
+| `sd` | suspended because of decision |
+| `se` | suspended because of external dependency |
+| `s` | suspended with no recognised reason recorded |
 | `t` | terminal — the route completed; `WORKFLOW` states delivered or the non-delivery outcome |
 | `?` | unknown — no usable workflow, queue or verdict record |
 
-The letter is chosen in that order: `q`, `s`, `t`, `r`, `h`, `x`, `?`. A queued
-authoring ticket is therefore `q`, not `r`; a suspended disposition is `s`, not
-`h`; and a suspended route at `closed` is `s`, not `t`. An implementation agent
-is `x`: `implemented` is a work state, never a holding state.
+The code is chosen in that order: `q`, suspended (`sq`/`sf`/`sl`/`sd`/`se`, or
+`s` when the reason is absent), `t`, `r`, `h`, `x`, `?`. A queued authoring
+ticket is therefore `q`, not `r`; a suspended disposition is `sd`, not `h`; and
+a suspended route at `closed` keeps its suspension code, not `t`. An
+implementation agent is `x`: `implemented` is a work state, never a holding
+state. For a suspended route the center pane's top line states the full phrase,
+for example `state     suspended because of decision`.
 
 A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
 `WORKFLOW` values. A finished route leaves the board only when the operator
 acknowledges it — a resume or a new run clears the mark, as does removing the
-link.
+link. The Workflows pane groups its rows: every row except a closed-delivered
+one (terminal outcome `delivered`) is listed first in key order, then a
+horizontal divider, then the closed-delivered rows in key order. The cursor
+skips the divider.
 
 `STEP` is the step the job's newest instance served: the liveness row's `step`,
 with the supervisor's row as the fallback when the liveness row recorded none.
@@ -1061,12 +1114,16 @@ keeps its previous value until a real interval has passed.
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
 | `←` / `→` | on the `logs` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
-| `Tab` / `Shift-Tab` | move the cursor between the job list, the records, the log and the selection details, forward or back |
+| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, or between the tab layer, the current list, the history list and the detail pane on Escalations, forward or back |
+| `←` / `→` | on the tab layer, switch between Workflows and Escalations; in Escalations, switch between the current list and the history list |
+| `Ctrl-W` / `Ctrl-E` | switch the top-level screen to **Workflows** / **Escalations** from any non-modal pane |
+| `t` / `g` | in the job list, show the selected job's **text** (progress analysis) or **graphic** (owning-agent route diagram) in the right column |
 | `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
-| `e` | open the **questions** list: every escalation, question and response the live rows record; `↑`/`↓` move, `Enter` selects the issue, `a` answers an open escalation, `A` starts the AI Assistant for an open escalation, and `Esc` closes the list |
+| `e` | open the **questions** view: the live rows' escalations, questions and decisions above the full question history and detail pane; `Tab`/`Shift-Tab` move the cursor across the tab layer, current list, history list and detail, `←`/`→` switch between the current list and the history, `↑`/`↓` move the focused pane, `Enter` selects the issue or opens decision actions, `o` opens decision actions, `a` answers an open escalation, `A` starts the AI Assistant for an open escalation, and `Esc` closes the view |
 | `A` | in the questions list, start or reopen the AI Assistant for the selected open escalation |
+| `o` | on a selected decision row, open the decision actions panel: Accept the work, Cut a new route, Abandon |
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 
@@ -1081,14 +1138,6 @@ and when the text still belongs to another job the heading names that job too
 wrong one. Moving to a job already read paints its own last record at once and
 refreshes behind the cursor; only a pane that has never held anything says
 `reading…`, which is startup.
-
-Lines that moved at a read are drawn **bold**, and stay bold until the next read
-finds them unchanged — so a mark survives moving the cursor, scrolling and
-resizing, and disappears when the value stops moving. The job list and the pane
-are marked on their own cycles: the list at each registry read, the pane at each
-record read, because the pane updates whenever its record lands rather than on the
-monitor's interval. The first read marks nothing, a line that appears or
-disappears is not marked, and the cursor's inverse wins over the bold.
 
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks
@@ -1118,8 +1167,9 @@ that will move on its own is never mistaken for one that will stay where it is.
 every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
 the selection marker. `--eland` names the MCP endpoint the answer prompt submits
 to and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
-`--config` names the optional AI Assistant config; without it, `A` is not
-offered.
+`A` is offered for an open, answerable escalation; Eland owns the assistant
+session, its availability and its configuration, and shows any refusal in the
+assistant view.
 
 A job line suspended on a human escalation names the correlation, owner,
 question, finding and record path in the selection details, and the control
@@ -1143,7 +1193,7 @@ over every agent log, and the key. Nothing hangs under it, and no key expands it
 ```
 x  [implemented     5s      implemented-1      -     -        - …-00000002]
 x   implemented     20m0s   feature-reviewed-3 -     -        - …-00000003
-s   suspended 28h   1h0m0s  fixing-6           -     -        - …-00000011
+sq  suspended 28h   1h0m0s  fixing-6           -     -        - …-00000011
 t   closed superseded 1h0m0s closed-2          -     -        - …-00000012
 ```
 
@@ -1167,7 +1217,7 @@ With a job selected, the pane reads:
 
 ```
 SELECTED DETAILS
-verdict   working (verdict-working)
+state     executing
 state     tool_input · idle 5s
 session   ready liveKey=blesbok-00000002
 model     vercel/anthropic/claude-sonnet-4.5 effort=high

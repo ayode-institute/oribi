@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ayode-institute/oribi/internal/action"
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/answer"
 	"github.com/ayode-institute/oribi/internal/assistant"
@@ -121,7 +122,7 @@ A leading flag names a live option, so "oribi --mode=tui --root DIR" and
 Usage:
   oribi live    --root DIR [--storage-root DIR] [--mode console|tui] [--json]
                                                        what is running now
-                                                       tui: [--interval 15s] [--no-color] [--eland URL] [--config PATH]
+                                                       tui: [--interval 15s] [--no-color] [--eland URL]
   oribi show    --root DIR [--storage-root DIR] --issue OWNER/REPO#N [--json]
                                                        one issue's leaf
   oribi check   --root DIR [--storage-root DIR] --issue OWNER/REPO#N
@@ -692,7 +693,6 @@ func liveCommand(args []string) error {
 	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
 	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit (for review and CI)")
 	elandURL := flags.String("eland", "http://127.0.0.1:18090/mcp", "Eland MCP endpoint used by the interactive answer prompt; loopback only")
-	configPath := flags.String("config", "", "Oribi assistant configuration (default: $XDG_CONFIG_HOME/oribi/config.json)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -715,7 +715,7 @@ func liveCommand(args []string) error {
 		if *printFrame {
 			return printOneFrame(root, *noColour)
 		}
-		return runTUI(root, *interval, *noColour, *elandURL, *configPath)
+		return runTUI(root, *interval, *noColour, *elandURL)
 	}
 	store := transitionStorePath(root)
 	memory := loadTransitions(store, transitionWindow, time.Now().UTC())
@@ -741,6 +741,10 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 		instance, _ := state.instances[key]
 		return analyseIssue(state.leaves[key], key, instance.Issue, instance)
 	}
+	model.GraphFor = func(key string, width int, now time.Time) []tui.AnalysisLine {
+		instance, _ := state.instances[key]
+		return graphIssue(state.leaves[key], instance, width, now)
+	}
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(state.leaves[key], step)
 	}
@@ -760,47 +764,23 @@ func printOneFrame(root *registry.Root, noColour bool) error {
 	return nil
 }
 
-// assistantManager loads the optional assistant config. An absent default file
-// leaves the assistant off; an explicitly named or malformed file is refused.
-func assistantManager(path string) (*assistant.Manager, error) {
-	if strings.TrimSpace(path) == "" {
-		defaultPath, err := assistant.DefaultPath()
-		if err != nil {
-			return nil, nil
-		}
-		path = defaultPath
-	}
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, fmt.Errorf("assistant configuration %q must be a clean absolute path", path)
-	}
-	config, err := assistant.Load(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !config.Assistant.Enabled {
-		return nil, nil
-	}
-	return assistant.NewManager(config), nil
-}
-
 // runTUI hands the live view to the terminal, refreshing it on the interval.
-func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL, assistantConfigPath string) error {
+func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL string) error {
 	current := liveState{}
 	model := &tui.Model{Root: root.Path()}
-	manager, err := assistantManager(assistantConfigPath)
+	assistantClient, err := assistant.NewManager(elandURL)
 	if err != nil {
 		return err
 	}
-	if manager != nil {
-		model.AssistantPort = manager
-		defer manager.Close()
-	}
+	model.AssistantPort = assistantClient
+	defer assistantClient.Close()
 	model.Analyse = func(key string) []tui.AnalysisLine {
 		instance, _ := current.instances[key]
 		return analyseIssue(current.leaves[key], key, instance.Issue, instance)
+	}
+	model.GraphFor = func(key string, width int, now time.Time) []tui.AnalysisLine {
+		instance, _ := current.instances[key]
+		return graphIssue(current.leaves[key], instance, width, now)
 	}
 	model.MCPFor = func(key, step string) []string {
 		return declaredForLeaf(current.leaves[key], step)
@@ -815,6 +795,26 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL
 		result, err := client.Answer(context.Background(), answer.Request{
 			Ticket: request.Ticket, Decision: "answer", Answer: request.Answer,
 			CorrelationID: request.CorrelationID,
+		})
+		if err != nil {
+			return "", err
+		}
+		return result.Summary, nil
+	}
+	actionClient, err := action.New(elandURL)
+	if err != nil {
+		return err
+	}
+	actor := "human:" + os.Getenv("USER")
+	if strings.TrimSpace(os.Getenv("USER")) == "" {
+		actor = "human:operator"
+	}
+	model.Actor = actor
+	model.Decide = func(request tui.DecisionRequest) (string, error) {
+		result, err := actionClient.Decide(context.Background(), action.Request{
+			Ticket: request.Ticket, Action: request.Action,
+			AuthorizedBy: request.AuthorizedBy, Reason: request.Reason,
+			Outcome: request.Outcome, Instructions: request.Instructions,
 		})
 		if err != nil {
 			return "", err
@@ -847,6 +847,8 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL
 	}
 	return tui.Run(model, refresh, recordsFunc(&current), logsFunc(&current), statsFunc(&current), journalFunc(&current), func() []tui.Question {
 		return current.questionsOf()
+	}, func() []tui.Question {
+		return current.questionHistory(root.StorageRoot())
 	}, interval, noColour)
 }
 
@@ -947,18 +949,34 @@ func outcomeOf(instance render.Instance) string {
 	return string(instance.Workflow.Terminal.Outcome)
 }
 
+// instanceSuspensionReason is the writer-recorded suspension reason on the
+// current workflow, queue or attempt record.
+func instanceSuspensionReason(instance render.Instance) string {
+	if instance.Workflow != nil && instance.Workflow.Suspension != nil {
+		return string(instance.Workflow.Suspension.Reason)
+	}
+	if instance.Queue != nil && instance.Queue.Suspension != nil {
+		return string(instance.Queue.Suspension.Reason)
+	}
+	if instance.Attempt != nil && instance.Attempt.Suspension != nil {
+		return string(instance.Attempt.Suspension.Reason)
+	}
+	return ""
+}
+
 func (s liveState) rowsOf() []tui.Row {
 	rows := make([]tui.Row, 0, len(s.document.Instances))
 	for _, instance := range s.document.Instances {
 		row := tui.Row{
 			Key: instance.Key, Issue: instance.Issue, Verdict: instance.Verdict,
-			Workflow:       workflowText(instance),
-			WorkflowStatus: workflowStatusOf(instance),
-			StateKind:      stateKindOf(instance),
-			Kind:           queueKindOf(instance),
-			QueueStatus:    queueStatusOf(instance),
-			Outcome:        outcomeOf(instance),
-			Idle:           instance.Idle, Step: stepOf(instance),
+			Workflow:         workflowText(instance),
+			WorkflowStatus:   workflowStatusOf(instance),
+			SuspensionReason: instanceSuspensionReason(instance),
+			StateKind:        stateKindOf(instance),
+			Kind:             queueKindOf(instance),
+			QueueStatus:      queueStatusOf(instance),
+			Outcome:          outcomeOf(instance),
+			Idle:             instance.Idle, Step: stepOf(instance),
 			Instance: instance.Instance,
 		}
 		if instance.Queue != nil && instance.Queue.Ticket > 0 {
@@ -987,6 +1005,13 @@ func (s liveState) rowsOf() []tui.Row {
 		}
 		rows = append(rows, row)
 	}
+	sort.Slice(rows, func(left, right int) bool {
+		leftClosed, rightClosed := rows[left].ClosedDelivered(), rows[right].ClosedDelivered()
+		if leftClosed != rightClosed {
+			return !leftClosed
+		}
+		return rows[left].Key < rows[right].Key
+	})
 	return rows
 }
 
@@ -1763,7 +1788,13 @@ func padRight(text string, width int) string {
 // idleness, and the model work in flight. It reads only the instance, so it is
 // also the record of a row whose leaf is absent.
 func gatewayRecord(instance render.Instance) []string {
-	lines := []string{"verdict   " + instance.Verdict + " (" + instance.Reason + ")"}
+	status := workflowStatusOf(instance)
+	if status == "" {
+		status = queueStatusOf(instance)
+	}
+	line := "state     " + render.StateText(status, queueKindOf(instance), stateKindOf(instance),
+		instanceSuspensionReason(instance), instance.Verdict, outcomeOf(instance))
+	lines := []string{line}
 	if instance.State != "" || instance.Idle != "" {
 		lines = append(lines, "state     "+valueOr(instance.State)+" · idle "+valueOr(instance.Idle))
 	}

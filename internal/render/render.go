@@ -228,7 +228,9 @@ type Question struct {
 	Ticket         uint64   `json:"ticket,omitempty"`
 	Step           string   `json:"step,omitempty"`
 	State          string   `json:"state,omitempty"`
+	Kind           string   `json:"kind,omitempty"`
 	Status         string   `json:"status"`
+	Actor          string   `json:"actor,omitempty"`
 	At             string   `json:"at,omitempty"`
 	Owner          string   `json:"owner,omitempty"`
 	Question       string   `json:"question,omitempty"`
@@ -255,12 +257,15 @@ type Question struct {
 
 // Questions is the document `oribi questions` prints.
 type Questions struct {
-	Root     string     `json:"root"`
-	ReadAt   string     `json:"readAt"`
-	Count    int        `json:"count"`
-	Open     int        `json:"open"`
-	Answered int        `json:"answered"`
-	Rows     []Question `json:"rows"`
+	Root        string     `json:"root"`
+	ReadAt      string     `json:"readAt"`
+	Count       int        `json:"count"`
+	Open        int        `json:"open"`
+	Escalations int        `json:"escalations,omitempty"`
+	Answered    int        `json:"answered"`
+	Decisions   int        `json:"decisions,omitempty"`
+	Resolved    int        `json:"resolved,omitempty"`
+	Rows        []Question `json:"rows"`
 }
 
 // Interventions is the document `oribi interventions` prints.
@@ -306,6 +311,83 @@ type Verify struct {
 	Worst      string           `json:"worst"`
 	AnyFinding bool             `json:"anyFinding"`
 	Findings   []verify.Finding `json:"findings"`
+}
+
+// StateText is the full state phrase shown on the selected record's state line,
+// matching the ST code table: queued, author routing, executing, holding, the
+// suspension phrase, terminal or unknown.
+func StateText(status, kind, stateKind, suspensionReason, verdict, outcome string) string {
+	if status == "" {
+		status = verdict
+	}
+	switch status {
+	case "queued":
+		return "queued"
+	case "running":
+		if kind == "author" {
+			return "author routing"
+		}
+		if stateKind == "holding" {
+			return "holding"
+		}
+		return "executing"
+	case "suspended":
+		if phrase := SuspensionPhrase(suspensionReason); phrase != "" {
+			return phrase
+		}
+		return "suspended"
+	case "lease-pending":
+		return SuspensionPhrase("lease")
+	case "terminal":
+		return "terminal"
+	case "working", "stalled", "dead":
+		return "executing"
+	case "succeeded", "closed":
+		return "terminal"
+	default:
+		return "unknown"
+	}
+}
+
+// SuspensionCode is the compact ST cell for a suspended route: sq, sf, sl, sd
+// or se for question, failure, lease, decision and external dependency. Other
+// or absent reasons keep the generic suspended marker.
+func SuspensionCode(reason string) string {
+	switch reason {
+	case "question":
+		return "sq"
+	case "failure":
+		return "sf"
+	case "lease":
+		return "sl"
+	case "decision":
+		return "sd"
+	case "dependency":
+		return "se"
+	default:
+		return "s"
+	}
+}
+
+// SuspensionPhrase is the full human text of a suspension reason, shown as the
+// first line of the selected record.
+func SuspensionPhrase(reason string) string {
+	switch reason {
+	case "question":
+		return "suspended because of question"
+	case "failure":
+		return "suspended because of failure"
+	case "lease":
+		return "suspended because awaiting lease"
+	case "decision":
+		return "suspended because of decision"
+	case "dependency":
+		return "suspended because of external dependency"
+	case "completion":
+		return "suspended because of completion"
+	default:
+		return ""
+	}
 }
 
 // DisplayWorkflow renders a version-2 workflow record for a reader. Running is
@@ -1026,8 +1108,13 @@ func WriteShow(w io.Writer, document Show) {
 
 // WriteQuestions prints every recorded question, escalation and response.
 func WriteQuestions(w io.Writer, document Questions) {
-	fmt.Fprintf(w, "root %s at %s — %d question(s), %d open, %d answered\n",
-		document.Root, document.ReadAt, document.Count, document.Open, document.Answered)
+	resolved := document.Resolved
+	if resolved == 0 && document.Answered > 0 {
+		// Preserve the pre-Resolved counter for callers that filled only Answered.
+		resolved = document.Answered
+	}
+	fmt.Fprintf(w, "root %s at %s — %d question(s) pending, %d escalation(s) pending, %d decision(s) pending, %d resolved\n",
+		document.Root, document.ReadAt, document.Open, document.Escalations, document.Decisions, resolved)
 	if len(document.Rows) == 0 {
 		fmt.Fprintln(w, "no questions recorded for the live rows")
 		return
@@ -1038,7 +1125,7 @@ func WriteQuestions(w io.Writer, document Questions) {
 		}
 		header := row.Status
 		if header == "" {
-			header = "recorded"
+			header = "unknown"
 		}
 		parts := []string{row.Issue}
 		if row.Ticket > 0 {
@@ -1053,6 +1140,9 @@ func WriteQuestions(w io.Writer, document Questions) {
 		if row.At != "" {
 			parts = append(parts, "at "+row.At)
 		}
+		if row.Actor != "" {
+			parts = append(parts, "actor "+row.Actor)
+		}
 		if row.Owner != "" {
 			parts = append(parts, "owner "+row.Owner)
 		}
@@ -1061,6 +1151,7 @@ func WriteQuestions(w io.Writer, document Questions) {
 		writeQuestionField(w, "finding", row.Finding)
 		writeQuestionField(w, "decision", row.Decision)
 		writeQuestionField(w, "reason", row.Reason)
+		writeQuestionField(w, "actor", row.Actor)
 		switch {
 		case row.Answer != "":
 			label := "answer"
@@ -1068,7 +1159,8 @@ func WriteQuestions(w io.Writer, document Questions) {
 				label = "revise"
 			}
 			writeQuestionField(w, "response", label+": "+row.Answer)
-		case row.Open || row.Status == "asked" || row.Status == "arbiter":
+		case row.Open || row.Status == "OPEN" || row.Status == "waiting" ||
+			row.Status == "asked" || row.Status == "arbiter":
 			writeQuestionField(w, "response", "not recorded")
 		case row.Decision == "repair" || row.Decision == "disposition":
 			writeQuestionField(w, "response", row.Decision+": "+row.Reason)

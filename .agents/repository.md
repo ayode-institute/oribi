@@ -10,8 +10,11 @@ https://ayode.institute
 
 Oribi reads a registry and reports what it says. It answers two questions — *is
 this step still working?* and *what do we know about this issue?* — without
-guessing and without scanning. Its only mutation is the operator-confirmed
-removal of one `_succeeded` index link.
+guessing and without scanning on the live board; the question history is read on
+demand when Escalations opens or is refreshed. Its only registry mutation is the
+operator-confirmed removal of one `_succeeded` index link. Its answer, assistant
+and decision actions are loopback MCP calls to Eland, which owns the decision,
+session and queue transition.
 
 ## Layout
 
