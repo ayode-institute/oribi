@@ -700,27 +700,30 @@ func (m *Model) flatten(left int, now time.Time) []entry {
 }
 
 // summaryColumns renders one group subtotal aligned with the usage columns.
-// The totals are absent (all dashes) when any row's usage is unavailable, so a
-// partial sum is never presented as a total.
+// Each subtotal sums the values available in its group; unavailable rows are
+// skipped rather than blanking the whole total.
 func summaryColumns(left int, label string, rows []Row, now time.Time) string {
 	return line(label, verdictWidth) + " " + line("", idleWidth) + " " +
 		line("", stepWidth) + " " + usageColumns(summaryUsage(rows, now), left, now) + " " +
 		line("", keyWidth(left))
 }
 
-// summaryUsage sums the measured usage of one group. Every row must carry a
-// measured usage record; a single absent record makes the whole total unknown
-// (nil), and a single absent cost leaves the cost cell unknown while the
-// measurable counters can still sum. A running row's wall time advances with
-// the frame clock, matching its own row.
+// summaryUsage sums the usage available in one group. A row without a usage
+// record contributes nothing rather than suppressing the rows that do have
+// data; when no row has measured usage the whole total is unknown (nil). Cost
+// is summed over the rows that carry a recorded charge, leaving the cost cell
+// unknown only when none do. A running row's wall time advances with the frame
+// clock, matching its own row.
 func summaryUsage(rows []Row, now time.Time) *JobUsage {
 	total := &JobUsage{}
-	costKnown := true
+	measured := false
+	costKnown := false
 	cost := 0.0
 	for _, row := range rows {
 		if row.Usage == nil {
-			return nil
+			continue
 		}
+		measured = true
 		usage := row.Usage
 		total.TotalTokens += usage.TotalTokens
 		total.ToolCalls += usage.ToolCalls
@@ -730,14 +733,16 @@ func summaryUsage(rows []Row, now time.Time) *JobUsage {
 			wall += now.Sub(usage.WallAt)
 		}
 		total.Wall += wall
-		if usage.CostUSD == nil {
-			costKnown = false
-		} else {
+		if usage.CostUSD != nil {
+			costKnown = true
 			cost += *usage.CostUSD
+			if usage.CostEstimated {
+				total.CostEstimated = true
+			}
 		}
-		if usage.CostEstimated {
-			total.CostEstimated = true
-		}
+	}
+	if !measured {
+		return nil
 	}
 	if costKnown {
 		total.CostUSD = &cost

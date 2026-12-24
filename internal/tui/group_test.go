@@ -96,13 +96,6 @@ func TestWorkflowPaneSummaryLinesSumUsage(t *testing.T) {
 		{Key: "job-2", Usage: &JobUsage{TotalTokens: 500, ToolCalls: 2, Agents: 1, Wall: 45 * time.Minute, CostUSD: &costC}},
 	}
 	openLine := summaryColumns(94, "TOTAL open", open, base.Add(5*time.Second))
-	findCell := func(line, want string, width int) string {
-		at := strings.Index(line, want)
-		if at < 0 {
-			return ""
-		}
-		return line[at : at+width]
-	}
 	for label, want := range map[string]string{
 		"TTOK": "  1.3M", "TOOL": "   23", "COST": "  $0.36*", "AGENTS": "    36", "WALL": "10h12m05s",
 	} {
@@ -118,7 +111,6 @@ func TestWorkflowPaneSummaryLinesSumUsage(t *testing.T) {
 			t.Fatalf("[%s] summary cell = %q, want %q in %q", label, got, want, openLine)
 		}
 	}
-	_ = findCell
 	closedLine := summaryColumns(94, "TOTAL closed", closed, base)
 	for label, want := range map[string]string{"COST": "   $0.05", "WALL": "   45m00s"} {
 		width := map[string]int{"COST": costWidth, "WALL": wallWidth}[label]
@@ -129,12 +121,40 @@ func TestWorkflowPaneSummaryLinesSumUsage(t *testing.T) {
 			t.Fatalf("[%s] closed summary cell = %q, want %q in %q", label, got, want, closedLine)
 		}
 	}
-	// An absent row usage makes the whole subtotal unknown, not a partial sum.
-	missing := summaryUsage([]Row{{Usage: open[0].Usage}, {Key: "job-4"}}, base)
-	if missing != nil {
-		t.Fatalf("summaryUsage with an unreadable row = %+v, want nil", missing)
+	// A row whose usage is unavailable contributes nothing; the rows that do
+	// have data are still summed and displayed.
+	partialLine := summaryColumns(94, "TOTAL open", []Row{{Usage: open[0].Usage}, {Key: "job-4"}}, base)
+	heading := columnHeading(94)
+	cell := func(line, label string) string {
+		width := map[string]int{"TTOK": ttokWidth, "TOOL": toolWidth, "COST": costWidth, "AGENTS": agentsWidth, "WALL": wallWidth}[label]
+		at := strings.Index(heading, label)
+		valueColumn := at + len(label) - width
+		return line[valueColumn : valueColumn+width]
 	}
-	if line := summaryColumns(94, "TOTAL open", []Row{{Usage: open[0].Usage}, {Key: "job-4"}}, base); !strings.Contains(line, "-     -        -") {
-		t.Fatalf("summary with unreadable usage = %q, want dashes", line)
+	for label, want := range map[string]string{
+		"TTOK": "  1.1M", "TOOL": "   20", "COST": "   $0.26", "AGENTS": "    34", "WALL": " 9h12m00s",
+	} {
+		if got := cell(partialLine, label); got != want {
+			t.Fatalf("[%s] partial summary cell = %q, want %q in %q", label, got, want, partialLine)
+		}
+	}
+
+	// A row without a recorded cost still contributes its counters; cost sums
+	// the rows that do have a recorded charge.
+	noCost := &JobUsage{TotalTokens: 500, ToolCalls: 2, Agents: 1, Wall: time.Minute}
+	mixedCost := summaryUsage([]Row{{Usage: open[0].Usage}, {Usage: noCost}}, base)
+	if mixedCost == nil || mixedCost.CostUSD == nil || *mixedCost.CostUSD != costA ||
+		mixedCost.TotalTokens != 1_100_500 || mixedCost.ToolCalls != 22 ||
+		mixedCost.Agents != 35 || mixedCost.Wall != 9*time.Hour+13*time.Minute {
+		t.Fatalf("mixed-cost summaryUsage = %+v, want recorded fields summed and known cost only", mixedCost)
+	}
+
+	// Only when no row has measured usage is the subtotal unknown (dashes).
+	missing := summaryUsage([]Row{{Key: "job-4"}, {Key: "job-5"}}, base)
+	if missing != nil {
+		t.Fatalf("summaryUsage with no measured rows = %+v, want nil", missing)
+	}
+	if line := summaryColumns(94, "TOTAL open", []Row{{Key: "job-4"}}, base); !strings.Contains(line, "-     -        -") {
+		t.Fatalf("summary with no measured usage = %q, want dashes", line)
 	}
 }
