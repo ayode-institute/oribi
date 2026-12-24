@@ -984,9 +984,11 @@ lines sit after their groups: `TOTAL open` after the open rows and `TOTAL closed
 after the closed-delivered rows. Each subtotal sums its group's `TTOK`, `TOOL`,
 `COST`, `AGENTS` and `WALL` in the same aligned columns as the rows (with
 `AGENTS`/`WALL` present when the pane is wide enough for those columns); a
-running row's wall time advances with the frame clock. If any row in a group has
-no measured usage, the totals show dashes rather than a partial sum. The cursor
-skips the divider and both subtotal lines.
+running row's wall time advances with the frame clock. A row whose usage is
+unavailable contributes nothing, so the subtotal still shows the sum of the
+values that are available; a subtotal with no measured usage (or no recorded
+cost) shows a dash for that cell. The cursor skips the divider and both subtotal
+lines.
 
 `STEP` is the step the job's newest instance served: the liveness row's `step`,
 with the supervisor's row as the fallback when the liveness row recorded none.
