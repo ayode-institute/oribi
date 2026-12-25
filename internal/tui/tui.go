@@ -328,6 +328,18 @@ func (r Row) Completed() bool {
 	return r.WorkflowStatus == "terminal"
 }
 
+// CompletedLink names the terminal index link that records this completed row:
+// _succeeded for delivered, _closed for an authorised non-delivery outcome.
+func (r Row) CompletedLink() string {
+	if !r.Completed() {
+		return ""
+	}
+	if r.Outcome == "delivered" {
+		return "_succeeded"
+	}
+	return "_closed"
+}
+
 // Escalation is one recorded question waiting for a human answer. It carries
 // the queue ticket and correlation Eland needs; the record itself stays in the
 // step directory and is never rewritten here.
@@ -494,13 +506,16 @@ type Model struct {
 	// a history row records. The caller reads the run's route; the board only
 	// renders it.
 	MCPFor func(key, step string) []string
-	// Remove unlinks one issue's _succeeded entry. The caller owns the registry
-	// and performs the mutation; the board only asks after a y/n confirmation.
-	Remove func(key string) error
-	// RemovePrompt names the succeeded issue awaiting a y/n confirmation. It is
-	// empty when no prompt is open, and while it is set every other key except
-	// quit and the confirmation is ignored.
+	// Remove unlinks one issue's terminal index entry. The caller owns the
+	// registry and performs the mutation; the board only asks after a y/n
+	// confirmation.
+	Remove func(link, key string) error
+	// RemovePrompt names the completed issue awaiting a y/n confirmation, and
+	// RemoveLink names its terminal index (_succeeded or _closed). RemovePrompt
+	// is empty when no prompt is open, and while it is set every other key
+	// except quit and the confirmation is ignored.
 	RemovePrompt string
+	RemoveLink   string
 	// RemoveNotice is the outcome of the last removal, shown until the next key.
 	RemoveNotice string
 	// RemoveRequested is set after a successful removal so the runner re-reads
@@ -3365,7 +3380,7 @@ func (m *Model) hintBar() string {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)
 	}
 	if m.RemovePrompt != "" {
-		return "remove _succeeded/" + m.RemovePrompt + "? y/n · q quit"
+		return "remove " + m.RemoveLink + "/" + m.RemovePrompt + "? y/n · q quit"
 	}
 	const legends = "·=no sample · [brackets]=selection"
 	// `r` is remove only where the option is offered; `R` is always refresh.
@@ -3581,9 +3596,9 @@ func (m *Model) reconcile(rows int) {
 // SelectedKey returns the live instance the selected line belongs to, or "".
 func (m *Model) SelectedKey() string { return m.selectedKey() }
 
-// CanRemove reports whether the job-list cursor is on a successfully completed
-// job. Removal is an acknowledgement of a completed issue, so it is offered
-// nowhere else: not in another pane, and not on a live or parked issue.
+// CanRemove reports whether the job-list cursor is on a completed terminal job.
+// Removal is an acknowledgement of a completed issue, so it is offered nowhere
+// else: not in another pane, and not on a live or parked issue.
 func (m *Model) CanRemove() bool {
 	if m.Focus != FocusJobs || m.Selected < 0 || m.Selected >= len(m.entries) {
 		return false
@@ -3591,7 +3606,7 @@ func (m *Model) CanRemove() bool {
 	key := m.entries[m.Selected].key
 	for _, row := range m.Rows {
 		if row.Key == key {
-			return row.Verdict == "succeeded"
+			return row.Completed()
 		}
 	}
 	return false
