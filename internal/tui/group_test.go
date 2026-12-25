@@ -12,16 +12,17 @@ import (
 	"time"
 )
 
-// Closed-delivered rows sit at the bottom, below a horizontal divider, with
+// Completed terminal rows sit at the bottom, below a horizontal divider, with
 // each group in key order. The divider is not selectable: the cursor skips it
 // in both directions.
-func TestWorkflowPaneGroupsClosedDeliveredBelowDivider(t *testing.T) {
+func TestWorkflowPaneGroupsCompletedBelowDivider(t *testing.T) {
 	model := testModel()
 	model.Rows = []Row{
 		{Key: "job-1", Verdict: "working", Idle: "1s", Step: "planned-1"},
 		{Key: "job-3", Verdict: "suspended", Idle: "-", Step: "planned-2", WorkflowStatus: "suspended", SuspensionReason: "decision"},
 		{Key: "job-2", Verdict: "succeeded", Idle: "-", Step: "closed", Workflow: "closed delivered", WorkflowStatus: "terminal", Outcome: "delivered"},
 		{Key: "job-4", Verdict: "succeeded", Idle: "-", Step: "closed", Workflow: "closed delivered", WorkflowStatus: "terminal", Outcome: "delivered"},
+		{Key: "job-5", Verdict: "closed", Idle: "-", Step: "closed", Workflow: "closed not-reproducible", WorkflowStatus: "terminal", Outcome: "not-reproducible"},
 	}
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	left, _, _ := columnWidths(160)
@@ -42,11 +43,12 @@ func TestWorkflowPaneGroupsClosedDeliveredBelowDivider(t *testing.T) {
 		t.Fatalf("divider row = %q, want %d horizontal rule characters", got, left)
 	}
 	if !strings.Contains(leftCell(rows[HeaderBandRows+4]), "job-2") ||
-		!strings.Contains(leftCell(rows[HeaderBandRows+5]), "job-4") {
-		t.Fatalf("closed-delivered rows = %q, %q", rows[HeaderBandRows+4], rows[HeaderBandRows+5])
+		!strings.Contains(leftCell(rows[HeaderBandRows+5]), "job-4") ||
+		!strings.Contains(leftCell(rows[HeaderBandRows+6]), "job-5") {
+		t.Fatalf("completed rows = %q, %q, %q", rows[HeaderBandRows+4], rows[HeaderBandRows+5], rows[HeaderBandRows+6])
 	}
-	if !strings.Contains(leftCell(rows[HeaderBandRows+6]), "TOTAL closed") {
-		t.Fatalf("closed subtotal row = %q", rows[HeaderBandRows+6])
+	if !strings.Contains(leftCell(rows[HeaderBandRows+7]), "TOTAL closed") {
+		t.Fatalf("closed subtotal row = %q", rows[HeaderBandRows+7])
 	}
 
 	if model.entries[model.Selected].key != "job-1" {
@@ -68,8 +70,8 @@ func TestWorkflowPaneGroupsClosedDeliveredBelowDivider(t *testing.T) {
 		t.Fatalf("Up did not skip the divider: selected %q", got)
 	}
 	model.key("end")
-	if got := model.entries[model.Selected].key; got != "job-4" {
-		t.Fatalf("End selected %q, want the last closed-delivered row", got)
+	if got := model.entries[model.Selected].key; got != "job-5" {
+		t.Fatalf("End selected %q, want the last completed row", got)
 	}
 	model.key("home")
 	if got := model.entries[model.Selected].key; got != "job-1" {

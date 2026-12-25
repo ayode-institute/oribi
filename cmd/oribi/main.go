@@ -1006,7 +1006,7 @@ func (s liveState) rowsOf() []tui.Row {
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(left, right int) bool {
-		leftClosed, rightClosed := rows[left].ClosedDelivered(), rows[right].ClosedDelivered()
+		leftClosed, rightClosed := rows[left].Completed(), rows[right].Completed()
 		if leftClosed != rightClosed {
 			return !leftClosed
 		}

@@ -979,11 +979,12 @@ A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
 `WORKFLOW` values. A finished route leaves the board only when the operator
 acknowledges it — a resume or a new run clears the mark, as does removing the
-link. The Workflows pane groups its rows: every row except a closed-delivered
-one (terminal outcome `delivered`) is listed first in key order, then a
-horizontal divider, then the closed-delivered rows in key order. Two subtotal
-lines sit after their groups: `TOTAL open` after the open rows and `TOTAL closed`
-after the closed-delivered rows. Each subtotal sums its group's `TTOK`, `TOOL`,
+link. The Workflows pane groups its rows: every row except a terminal one is
+listed first in key order, then a horizontal divider, then the terminal rows
+(delivered or any authorised non-delivery outcome, such as `not-reproducible`)
+in key order. Two subtotal lines sit after their groups: `TOTAL open` after the
+open rows and `TOTAL closed` after the terminal rows. Each subtotal sums its
+group's `TTOK`, `TOOL`,
 `COST`, `AGENTS` and `WALL` in the same aligned columns as the rows (with
 `AGENTS`/`WALL` present when the pane is wide enough for those columns); a
 running row's wall time advances with the frame clock. A row whose usage is

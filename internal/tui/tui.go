@@ -321,10 +321,11 @@ type Row struct {
 	Escalation *Escalation
 }
 
-// ClosedDelivered reports whether the row is a delivered terminal route — the
-// board's closed-delivered group.
-func (r Row) ClosedDelivered() bool {
-	return r.WorkflowStatus == "terminal" && r.Outcome == "delivered"
+// Completed reports whether the row is a terminal route — the board's closed
+// group. Terminality comes from the workflow status, so every terminal outcome
+// is completed, including an authorised non-delivery such as not-reproducible.
+func (r Row) Completed() bool {
+	return r.WorkflowStatus == "terminal"
 }
 
 // Escalation is one recorded question waiting for a human answer. It carries
@@ -649,7 +650,7 @@ type entry struct {
 	// tone is the colour of the status cell.
 	tone string
 	// divider marks the horizontal line between the live/active rows and the
-	// closed-delivered group at the bottom of the pane. It is not selectable.
+	// completed group at the bottom of the pane. It is not selectable.
 	divider bool
 	// summary marks a group subtotal line (open or closed below the divider).
 	// It is not selectable.
@@ -666,16 +667,16 @@ const statusWidth = 4
 
 // flatten turns the rows into the visible lines. A job is one line: there is
 // nothing below it to open, because its record pane carries every producer.
-// Closed-delivered rows sit below a horizontal divider when both groups exist;
-// the divider and the two group subtotal lines are not jobs and the cursor
-// skips them.
+// Completed terminal rows sit below a horizontal divider when both groups
+// exist; the divider and the two group subtotal lines are not jobs and the
+// cursor skips them.
 func (m *Model) flatten(left int, now time.Time) []entry {
 	if len(m.Rows) == 0 {
 		return nil
 	}
 	openRows, closedRows := []Row{}, []Row{}
 	for _, row := range m.Rows {
-		if row.ClosedDelivered() {
+		if row.Completed() {
 			closedRows = append(closedRows, row)
 		} else {
 			openRows = append(openRows, row)
