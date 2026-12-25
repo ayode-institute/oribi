@@ -176,6 +176,19 @@ func TestQueueCorpus(t *testing.T) {
 		t.Fatalf("summary = %q, want the elapsed suspension", got)
 	}
 
+	autoResumeBody, err := os.ReadFile(filepath.Join("testdata", "workflow", "queue-auto-resume.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoResume, err := records.DecodePendingLease(autoResumeBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autoResume.Status != records.StatusQueued || autoResume.Action != "auto-resume" ||
+		autoResume.AutoResumeAnchor != "implementing/implementing-1" || autoResume.AutoResumeAttempts != 1 {
+		t.Fatalf("auto-resume = %+v", autoResume)
+	}
+
 	terminalBody, err := os.ReadFile(filepath.Join("testdata", "workflow", "queue-terminal-authorized.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -1277,24 +1277,35 @@ func (r *Root) ClosedLinks() ([]Live, error) {
 	return r.linksIn(closedDirectory, true)
 }
 
-// RemoveSucceeded unlinks one entry from _succeeded. It is the reader's only
-// mutation: the leaf, _live and every other entry are left alone. The key is a
-// link name, never a path; a value that escapes the index is refused rather than
-// resolved.
+// RemoveSucceeded unlinks one entry from _succeeded. It is one of the reader's
+// only two mutations: the leaf, _live and every other entry are left alone. The
+// key is a link name, never a path; a value that escapes the index is refused
+// rather than resolved.
 func (r *Root) RemoveSucceeded(key string) error {
+	return r.removeIndexLink(succeededDirectory, key)
+}
+
+// RemoveClosed unlinks one entry from _closed, acknowledging a completed
+// terminal non-delivery route. The leaf, _live and every other index entry are
+// left alone.
+func (r *Root) RemoveClosed(key string) error {
+	return r.removeIndexLink(closedDirectory, key)
+}
+
+func (r *Root) removeIndexLink(directory, key string) error {
 	if strings.TrimSpace(key) == "" || key != filepath.Base(key) || key == "." || key == ".." {
-		return fmt.Errorf("%w: %q is not a succeeded-link key", ErrRoot, key)
+		return fmt.Errorf("%w: %q is not a %s key", ErrRoot, key, directory)
 	}
-	path := filepath.Join(r.path, succeededDirectory, key)
+	path := filepath.Join(r.path, directory, key)
 	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("remove succeeded link %s: %w", path, err)
+		return fmt.Errorf("remove %s link %s: %w", directory, path, err)
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		return fmt.Errorf("%w: %s is not a symlink", ErrRoot, path)
 	}
 	if err := os.Remove(path); err != nil {
-		return fmt.Errorf("remove succeeded link %s: %w", path, err)
+		return fmt.Errorf("remove %s link %s: %w", directory, path, err)
 	}
 	return nil
 }

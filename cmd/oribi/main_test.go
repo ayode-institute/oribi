@@ -1103,9 +1103,9 @@ func TestRowsOfSortsByKey(t *testing.T) {
 	}
 }
 
-// Closed-delivered rows form a second group sorted by key beneath the first;
-// non-delivered rows keep their key order above them.
-func TestRowsOfGroupsClosedDeliveredLastByKey(t *testing.T) {
+// Completed terminal rows form a second group sorted by key beneath the first;
+// a closed non-delivery outcome is a completed terminal row and belongs there.
+func TestRowsOfGroupsCompletedLastByKey(t *testing.T) {
 	delivered := func() *records.Workflow {
 		return &records.Workflow{
 			Status: records.StatusTerminal, StateKind: records.StateKindTerminal,
@@ -1120,11 +1120,14 @@ func TestRowsOfGroupsClosedDeliveredLastByKey(t *testing.T) {
 		{Key: "proj-00000004", Issue: "o/p#4", Verdict: "closed",
 			Workflow: &records.Workflow{Status: records.StatusTerminal, StateKind: records.StateKindTerminal,
 				Terminal: &records.TerminalCompletion{Outcome: records.TerminalSuperseded, Delivered: false, AuthorizedBy: "human:operator", Reason: "replaced", DecidedAt: "2026-12-23T00:00:00Z"}}},
+		{Key: "proj-00000006", Issue: "o/p#6", Verdict: "closed",
+			Workflow: &records.Workflow{Status: records.StatusTerminal, StateKind: records.StateKindTerminal,
+				Terminal: &records.TerminalCompletion{Outcome: records.TerminalNotReproducible, Delivered: false, AuthorizedBy: "policy:issue-delivery-verification-only", Reason: "does not reproduce", DecidedAt: "2026-12-24T23:29:20Z"}}},
 		{Key: "proj-00000002", Issue: "o/p#2", Verdict: "working",
 			Workflow: &records.Workflow{Status: records.StatusRunning, StateKind: records.StateKindWork}},
 	}}}
 	rows := state.rowsOf()
-	want := []string{"proj-00000002", "proj-00000004", "proj-00000005", "proj-00000001", "proj-00000003"}
+	want := []string{"proj-00000002", "proj-00000005", "proj-00000001", "proj-00000003", "proj-00000004", "proj-00000006"}
 	if len(rows) != len(want) {
 		t.Fatalf("rows = %+v, want %d", rows, len(want))
 	}

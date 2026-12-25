@@ -12,7 +12,7 @@ Oribi reads a registry and reports what it says. It answers two questions — *i
 this step still working?* and *what do we know about this issue?* — without
 guessing and without scanning on the live board; the question history is read on
 demand when Escalations opens or is refreshed. Its only registry mutation is the
-operator-confirmed removal of one `_succeeded` index link. Its answer, assistant
+operator-confirmed removal of one terminal index link (`_succeeded` or `_closed`). Its answer, assistant
 and decision actions are loopback MCP calls to Eland, which owns the decision,
 session and queue transition.
 
@@ -57,7 +57,9 @@ nested `suspension` or `terminal` object when one is recorded. Display follows
 `status`, never the state name or state kind: a refused question may suspend the
 route at `closed` with `stateKind: terminal`, and it is still suspended. A
 terminal row requires `status: terminal` **and** a terminal object. The elapsed
-time on a suspension is display-only; it never changes the status.
+time on a suspension is display-only; it never changes the status. A queue row
+may carry the writer's automatic-recovery attributes (`autoResumeAnchor` and
+`autoResumeAttempts`), which are read as recorded and do not change its status.
 
 The indexes are `_live` (running), `_attention` (suspended on a question,
 decision, failure or completion), `_waiting` (suspended on a lease or

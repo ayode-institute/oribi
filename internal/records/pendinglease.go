@@ -49,6 +49,10 @@ type PendingLease struct {
 	PID               int                 `json:"pid,omitempty"`
 	LogPath           string              `json:"logPath,omitempty"`
 	Reopened          bool                `json:"reopened,omitempty"`
+	// AutoResumeAttempts and AutoResumeAnchor record the writer's bounded
+	// automatic recovery of a transient infrastructure stop.
+	AutoResumeAttempts int    `json:"autoResumeAttempts,omitempty"`
+	AutoResumeAnchor   string `json:"autoResumeAnchor,omitempty"`
 }
 
 // DecodePendingLease decodes one version-2 Eland queue row. An unknown field,

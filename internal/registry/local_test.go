@@ -337,6 +337,47 @@ func TestRemoveSucceededUnlinksOnlyTheIndexEntry(t *testing.T) {
 	}
 }
 
+// Removing a closed entry unlinks exactly the _closed index link. The leaf and
+// other indexes stay in place.
+func TestRemoveClosedUnlinksOnlyTheIndexEntry(t *testing.T) {
+	_, registryRoot := storageTree(t)
+	leafDir := filepath.Join(registryRoot, "proj", "00", "00", "00", "01", "proj-00000001")
+	if err := os.MkdirAll(leafDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_live"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(registryRoot, "_closed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	livePath := filepath.Join(registryRoot, "_live", "proj-00000001")
+	closedPath := filepath.Join(registryRoot, "_closed", "proj-00000001")
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", livePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../proj/00/00/00/01/proj-00000001", closedPath); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := Open(registryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.RemoveClosed("proj-00000001"); err != nil {
+		t.Fatalf("RemoveClosed: %v", err)
+	}
+	if _, err := os.Lstat(closedPath); !os.IsNotExist(err) {
+		t.Fatalf("the closed link survived: %v", err)
+	}
+	if _, err := os.Stat(leafDir); err != nil {
+		t.Fatalf("the leaf was removed: %v", err)
+	}
+	if _, err := os.Lstat(livePath); err != nil {
+		t.Fatalf("the live link was removed: %v", err)
+	}
+}
+
 // A key is a link name, not a path. A traversal attempt is refused and changes
 // nothing; a non-symlink in the index is refused rather than deleted.
 func TestRemoveSucceededRefusesAPathAndANonLink(t *testing.T) {

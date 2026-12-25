@@ -419,9 +419,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
-			// `r` is contextual: it asks to remove a succeeded issue when the
+			// `r` is contextual: it asks to remove a completed issue when the
 			// option is available, and otherwise keeps its old meaning. `R` is
-			// always refresh, so a reader can still re-read from a succeeded row.
+			// always refresh, so a reader can still re-read from a completed row.
 			if key == "remove" && !model.CanRemove() {
 				key = "refresh"
 			}
@@ -561,20 +561,20 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "yes":
-			key := m.RemovePrompt
-			m.RemovePrompt = ""
+			key, link := m.RemovePrompt, m.RemoveLink
+			m.RemovePrompt, m.RemoveLink = "", ""
 			if m.Remove == nil {
 				m.RemoveNotice = "remove unavailable"
 				break
 			}
-			if err := m.Remove(key); err != nil {
+			if err := m.Remove(link, key); err != nil {
 				m.RemoveNotice = "remove failed: " + err.Error()
 				break
 			}
-			m.RemoveNotice = "removed _succeeded/" + key
+			m.RemoveNotice = "removed " + link + "/" + key
 			m.RemoveRequested = true
 		case "no":
-			m.RemovePrompt = ""
+			m.RemovePrompt, m.RemoveLink = "", ""
 			m.RemoveNotice = "remove cancelled"
 		}
 		return true
@@ -668,7 +668,10 @@ func (m *Model) key(pressed string) bool {
 	case "refresh":
 	case "remove":
 		if m.CanRemove() {
-			m.RemovePrompt = m.SelectedKey()
+			if row, ok := m.selectedRow(); ok {
+				m.RemovePrompt = row.Key
+				m.RemoveLink = row.CompletedLink()
+			}
 		}
 	case "answer":
 		if row, ok := m.selectedRow(); ok && m.CanAnswer() && row.Escalation != nil {

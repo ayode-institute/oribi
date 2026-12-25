@@ -3308,14 +3308,16 @@ func TestFollowTakesANewActivityRowBelowTheBanner(t *testing.T) {
 	}
 }
 
-// Remove is offered only on a succeeded job line, and only while the job list
-// holds the cursor.
-func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
+// Remove is offered only on a completed job line in the closed group, and only
+// while the job list holds the cursor.
+func TestRemoveIsOfferedOnlyOnACompletedJobLine(t *testing.T) {
 	model := jobModel()
-	model.Rows[0].Verdict = "succeeded"
+	model.Rows[0].Verdict = "closed"
+	model.Rows[0].WorkflowStatus = "terminal"
+	model.Rows[0].Outcome = "not-reproducible"
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !model.CanRemove() {
-		t.Fatal("a succeeded job line does not offer remove")
+		t.Fatal("a completed closed job line does not offer remove")
 	}
 	if hint := model.hintBar(); !strings.Contains(hint, "r)emove") || !strings.Contains(hint, "R refresh") {
 		t.Fatalf("hint = %q, want the remove and refresh bindings", hint)
@@ -3327,6 +3329,8 @@ func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
 	}
 	model.Focus = FocusJobs
 	model.Rows[0].Verdict = "working"
+	model.Rows[0].WorkflowStatus = "running"
+	model.Rows[0].Outcome = ""
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if model.CanRemove() {
 		t.Fatal("a working issue offered remove")
@@ -3341,17 +3345,19 @@ func TestRemoveIsOfferedOnlyOnASucceededJobLine(t *testing.T) {
 func TestRemoveRequiresConfirmation(t *testing.T) {
 	model := jobModel()
 	model.Rows[0].Verdict = "succeeded"
+	model.Rows[0].WorkflowStatus = "terminal"
+	model.Rows[0].Outcome = "delivered"
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	called := ""
-	model.Remove = func(key string) error {
-		called = key
+	calledLink, calledKey := "", ""
+	model.Remove = func(link, key string) error {
+		calledLink, calledKey = link, key
 		return nil
 	}
 	if !model.key("remove") {
 		t.Fatal("remove ended the loop")
 	}
-	if model.RemovePrompt != "job-1" {
-		t.Fatalf("prompt = %q, want job-1", model.RemovePrompt)
+	if model.RemovePrompt != "job-1" || model.RemoveLink != "_succeeded" {
+		t.Fatalf("prompt = %q/%q, want _succeeded/job-1", model.RemoveLink, model.RemovePrompt)
 	}
 	if hint := model.hintBar(); !strings.Contains(hint, "remove _succeeded/job-1? y/n") {
 		t.Fatalf("hint = %q, want the confirmation prompt", hint)
@@ -3359,33 +3365,61 @@ func TestRemoveRequiresConfirmation(t *testing.T) {
 	if !model.key("no") {
 		t.Fatal("declining ended the loop")
 	}
-	if called != "" || model.RemovePrompt != "" {
-		t.Fatalf("declining removed %q with prompt %q", called, model.RemovePrompt)
+	if calledKey != "" || model.RemovePrompt != "" || model.RemoveLink != "" {
+		t.Fatalf("declining removed %q/%q with prompt %q/%q", calledLink, calledKey, model.RemoveLink, model.RemovePrompt)
 	}
 
 	model.key("remove")
-	model.Remove = func(key string) error {
-		called = key
+	model.Remove = func(link, key string) error {
+		calledLink, calledKey = link, key
 		return errors.New("index unavailable")
 	}
 	model.key("yes")
-	if called != "job-1" || !strings.Contains(model.RemoveNotice, "remove failed") {
-		t.Fatalf("failure = called %q notice %q", called, model.RemoveNotice)
+	if calledKey != "job-1" || !strings.Contains(model.RemoveNotice, "remove failed") {
+		t.Fatalf("failure = called %q/%q notice %q", calledLink, calledKey, model.RemoveNotice)
 	}
 	if model.RemoveRequested {
 		t.Fatal("a failed removal requested a refresh")
 	}
 
-	model.Remove = func(key string) error {
-		called = key
+	model.Remove = func(link, key string) error {
+		calledLink, calledKey = link, key
 		return nil
 	}
 	model.key("remove")
 	model.key("yes")
-	if called != "job-1" || !model.RemoveRequested || model.RemovePrompt != "" {
-		t.Fatalf("confirmation = called %q requested %v prompt %q", called, model.RemoveRequested, model.RemovePrompt)
+	if calledLink != "_succeeded" || calledKey != "job-1" || !model.RemoveRequested || model.RemovePrompt != "" || model.RemoveLink != "" {
+		t.Fatalf("confirmation = called %q/%q requested %v prompt %q/%q", calledLink, calledKey, model.RemoveRequested, model.RemoveLink, model.RemovePrompt)
 	}
 	if !strings.Contains(model.RemoveNotice, "removed _succeeded/job-1") {
+		t.Fatalf("notice = %q", model.RemoveNotice)
+	}
+}
+
+// A closed non-delivery row in the closed group is removable from _closed.
+func TestRemoveClosedRequiresConfirmation(t *testing.T) {
+	model := jobModel()
+	model.Rows[0].Verdict = "closed"
+	model.Rows[0].WorkflowStatus = "terminal"
+	model.Rows[0].Outcome = "not-reproducible"
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	calledLink, calledKey := "", ""
+	model.Remove = func(link, key string) error {
+		calledLink, calledKey = link, key
+		return nil
+	}
+	model.key("remove")
+	if model.RemovePrompt != "job-1" || model.RemoveLink != "_closed" {
+		t.Fatalf("prompt = %q/%q, want _closed/job-1", model.RemoveLink, model.RemovePrompt)
+	}
+	if hint := model.hintBar(); !strings.Contains(hint, "remove _closed/job-1? y/n") {
+		t.Fatalf("hint = %q, want the closed confirmation prompt", hint)
+	}
+	model.key("yes")
+	if calledLink != "_closed" || calledKey != "job-1" || !model.RemoveRequested || model.RemovePrompt != "" || model.RemoveLink != "" {
+		t.Fatalf("confirmation = called %q/%q requested %v prompt %q/%q", calledLink, calledKey, model.RemoveRequested, model.RemoveLink, model.RemovePrompt)
+	}
+	if !strings.Contains(model.RemoveNotice, "removed _closed/job-1") {
 		t.Fatalf("notice = %q", model.RemoveNotice)
 	}
 }

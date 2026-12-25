@@ -823,11 +823,20 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL
 	}
 	store := transitionStorePath(root)
 	transitions := loadTransitions(store, transitionWindow, time.Now().UTC())
-	// A removed succeeded link is an acknowledgement, not a disappearing live
+	// A removed terminal link is an acknowledgement, not a disappearing live
 	// step: drop the transition memory too so the row does not come back as
 	// "transitioning" for the rest of the window.
-	model.Remove = func(key string) error {
-		if err := root.RemoveSucceeded(key); err != nil {
+	model.Remove = func(link, key string) error {
+		var err error
+		switch link {
+		case registry.SucceededDirectory:
+			err = root.RemoveSucceeded(key)
+		case registry.ClosedDirectory:
+			err = root.RemoveClosed(key)
+		default:
+			return fmt.Errorf("remove: unknown terminal index %q", link)
+		}
+		if err != nil {
 			return err
 		}
 		delete(transitions.last, key)
@@ -1006,7 +1015,7 @@ func (s liveState) rowsOf() []tui.Row {
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(left, right int) bool {
-		leftClosed, rightClosed := rows[left].ClosedDelivered(), rows[right].ClosedDelivered()
+		leftClosed, rightClosed := rows[left].Completed(), rows[right].Completed()
 		if leftClosed != rightClosed {
 			return !leftClosed
 		}

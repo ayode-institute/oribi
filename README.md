@@ -23,7 +23,7 @@ CC BY-SA 2.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Su
 Oribi is a reader. It repairs nothing. Every conclusion it prints is a conclusion
 a writer already recorded, cited to the row that recorded it, except the
 short-lived `transitioning...` state described below. Its only mutation of the
-registry is the operator-confirmed removal of a single `_succeeded` index link;
+registry is the operator-confirmed removal of a single terminal index link (`_succeeded` or `_closed`);
 it unlinks exactly that entry. Its `answer` command and its interactive answer,
 assistant and decision actions make loopback MCP requests to Eland, which owns
 the decision file, assistant session and queue transition. It also writes local
@@ -290,7 +290,9 @@ starts without it.
 status and state (`queued`, or `suspended <elapsed>` with its reason and
 attributes) and carries its ticket, resources and attributes. It is a queue
 record, not a liveness verdict; a live claim for the same issue wins and the
-queue row is attached to it instead of creating a second row.
+queue row is attached to it instead of creating a second row. A row may also
+carry the writer's automatic-recovery attributes (`autoResumeAnchor` and
+`autoResumeAttempts`); they are read as recorded and do not change its status.
 
 **A ticket is not the last step.** Eland appends `@attempts` rows to the issue
 leaf: a small projection of the issue's current attempt (`ticket`, `kind`,
@@ -342,13 +344,14 @@ version, status, state kind, suspension reason or terminal outcome is refused.
 
 A refusal is printed in full, never folded into a column.
 
-The reader offers one mutation: with the job-list cursor on a **successfully
-delivered** job line, `r` asks `remove _succeeded/<key>? y/n`. `y` unlinks
-exactly that entry from `_succeeded`; `n` cancels. Nothing else is touched — the
-leaf, `_live` and every other index entry stay where they are. The
-option is not offered in another pane, or on a live, stalled, suspended or
-unfinished issue; there `r` keeps its usual refresh meaning, and `R` always
-refreshes.
+The reader offers one mutation: with the job-list cursor on a **completed**
+job line, `r` asks `remove <index>/<key>? y/n`, where `<index>` is `_succeeded`
+for a delivered outcome and `_closed` for an authorised non-delivery outcome
+(such as `closed not-reproducible`). `y` unlinks exactly that index entry; `n`
+cancels. Nothing else is touched — the leaf, `_live` and every other index entry
+stay where they are. The option is not offered in another pane, or on a live,
+stalled, suspended or unfinished issue; there `r` keeps its usual refresh
+meaning, and `R` always refreshes.
 
 ### `oribi show` — one issue's leaf
 
@@ -977,11 +980,12 @@ A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
 `WORKFLOW` values. A finished route leaves the board only when the operator
 acknowledges it — a resume or a new run clears the mark, as does removing the
-link. The Workflows pane groups its rows: every row except a closed-delivered
-one (terminal outcome `delivered`) is listed first in key order, then a
-horizontal divider, then the closed-delivered rows in key order. Two subtotal
-lines sit after their groups: `TOTAL open` after the open rows and `TOTAL closed`
-after the closed-delivered rows. Each subtotal sums its group's `TTOK`, `TOOL`,
+link. The Workflows pane groups its rows: every row except a terminal one is
+listed first in key order, then a horizontal divider, then the terminal rows
+(delivered or any authorised non-delivery outcome, such as `not-reproducible`)
+in key order. Two subtotal lines sit after their groups: `TOTAL open` after the
+open rows and `TOTAL closed` after the terminal rows. Each subtotal sums its
+group's `TTOK`, `TOOL`,
 `COST`, `AGENTS` and `WALL` in the same aligned columns as the rows (with
 `AGENTS`/`WALL` present when the pane is wide enough for those columns); a
 running row's wall time advances with the frame clock. A row whose usage is
@@ -1132,7 +1136,7 @@ keeps its previous value until a real interval has passed.
 | `←` / `→` | on the tab layer, switch between Workflows and Escalations; in Escalations, switch between the current list and the history list |
 | `Ctrl-W` / `Ctrl-E` | switch the top-level screen to **Workflows** / **Escalations** from any non-modal pane |
 | `t` / `g` | in the job list, show the selected job's **text** (progress analysis) or **graphic** (owning-agent route diagram) in the right column |
-| `r` | on the job list's successfully delivered job line, ask to remove its `_succeeded` link (y/n); everywhere else, re-read the registry now |
+| `r` | on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
 | `e` | open the **questions** view: the live rows' escalations, questions and decisions above the full question history and detail pane; `Tab`/`Shift-Tab` move the cursor across the tab layer, current list, history list and detail, `←`/`→` switch between the current list and the history, `↑`/`↓` move the focused pane, `Enter` selects the issue or opens decision actions, `o` opens decision actions, `a` answers an open escalation, `A` starts the AI Assistant for an open escalation, and `Esc` closes the view |
@@ -1696,7 +1700,7 @@ change.
 1. **Read-only, with two narrow exceptions.** Oribi never writes to a leaf,
    never repairs a stale `_live` link and never replays a journal. Link repair
    belongs to the next launch on that issue. Its only mutation of the registry is
-   the operator's confirmed removal of one `_succeeded` index link (`r` in the
+   the operator's confirmed removal of one terminal index link (`_succeeded` or `_closed`; `r` in the
    TUI): it unlinks exactly that entry and alters nothing else. Its `answer`
    command and TUI `a` key make one loopback MCP request to Eland; Eland writes
    the decision and requeues the ticket, not Oribi. It also writes local reader
