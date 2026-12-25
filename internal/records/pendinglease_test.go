@@ -88,6 +88,20 @@ func TestDecodePendingLeaseTerminal(t *testing.T) {
 	}
 }
 
+// Eland's bounded automatic recovery records its anchor and attempt count on
+// the queue row. A row carrying them is still a normal version-2 ticket, not an
+// unknown-field refusal.
+func TestDecodePendingLeaseAutoResume(t *testing.T) {
+	row, err := DecodePendingLease([]byte(`{"version":2,"ticket":393,"kind":"route","path":"/r","issue":"o/p#2","requiredResources":[],"status":"queued","state":"implementing","stateKind":"work","action":"auto-resume","autoResumeAnchor":"implementing/implementing-1","autoResumeAttempts":1,"lastAttemptAt":"2026-12-25T18:38:12Z","requestedAt":"2026-12-25T17:47:22Z","blockers":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Ticket != 393 || row.Status != StatusQueued || row.Action != "auto-resume" ||
+		row.AutoResumeAnchor != "implementing/implementing-1" || row.AutoResumeAttempts != 1 {
+		t.Fatalf("row = %+v, want the recorded automatic recovery attributes", row)
+	}
+}
+
 func TestDecodePendingLeaseRefusals(t *testing.T) {
 	for name, body := range map[string]string{
 		"version 1":                 `{"version":1,"ticket":1,"status":"queued"}`,

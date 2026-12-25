@@ -290,7 +290,9 @@ starts without it.
 status and state (`queued`, or `suspended <elapsed>` with its reason and
 attributes) and carries its ticket, resources and attributes. It is a queue
 record, not a liveness verdict; a live claim for the same issue wins and the
-queue row is attached to it instead of creating a second row.
+queue row is attached to it instead of creating a second row. A row may also
+carry the writer's automatic-recovery attributes (`autoResumeAnchor` and
+`autoResumeAttempts`); they are read as recorded and do not change its status.
 
 **A ticket is not the last step.** Eland appends `@attempts` rows to the issue
 leaf: a small projection of the issue's current attempt (`ticket`, `kind`,
