@@ -8,6 +8,7 @@ package tui
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -36,10 +37,10 @@ type Refresh func() (rows []Row, readAt time.Time, failure string)
 // The collection is chosen in the records pane, not inferred from the selected
 // line: a reader asking for @liveness is asking about that collection, and a merge
 // of several would report an order no writer produced.
-type Logs func(key, collection string) []string
+type Logs func(ctx context.Context, key, collection string) []string
 
 // Stats reads one past instance's measured metrics for the selected history row.
-type Stats func(key, instance string) HistoryStat
+type Stats func(ctx context.Context, key, instance string) HistoryStat
 
 // Questions reads the escalations, questions and responses the live rows and
 // their current runs record.
@@ -52,14 +53,14 @@ type QuestionHistory func() []Question
 
 // Journal reads the raw journal entry for one tool call: the arguments the
 // telemetry measured but does not carry.
-type Journal func(key, instance, callID string) []string
+type Journal func(ctx context.Context, key, instance, callID string) []string
 
 // Details reads one instance's records for the pane.
 //
 // It is called for the SELECTION only — once when the view starts, and again
 // whenever the selection moves. Filling it for every row would read every leaf
 // for a list that shows one of them.
-type Details func(key string) Record
+type Details func(ctx context.Context, key string) Record
 
 // Run owns the terminal until the user quits or the input closes.
 //
@@ -97,26 +98,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	// to hundreds of milliseconds — and doing it inline made every arrow key wait
 	// for it, which is exactly what navigation feels like when it is wrong.
 	snapshots := make(chan snapshotMsg, 1)
-	records := make(chan recordMsg, 1)
-	fetching, refreshAgain, wanted := false, false, ""
-	// Records already read, so returning to a job paints immediately instead of
-	// blanking the pane for the length of a read.
-	cached := map[string]Record{}
-	// Logs are cached per (job, collection): the log follows the selected job,
-	// so moving between jobs is a different log of a different instance.
-	logCached := map[string][]string{}
-	logWanted := ""
-	logReads := make(chan logMsg, 1)
-	// History metrics are read only for the selected row, so a long history does
-	// not parse every instance journal on refresh.
-	statCached := map[string]HistoryStat{}
-	statWanted := ""
-	statReads := make(chan statMsg, 1)
-	// Journal entries are read for the line under the log cursor only, and kept
-	// per call: a cursor that passes over a line again paints at once.
-	journalCached := map[string][]string{}
-	journalWanted := ""
-	journalReads := make(chan journalMsg, 1)
+	fetching, refreshAgain := false, false
+	// Every read that follows the selection is cached, debounced and coalesced
+	// by the loader, so a cursor move never waits for Eland and a burst of
+	// moves asks only for the row the cursor settles on.
+	loader := newSelectionLoader(model, details, logs, historyStats, journal)
+	defer loader.close()
 	answers := make(chan answerMsg, 1)
 	decisions := make(chan decisionMsg, 1)
 	controls := make(chan controlMsg, 1)
@@ -157,118 +144,6 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			snapshots <- snapshotMsg{rows: rows, readAt: readAt, failure: failure, questions: prompts}
 		}()
 	}
-	// wantRecord asks for the selected job's records and paints the best answer
-	// available until they arrive.
-	//
-	// The pane is never cleared for a read. Whatever is on screen stays until the new
-	// record lands: a pane that empties for several seconds is more distracting than
-	// text a moment old, and the heading marks the read and names the job the text
-	// belongs to when that is not the selected one. The only placeholder is for a
-	// pane that has never held anything, which is startup.
-	wantLog := func() {
-		key := model.SelectedKey()
-		if logs == nil || key == "" || model.LogName == "" {
-			model.Log, model.LogPending = nil, false
-			return
-		}
-		collection := model.LogName
-		id := key + "\x00" + collection
-		if lines, known := logCached[id]; known {
-			model.Log = lines
-			model.LogPending = true
-		}
-		if id == logWanted {
-			return
-		}
-		logWanted = id
-		model.LogPending = true
-		go func(id, key, collection string) { logReads <- logMsg{id: id, lines: logs(key, collection)} }(id, key, collection)
-	}
-
-	wantStat := func(instance string) {
-		if historyStats == nil || instance == "" {
-			return
-		}
-		key := model.SelectedKey()
-		if key == "" {
-			return
-		}
-		id := key + "\x00" + instance
-		if cached, known := statCached[id]; known {
-			model.HistoryStat, model.HistoryStatInstance = &cached, instance
-			model.HistoryStatPending = false
-			return
-		}
-		if id == statWanted {
-			return
-		}
-		statWanted = id
-		// Keep the previous read on screen while a refresh is in flight: the
-		// running wall keeps ticking, and the block does not blink every refresh.
-		if model.HistoryStat == nil || model.HistoryStatInstance != instance {
-			model.HistoryStat, model.HistoryStatInstance = nil, instance
-		}
-		model.HistoryStatPending = true
-		go func(id, key, instance string) {
-			statReads <- statMsg{id: id, stat: historyStats(key, instance)}
-		}(id, key, instance)
-	}
-
-	wantJournal := func() {
-		key := model.SelectedKey()
-		instance := model.historyInstance()
-		callID := model.selectedToolCallID()
-		phase := model.selectedToolPhase()
-		// The log can outlive a move to another job for a frame. Wait for that
-		// job's own record, so the instance named by the old log is not looked up
-		// in the new leaf and reported as missing.
-		if model.RecordKey != key {
-			callID = ""
-		}
-		if journal == nil || key == "" || instance == "" || callID == "" {
-			model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = nil, "", "", false
-			return
-		}
-		id := key + "\x00" + instance + "\x00" + callID
-		if id == model.JournalFor && phase == model.JournalPhase {
-			return
-		}
-		cacheID := id + "\x00" + phase
-		if lines, known := journalCached[cacheID]; known {
-			model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = lines, id, phase, false
-			return
-		}
-		model.Journal, model.JournalFor, model.JournalPhase, model.JournalPending = nil, id, phase, true
-		if cacheID == journalWanted {
-			return
-		}
-		journalWanted = cacheID
-		go func(id, key, instance, callID string) {
-			journalReads <- journalMsg{id: id, lines: journal(key, instance, callID)}
-		}(cacheID, key, instance, callID)
-	}
-
-	wantRecord := func() {
-		key := model.SelectedKey()
-		if details == nil || key == "" {
-			return
-		}
-		if record, known := cached[key]; known {
-			// The right job's own last record: paint it at once and refresh behind it.
-			model.Records, model.RecordKey = record, key
-			model.RecordAt = time.Now()
-		}
-		if len(model.Records.Whole) == 0 {
-			model.Records = pendingRecord()
-		}
-		if key == wanted {
-			return
-		}
-		wanted = key
-		model.RecordPending = true
-		go func(key string) { records <- recordMsg{key: key, record: details(key)} }(key)
-	}
-
 	colour := !noColour && os.Getenv("NO_COLOR") == ""
 	screen := &Screen{}
 	refreshTicker := time.NewTicker(interval)
@@ -298,9 +173,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	if model.QuestionsOpen {
 		requestHistory()
 	}
+	loader.sync(selectionForces{})
 	draw()
 
 	for {
+		forces := selectionForces{}
 		select {
 		case msg := <-snapshots:
 			fetching = false
@@ -311,14 +188,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				model.ensureQuestionVisible()
 			}
 			// A running history block must learn when its instance stops, or its
-			// wall would keep counting past the stop. Re-read that one stat; a
-			// read already in flight is not duplicated.
+			// wall would keep counting past the stop. Drop that one cached stat and
+			// let the loader read it again; a read already in flight is not duplicated.
 			if model.HistoryStat != nil && model.HistoryStat.Running && model.HistoryStatInstance != "" {
-				delete(statCached, model.SelectedKey()+"\x00"+model.HistoryStatInstance)
-				wantStat(model.HistoryStatInstance)
+				loader.invalidateStat(model.SelectedKey(), model.HistoryStatInstance)
 			}
-			wantRecord()
-			wantLog()
+			forces = snapshotForces()
 			if refreshAgain {
 				refreshAgain = false
 				request()
@@ -330,66 +205,20 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				historyAgain = false
 				requestHistory()
 			}
-		case msg := <-logReads:
-			logCached[msg.id] = msg.lines
-			if msg.id == logWanted {
-				logWanted = ""
-			}
-			if msg.id == model.SelectedKey()+"\x00"+model.LogName {
-				model.adoptLog(msg.lines)
-				model.LogPending = false
-			}
-		case msg := <-journalReads:
-			journalCached[msg.id] = msg.lines
-			if msg.id == journalWanted {
-				journalWanted = ""
-			}
-			if msg.id == model.JournalFor+"\x00"+model.JournalPhase {
-				model.Journal = msg.lines
-				model.JournalPending = false
-			}
-		case msg := <-statReads:
-			statCached[msg.id] = msg.stat
-			if msg.id == statWanted {
-				statWanted = ""
-			}
-			if msg.id == model.SelectedKey()+"\x00"+model.HistoryStatInstance {
-				stat := msg.stat
-				model.HistoryStat = &stat
-				model.HistoryStatPending = false
-			}
-		case msg := <-records:
-			cached[msg.key] = msg.record
-			if msg.key == wanted {
-				wanted = ""
-			}
-			if msg.key == model.SelectedKey() {
-				model.adoptRecords(msg.record, msg.key)
-				model.RecordAt = time.Now()
-				model.RecordPending = false
-				// A history log belongs to a row of this record. If the selection moved
-				// to a leaf that does not publish it, drop it before the strip's own
-				// collections choose a fallback.
-				if strings.HasPrefix(model.LogName, "history/") && !model.hasHistoryLog(model.LogName) {
-					model.LogName = ""
-				}
-				// The leaf's collections are the log strip's own list. The chosen log
-				// is held by name, so a reader who picked @liveness keeps @liveness
-				// from one job to the next; only a leaf that does not publish it falls
-				// back, and only to a collection this leaf actually has.
-				if model.adoptLogNames(msg.record.Collections) {
-					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
-				}
-				// The cursor may already sit on a history row after a job change;
-				// point the log at that row's instance before requesting it.
-				if model.adoptHistoryLog() {
-					model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
-				}
-				if instance := model.selectedHistoryInstance(); instance != "" {
-					wantStat(instance)
-				}
-				wantLog()
-			}
+		case res := <-loader.logFetch.results:
+			loader.applyLog(res)
+		case res := <-loader.journalFetch.results:
+			loader.applyJournal(res)
+		case res := <-loader.statFetch.results:
+			loader.applyStat(res)
+		case res := <-loader.recordFetch.results:
+			loader.applyRecord(res)
+		case res := <-loader.analysisFetch.results:
+			loader.applyAnalysis(res)
+		case res := <-loader.graphFetch.results:
+			loader.applyGraph(res)
+		case res := <-loader.mcpFetch.results:
+			loader.applyMCP(res)
 		case event := <-assistantEvents:
 			model.applyAssistant(event)
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
@@ -413,10 +242,11 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		case <-wallTicker.C:
 			// A running visit's wall is in its history row, so the record is read
 			// again while the selected job is live: one leaf a second, not the
-			// fleet, and only the row the reader is looking at.
+			// fleet, and only the row the reader is looking at. The read is
+			// debounced and cancelled if the cursor moves before it lands.
 			if row, ok := model.selectedRow(); ok {
 				if row.Verdict == "working" || row.Verdict == "stalled" {
-					wantRecord()
+					forces.record = true
 				}
 			}
 		case key, ok := <-keys:
@@ -455,9 +285,6 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if model.adoptHistoryLog() {
 				model.Log, model.LogCursor, model.LogOffset = nil, 0, 0
 			}
-			if instance := model.selectedHistoryInstance(); instance != "" {
-				wantStat(instance)
-			}
 			if model.RemoveRequested {
 				model.RemoveRequested = false
 				request()
@@ -471,12 +298,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				// metrics belong to the old job's instance and are cleared too.
 				model.LogCursor, model.LogOffset = 0, 0
 				model.HistoryStat, model.HistoryStatInstance, model.HistoryStatPending = nil, "", false
-				wantRecord()
-				wantLog()
 			case model.LogName != wasLog:
 				// A different collection is a different log of the same instance.
 				model.Log = nil
-				wantLog()
 			}
 		case received := <-interrupt:
 			if received != syscall.SIGWINCH {
@@ -501,8 +325,16 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			model.ControlRequested = false
 			request()
 		}
-		wantJournal()
+		loader.sync(forces)
+		beforeRenderKey := model.SelectedKey()
 		draw()
+		// Render reconciles the selection against the rows it just built; a
+		// refresh that added or removed a row can therefore change the selected
+		// key without a key event. Ask for what that selection needs.
+		if model.SelectedKey() != beforeRenderKey {
+			loader.sync(selectionForces{})
+			draw()
+		}
 	}
 }
 
@@ -517,30 +349,6 @@ type snapshotMsg struct {
 // historyMsg is one completed on-demand question-history read.
 type historyMsg struct {
 	rows []Question
-}
-
-// logMsg is one completed log read.
-type logMsg struct {
-	id    string
-	lines []string
-}
-
-// statMsg is one completed history-stat read.
-type statMsg struct {
-	id   string
-	stat HistoryStat
-}
-
-// journalMsg is one completed raw-journal read.
-type journalMsg struct {
-	id    string
-	lines []string
-}
-
-// recordMsg is one completed record read.
-type recordMsg struct {
-	key    string
-	record Record
 }
 
 // pendingRecord is what a pane shows before it has ever held a record. It is not a

@@ -33,6 +33,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -502,22 +503,22 @@ type Model struct {
 	// the selection only, never for every row: the pane shows one job, and reading
 	// every leaf to fill the rest is work no one sees.
 	Records Record
-	// Analyse produces the deterministic progress analysis for one job. The caller
-	// holds the registry leaf; the board reads only what it is given.
-	Analyse func(key string) []AnalysisLine
+	// Analyse produces the deterministic progress analysis for one job. The
+	// runner calls it off the event loop for the selected job and caches the
+	// result; Render only draws the cached lines.
+	Analyse func(ctx context.Context, key string) []AnalysisLine
 	// GraphFor produces the selected job's route graphic at the right column's
-	// width and redraw instant: an owning-agent diagram read from the run's
-	// accepted route and state history. It is shown in the right column instead
-	// of the progress text when Graphic is set, while the job list holds the
-	// cursor. The instant lets an active visit's wall time tick on each redraw.
-	GraphFor func(key string, width int, now time.Time) []AnalysisLine
+	// width: an owning-agent diagram read from the run's accepted route and state
+	// history. The runner calls it off the event loop; Render draws the cached
+	// graph while Graphic is set in the job list.
+	GraphFor func(ctx context.Context, key string, width int, now time.Time) []AnalysisLine
 	// Graphic selects the route graphic rather than the progress text for the
 	// job list's right column. It is changed with t)ext and g)raphic.
 	Graphic bool
 	// MCPFor names the MCP servers a step declared, given the job and the step id
-	// a history row records. The caller reads the run's route; the board only
-	// renders it.
-	MCPFor func(key, step string) []string
+	// a history row records. The runner calls it off the event loop for the
+	// selected history row; Render draws the cached list.
+	MCPFor func(ctx context.Context, key, step string) []string
 	// Remove unlinks one issue's terminal index entry. The caller owns the
 	// registry and performs the mutation; the board only asks after a y/n
 	// confirmation.
@@ -562,21 +563,30 @@ type Model struct {
 	ControlNotice    string
 	ControlRequested bool
 	pendingControl   *ControlRequest
-	// analysis is the analysis on screen, analysisKey the job it describes and
-	// analysisAt the read it was computed from. It is recomputed when the cursor
-	// lands on a job and the records have been read again, so it is never a
-	// stale reading shown against another job.
-	analysis    []AnalysisLine
-	analysisKey string
-	analysisAt  time.Time
+	// analysis is the progress analysis on screen and analysisKey the job it
+	// describes. analysisPending says a read for that job is in flight. It is
+	// fetched off the event loop so a frame never waits for it, and an analysis
+	// for another job is never drawn against the selected one.
+	analysis        []AnalysisLine
+	analysisKey     string
+	analysisPending bool
 	// graph is the route graphic on screen, graphKey the job it describes and
-	// graphAt the read it was computed from, so it is never a stale diagram shown
-	// against another job.
-	graph      []AnalysisLine
-	graphKey   string
-	graphAt    time.Time
-	graphNow   time.Time
-	graphWidth int
+	// graphWidth the column width it was laid out for. graphPaneWidth is the
+	// width the last frame had for the graphic, so the runner can request a new
+	// layout when the terminal or pane width changes. graphPending says a read
+	// for that job and width is in flight.
+	graph          []AnalysisLine
+	graphKey       string
+	graphWidth     int
+	graphPaneWidth int
+	graphPending   bool
+	// mcpKey is job+"\x00"+step for the MCP list the runner requested or
+	// loaded, mcpServers the loaded list, mcpLoaded whether that request has
+	// answered, and mcpPending whether a refresh is in flight.
+	mcpKey     string
+	mcpServers []string
+	mcpLoaded  bool
+	mcpPending bool
 	// HistoryStat is the selected history instance's metrics, and
 	// HistoryStatInstance is the instance it describes. Pending is set while a
 	// read is in flight. The block is shown only when the selected row matches.
@@ -909,9 +919,14 @@ func (m *Model) graphShown() bool {
 // graphColumn wraps the selected job's route graphic into the right column.
 func (m *Model) graphColumn(width int, colour bool) []string {
 	source := m.graph
-	if m.GraphFor == nil || m.graphKey != m.selectedKey() {
+	switch {
+	case m.GraphFor == nil:
 		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "no route graph available for this job."}}
-	} else if len(m.graph) == 0 {
+	case m.graphKey != m.selectedKey():
+		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "reading route graph…"}}
+	case len(m.graph) == 0 && m.graphPending:
+		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "reading route graph…"}}
+	case len(m.graph) == 0:
 		source = []AnalysisLine{{Text: "ROUTE GRAPH"}, {Text: "no route graph recorded for this job."}}
 	}
 	lines := []string{}
@@ -929,7 +944,10 @@ func (m *Model) graphColumn(width int, colour bool) []string {
 // analysisShown reports whether the details column is showing the analysis for
 // the selected job.
 func (m *Model) analysisShown() bool {
-	return len(m.analysis) > 0 && m.analysisKey != "" && m.analysisKey == m.selectedKey() && m.Focus == FocusJobs
+	if m.analysisKey == "" || m.analysisKey != m.selectedKey() || m.Focus != FocusJobs {
+		return false
+	}
+	return len(m.analysis) > 0 || m.analysisPending
 }
 
 // analysisColumn wraps the progress analysis into the details column. The
@@ -937,6 +955,9 @@ func (m *Model) analysisShown() bool {
 // must not mistake one for the other.
 func (m *Model) analysisColumn(width int, colour bool) []string {
 	lines := []string{"PROGRESS ANALYSIS", ""}
+	if len(m.analysis) == 0 && m.analysisPending {
+		lines = append(lines, wrapWords("Reading progress analysis…", width)...)
+	}
 	for _, line := range m.analysis {
 		for _, row := range wrapAnalysis(line.Text, width) {
 			if line.Adverse {
@@ -971,48 +992,36 @@ func wrapAnalysis(text string, width int) []string {
 	return rows
 }
 
-// syncAnalysis keeps the details column showing the selected job's progress. It
-// recomputes when the cursor lands on a job and the records have been read again
-// since, so an analysis is never a stale reading shown against another job.
-func (m *Model) syncAnalysis() {
-	if len(m.entries) == 0 || m.Analyse == nil {
-		m.analysis, m.analysisKey, m.analysisAt = nil, "", time.Time{}
-		return
-	}
-	entry := m.entries[m.Selected]
-	if entry.key == m.analysisKey && m.ReadAt.Equal(m.analysisAt) {
-		return
-	}
-	moved := entry.key != m.analysisKey
-	m.analysis = m.Analyse(entry.key)
-	m.analysisKey, m.analysisAt = entry.key, m.ReadAt
-	if moved {
-		m.SelectionCursor, m.SelectionOffset = 0, 0
-	}
+// clearAnalysis drops the analysis the pane is showing.
+func (m *Model) clearAnalysis() {
+	m.analysis, m.analysisKey, m.analysisPending = nil, "", false
 }
 
-// syncGraph keeps the route graphic showing the selected job while graphic mode
-// is active. It recomputes when the cursor lands on another job, the records are
-// read again, or a new redraw second arrives, so an active visit's wall time
-// ticks and the diagram never lags the selection.
-func (m *Model) syncGraph(width int, now time.Time) {
-	if !m.Graphic || m.GraphFor == nil || len(m.entries) == 0 {
-		if !m.Graphic {
-			m.graph, m.graphKey, m.graphAt, m.graphNow, m.graphWidth = nil, "", time.Time{}, time.Time{}, 0
-		}
-		return
-	}
-	entry := m.entries[m.Selected]
-	stamp := now.Truncate(time.Second)
-	if entry.key == m.graphKey && m.ReadAt.Equal(m.graphAt) && m.graphWidth == width && stamp.Equal(m.graphNow) {
-		return
-	}
-	moved := entry.key != m.graphKey
-	m.graph = m.GraphFor(entry.key, width, now)
-	m.graphKey, m.graphAt, m.graphNow, m.graphWidth = entry.key, m.ReadAt, stamp, width
-	if moved {
-		m.SelectionCursor, m.SelectionOffset = 0, 0
-	}
+// SetAnalysis places one job's progress analysis in the view. It is the pure
+// display path used by the single-frame renderer and by tests; the interactive
+// runner goes through selectionLoader, which calls it off the event loop.
+func (m *Model) SetAnalysis(key string, lines []AnalysisLine) {
+	m.analysis, m.analysisKey, m.analysisPending = lines, key, false
+}
+
+// clearGraph drops the route graphic the pane is showing.
+func (m *Model) clearGraph() {
+	m.graph, m.graphKey, m.graphWidth, m.graphPending = nil, "", 0, false
+}
+
+// SetGraph places one job's route graphic for a column width in the view.
+func (m *Model) SetGraph(key string, width int, lines []AnalysisLine) {
+	m.graph, m.graphKey, m.graphWidth, m.graphPending = lines, key, width, false
+}
+
+// clearMCP drops the declared MCP server list the details column is showing.
+func (m *Model) clearMCP() {
+	m.mcpKey, m.mcpServers, m.mcpLoaded, m.mcpPending = "", nil, false, false
+}
+
+// SetMCPServers places a history step's declared MCP server list in the view.
+func (m *Model) SetMCPServers(key, step string, servers []string) {
+	m.mcpKey, m.mcpServers, m.mcpLoaded, m.mcpPending = key+"\x00"+step, servers, true, false
 }
 
 // selectedLogIndex is the index in m.Log of the line under the log cursor. The
@@ -1210,9 +1219,12 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 	// which MCP servers the step declared. The list is what the step launches,
 	// so its absence is stated rather than left blank.
 	if step := m.selectedHistoryStep(); step != "" && m.MCPFor != nil {
-		servers := m.MCPFor(m.selectedKey(), step)
+		id := m.selectedKey() + "\x00" + step
 		lines = append(lines, "", "MCP SERVERS")
-		if len(servers) == 0 {
+		loading := m.mcpKey != id || !m.mcpLoaded || (m.mcpPending && len(m.mcpServers) == 0)
+		if loading {
+			lines = append(lines, wrapWords("  Reading MCP servers…", width)...)
+		} else if len(m.mcpServers) == 0 {
 			lines = append(lines, wrapWords("  none declared", width)...)
 		} else {
 			// The row is the selection: the arrows walk from the instance log to
@@ -1225,13 +1237,15 @@ func (m *Model) descriptionLines(details []wrappedLine, width int, now time.Time
 			if chosen < 0 {
 				lines = append(lines, wrapWords("  instance log", width)...)
 			}
-			for index, server := range servers {
+			for index, server := range m.mcpServers {
 				label := "  " + server
 				if index == chosen {
 					label = "  [" + server + "]"
 				}
 				lines = append(lines, wrapWords(label, width)...)
 			}
+		}
+		if loading || len(m.mcpServers) > 0 {
 			lines = append(lines, wrapWords("Left/right walks this row: its instance log, then each server. The log pane shows the choice.", width)...)
 		}
 	}
@@ -3165,7 +3179,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	if graphWidth < 1 {
 		graphWidth = 1
 	}
-	m.syncGraph(graphWidth, now)
+	m.graphPaneWidth = graphWidth
 
 	// The scrollbar is the record column's last cell when the record outgrows the
 	// pane. Measure at the full width first; when the bar is needed, re-wrap one
@@ -3678,7 +3692,6 @@ func (m *Model) reconcile(rows int) {
 	if m.ListOffset < 0 {
 		m.ListOffset = 0
 	}
-	m.syncAnalysis()
 }
 
 // SelectedKey returns the live instance the selected line belongs to, or "".
