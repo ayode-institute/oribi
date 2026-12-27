@@ -786,9 +786,12 @@ type logRow struct {
 }
 
 // maxValueColumn bounds a value column. Fields that fit — counts, verdicts, ids,
-// CPU times — line up; free text such as a reason or a message does not set a
-// column hundreds of columns wide, which would push every other value off screen.
-const maxValueColumn = 20
+// CPU times and RFC3339 timestamps — line up; free text such as a reason or a
+// message does not set a column hundreds of columns wide, which would push every
+// other value off screen. The bound is wide enough for a nanosecond timestamp
+// with a numeric zone offset, so timestamp columns stay aligned instead of
+// overflowing and shifting every later key.
+const maxValueColumn = 36
 
 // logLayout is the column layout for one read. It is one layout for every row:
 // a key that appears in any row gets a column, and a row without it leaves the

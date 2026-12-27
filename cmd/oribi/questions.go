@@ -280,8 +280,41 @@ func (s liveState) questionsOfWith(includePlaceholders bool) []render.Question {
 			out = append(out, row)
 		}
 	}
-	sortQuestionsNewest(out)
+	sortQuestionsByWorkflows(out, s.document.Instances)
 	return out
+}
+
+// sortQuestionsByWorkflows orders the current list by the live Workflows pane
+// order: open rows by instance key, then completed rows by instance key. A row
+// without a Workflows line (a queue or storage error) follows the keyed rows,
+// keeping its existing relative order.
+func sortQuestionsByWorkflows(rows []render.Question, instances []render.Instance) {
+	ordered := append([]render.Instance(nil), instances...)
+	sort.SliceStable(ordered, func(left, right int) bool {
+		leftClosed := ordered[left].Workflow != nil && ordered[left].Workflow.Status == records.StatusTerminal
+		rightClosed := ordered[right].Workflow != nil && ordered[right].Workflow.Status == records.StatusTerminal
+		if leftClosed != rightClosed {
+			return !leftClosed
+		}
+		return ordered[left].Key < ordered[right].Key
+	})
+	position := make(map[string]int, len(ordered))
+	for index, instance := range ordered {
+		if _, known := position[instance.Key]; !known {
+			position[instance.Key] = index
+		}
+	}
+	sort.SliceStable(rows, func(left, right int) bool {
+		leftAt, leftOK := position[rows[left].Key]
+		rightAt, rightOK := position[rows[right].Key]
+		if leftOK != rightOK {
+			return leftOK
+		}
+		if leftOK && leftAt != rightAt {
+			return leftAt < rightAt
+		}
+		return false
+	})
 }
 
 func questionInstanceIssue(instance render.Instance) string {
@@ -440,8 +473,9 @@ func (c *questionCollector) rows() []render.Question {
 	return rows
 }
 
-// sortQuestionsNewest orders one list the way both the current list and the
-// history pane read it: newest first, with the current question at the top.
+// sortQuestionsNewest orders the question history newest first, with the
+// current question at the top. The current list uses the Workflows pane order
+// instead (sortQuestionsByWorkflows).
 func sortQuestionsNewest(rows []render.Question) {
 	sort.SliceStable(rows, func(left, right int) bool {
 		leftAt, leftOK := questionInstant(rows[left].At)

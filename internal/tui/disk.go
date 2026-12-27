@@ -25,24 +25,31 @@ const (
 	// list is rediscovered.
 	diskRediscoveryInterval = 5 * time.Minute
 	// diskMinimumInterval is a belt-and-braces floor: two readings closer than
-	// this cannot produce a meaningful busy-time ratio.
+	// this cannot produce a meaningful queue-depth ratio.
 	diskMinimumInterval = 500 * time.Millisecond
 	// diskBusyField is the 1-based position of io_ticks (busy milliseconds) in
-	// /sys/block/<disk>/stat; field 11 is the separate weighted busy time.
-	diskBusyField = 10
+	// /sys/block/<disk>/stat; field 11 is the weighted busy time, whose delta
+	// divided by the elapsed interval is the average number of I/Os in flight.
+	diskBusyField     = 10
+	diskWeightedField = 11
 )
 
-// diskBaseline is one disk's previous io_ticks reading and when it was taken.
+// diskBaseline is one disk's previous busy and weighted-busy readings and when
+// they were taken.
 type diskBaseline struct {
-	ticks uint64
-	at    time.Time
+	ticks    uint64
+	weighted uint64
+	at       time.Time
 }
 
-// diskSampler measures the busiest whole disk's busy time.
+// diskSampler measures the busiest whole disk's average I/O queue depth.
 //
 // The value is the MAXIMUM across whole disks: never a sum, an average or a
-// per-disk list, and no device name reaches the screen. Busy time is time spent
-// doing I/O, not throughput and not saturation.
+// per-disk list, and no device name reaches the screen. Average queue depth is
+// weighted busy milliseconds divided by elapsed milliseconds: the mean number
+// of I/O requests in flight. Unweighted busy time (io_ticks) is not used for the
+// chart because a single continuously outstanding request pins it at 100% on
+// fast devices, hiding how much queueing is actually happening.
 type diskSampler struct {
 	// mu guards the fields discovery writes from its own goroutine.
 	mu           sync.Mutex
@@ -55,7 +62,7 @@ type diskSampler struct {
 	busy         *float64
 }
 
-// sample takes one busy-time sample for the interval since the previous one. An
+// sample takes one queue-depth sample for the interval since the previous one. An
 // interval shorter than diskMinimumInterval is skipped so a repeated tick cannot
 // divide by a meaningless elapsed time; the prior value is retained.
 func (s *diskSampler) sample(host *hostSampler, now time.Time) *float64 {
@@ -129,37 +136,39 @@ func (s *diskSampler) snapshot() []string {
 	return append([]string(nil), s.devices...)
 }
 
-// measure reads every discovered disk's io_ticks and computes
-// 100*deltaBusyMs/elapsedMs for each, returning the maximum. A disk with no
-// baseline yet is baselined and contributes nothing; a counter that decreased, a
-// nonpositive interval or an unreadable stat discards that disk's sample. With
-// no valid interval at all the value is unavailable, never zero.
+// measure reads every discovered disk's busy and weighted-busy counters and
+// computes average queue depth (deltaWeightedMs/elapsedMs) for each, returning
+// the maximum. A disk with no baseline yet is baselined and contributes nothing;
+// a counter that decreased, a nonpositive interval or an unreadable stat
+// discards that disk's sample. With no valid interval at all the value is
+// unavailable, never zero.
 func (s *diskSampler) measure(host *hostSampler, sampledAt time.Time) (*float64, time.Time) {
 	if s.baselines == nil {
 		s.baselines = map[string]diskBaseline{}
 	}
 	sysRoot := host.sysRootPath()
 	type reading struct {
-		device string
-		ticks  uint64
+		device   string
+		ticks    uint64
+		weighted uint64
 	}
 	devices := s.snapshot()
 	readings := make([]reading, 0, len(devices))
 	for _, device := range devices {
-		ticks, ok := readDiskTicks(sysRoot, device)
+		ticks, weighted, ok := readDiskStat(sysRoot, device)
 		if !ok {
 			continue
 		}
-		readings = append(readings, reading{device: device, ticks: ticks})
+		readings = append(readings, reading{device: device, ticks: ticks, weighted: weighted})
 	}
 	var busiest *float64
 	for _, current := range readings {
 		baseline, known := s.baselines[current.device]
-		s.baselines[current.device] = diskBaseline{ticks: current.ticks, at: sampledAt}
-		if !known || current.ticks < baseline.ticks {
+		s.baselines[current.device] = diskBaseline{ticks: current.ticks, weighted: current.weighted, at: sampledAt}
+		if !known || current.ticks < baseline.ticks || current.weighted < baseline.weighted {
 			continue
 		}
-		value, ok := diskBusyPercent(current.ticks-baseline.ticks, sampledAt.Sub(baseline.at))
+		value, ok := diskQueueDepth(current.weighted-baseline.weighted, sampledAt.Sub(baseline.at))
 		if !ok {
 			continue
 		}
@@ -171,9 +180,10 @@ func (s *diskSampler) measure(host *hostSampler, sampledAt time.Time) (*float64,
 	return busiest, sampledAt
 }
 
-// diskBusyPercent is 100*deltaBusyMs/elapsedMs clamped to 0..100. A nonpositive
-// interval cannot produce a ratio, and a delta longer than the interval is
-// clamped rather than reported above 100%.
+// diskBusyPercent is 100*deltaBusyMs/elapsedMs clamped to 0..100. It is kept as
+// the definition of the unweighted busy-time ratio; the display uses
+// diskQueueDepth instead because busy time saturates under a continuously
+// outstanding request.
 func diskBusyPercent(deltaTicks uint64, elapsed time.Duration) (float64, bool) {
 	if elapsed <= 0 {
 		return 0, false
@@ -186,6 +196,16 @@ func diskBusyPercent(deltaTicks uint64, elapsed time.Duration) (float64, bool) {
 		value = 100
 	}
 	return value, true
+}
+
+// diskQueueDepth is weighted busy milliseconds divided by elapsed milliseconds:
+// the average number of I/O requests in flight over the interval. It has no
+// natural ceiling, so zero I/O is zero and queueing scales without clipping.
+func diskQueueDepth(deltaWeighted uint64, elapsed time.Duration) (float64, bool) {
+	if elapsed <= 0 {
+		return 0, false
+	}
+	return float64(deltaWeighted) / (float64(elapsed) / float64(time.Millisecond)), true
 }
 
 // discovery resolves the sampler's discovery command, defaulting to lsblk.
@@ -240,19 +260,30 @@ func diskNameValid(name string) bool {
 // readDiskTicks returns the disk's busy milliseconds from field 10 of
 // /sys/block/<disk>/stat.
 func readDiskTicks(sysRoot, device string) (uint64, bool) {
+	ticks, _, ok := readDiskStat(sysRoot, device)
+	return ticks, ok
+}
+
+// readDiskStat returns the disk's busy milliseconds (field 10) and weighted
+// busy milliseconds (field 11) from /sys/block/<disk>/stat.
+func readDiskStat(sysRoot, device string) (uint64, uint64, bool) {
 	data, err := os.ReadFile(filepath.Join(sysRoot, "block", device, "stat"))
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	fields := strings.Fields(string(data))
-	if len(fields) < diskBusyField {
-		return 0, false
+	if len(fields) < diskWeightedField {
+		return 0, 0, false
 	}
 	ticks, err := strconv.ParseUint(fields[diskBusyField-1], 10, 64)
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	return ticks, true
+	weighted, err := strconv.ParseUint(fields[diskWeightedField-1], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return ticks, weighted, true
 }
 
 // unsupported is a compile-time guard for platforms without statfs.

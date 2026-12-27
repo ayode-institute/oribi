@@ -563,6 +563,31 @@ func TestLogAlignsKeysAndValues(t *testing.T) {
 	}
 }
 
+// Attempt rows carry whole RFC3339 timestamps longer than ordinary count fields;
+// those columns must still line up, so every later key starts at the same cell
+// on every row even when timestamps differ in fractional digits.
+func TestAttemptLogAlignsTimestampColumns(t *testing.T) {
+	dir := t.TempDir()
+	leaf := &Leaf{Path: dir, Rel: "proj/00/00/00/01/proj-00000001"}
+	write(t, filepath.Join(dir, "@attempts"),
+		`{"version":2,"issue":"o/p#1","ticket":552,"kind":"route","status":"running","state":"plan-reviewing","stateKind":"work","requestedAt":"2026-12-26T16:30:52.44815685Z","ts":"2026-12-26T16:43:12.532955599Z"}`+"\n"+
+			`{"version":2,"issue":"o/p#1","ticket":550,"kind":"author","status":"queued","requestedAt":"2026-12-26T16:25:10.248738668Z","ts":"2026-12-26T16:25:10.267155882Z"}`)
+
+	lines, err := leaf.Log("@attempts", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v", lines)
+	}
+	for _, key := range []string{"ticket=", "requested=", "updated="} {
+		first, second := strings.Index(lines[0], key), strings.Index(lines[1], key)
+		if first < 0 || second < 0 || first != second {
+			t.Fatalf("%s starts at %d and %d:\n%s\n%s", key, first, second, lines[0], lines[1])
+		}
+	}
+}
+
 // TestLogDoesNotPadFreeText pins the value-column cap: a long reason must not set
 // a column hundreds of columns wide, which would push every shorter value off the
 // pane.

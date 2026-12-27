@@ -17,7 +17,7 @@ import (
 )
 
 func sampleStats() hostStats {
-	cpu, memory, swap, disk := 42.0, 71.5, 12.0, 33.0
+	cpu, memory, swap, disk := 42.0, 71.5, 12.0, 2.5
 	root, home, tmp := 55.0, 81.0, 95.0
 	processes, load := 421, [3]float64{1.2, 1.1, 0.9}
 	return hostStats{
@@ -42,6 +42,17 @@ func testModel() *Model {
 }
 
 func split(frame string) []string { return strings.Split(frame, "\r\n") }
+
+// splitPaneCells cuts a rendered row on its pane dividers, accepting both the
+// plain separator and the title-bar-styled separator used with colour.
+func splitPaneCells(row string, count int) []string {
+	for _, separator := range []string{paneDivider(" | ", true), " | "} {
+		if strings.Contains(row, separator) {
+			return strings.SplitN(row, separator, count)
+		}
+	}
+	return []string{row}
+}
 
 // TestTooNarrowPrintsTheNotice pins the exact message the board prints.
 func TestTooNarrowPrintsTheNotice(t *testing.T) {
@@ -128,11 +139,14 @@ func TestHeaderBandLayout(t *testing.T) {
 	if !strings.Contains(rows[1], "CPU") || !strings.Contains(rows[1], "/") {
 		t.Errorf("row 2 = %q", rows[1])
 	}
-	if !strings.Contains(rows[4], "Processes 421/1000 (5s)") || !strings.Contains(rows[4], "Disk") {
-		t.Errorf("row 5 = %q", rows[4])
+	if !strings.Contains(rows[4], "Processes 421/1000 (5s)") || !strings.Contains(rows[4], "Disk /64") || !strings.Contains(rows[4], "2.5") {
+		t.Errorf("row 5 = %q, want the process chart and the disk queue gauge", rows[4])
 	}
-	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 /") || !strings.Contains(rows[5], "Disk 33.0% (5s)") {
-		t.Errorf("row 6 = %q, want the load chart and the disk history", rows[5])
+	if !strings.Contains(rows[4], "█") || !strings.Contains(rows[4], "░") {
+		t.Errorf("row 5 = %q, want a disk queue bar graph", rows[4])
+	}
+	if !strings.Contains(rows[5], "Load 1.2/1.1/0.9 /") || !strings.Contains(rows[5], "Disk 2.5 avgq (5s)") {
+		t.Errorf("row 6 = %q, want the load chart and the disk queue history", rows[5])
 	}
 	if !strings.Contains(rows[6], "Net KB/s") {
 		t.Errorf("row 7 = %q, want the byte-rate band", rows[6])
@@ -204,6 +218,106 @@ func TestGaugeCarriesTheSharedMarks(t *testing.T) {
 	}
 	if got := metric("Swap", nil, "no swap configured", 60); !strings.Contains(got, "no swap configured") {
 		t.Fatalf("noted metric = %q", got)
+	}
+}
+
+// TestDiskQueueGaugeIsABarGraph pins the Disk gauge's bar graph scale: the
+// value prints against the fixed 64-request ceiling, the bar fills and marks
+// 80%/90%, an over-ceiling queue clips at the top, and no value is unavailable
+// rather than zero.
+func TestDiskQueueGaugeIsABarGraph(t *testing.T) {
+	half := 32.0
+	rendered := diskQueueMetric("Disk", &half, 40)
+	if !strings.Contains(rendered, "Disk /64") || strings.Contains(rendered, "32.0/64") {
+		t.Fatalf("half gauge = %q, want /64 in the label, not inside the bar", rendered)
+	}
+	if !strings.Contains(rendered, " 32.0") || !strings.Contains(rendered, "█") || !strings.Contains(rendered, "░") {
+		t.Fatalf("half gauge = %q, want a scaled bar graph", rendered)
+	}
+	if !strings.Contains(rendered, "|") {
+		t.Fatalf("half gauge = %q, want the 80%%/90%% scale marks", rendered)
+	}
+	over := 96.0
+	rendered = diskQueueMetric("Disk", &over, 40)
+	if !strings.Contains(rendered, " 96.0") || strings.Contains(rendered, "96.0/64") {
+		t.Fatalf("over-ceiling gauge = %q, want the actual value", rendered)
+	}
+	_, bar, ok := strings.Cut(rendered, " 96.0")
+	if !ok || strings.Contains(bar, "░") || !strings.Contains(bar, "█") {
+		t.Fatalf("over-ceiling bar = %q, want a clipped bar", bar)
+	}
+	zero := 0.0
+	rendered = diskQueueMetric("Disk", &zero, 40)
+	if !strings.Contains(rendered, "  0.0") || strings.Contains(rendered, "█") {
+		t.Fatalf("zero gauge = %q, want an empty bar graph", rendered)
+	}
+	rendered = diskQueueMetric("Disk", nil, 40)
+	if !strings.Contains(rendered, unavailableText) || strings.Contains(rendered, "█") || strings.Contains(rendered, "░") {
+		t.Fatalf("unavailable gauge = %q, want no bar graph", rendered)
+	}
+}
+
+// Every bar graph in a pane shares the same left and right bracket columns, so
+// the gauges and history graphs form aligned blocks rather than staggered bars.
+func TestHeaderBarGraphEdgesAlign(t *testing.T) {
+	for _, width := range []int{160, 243} {
+		rows := split(testModel().Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		left, center, _ := columnWidths(width)
+		cells := map[string][]string{"left": {}, "center": {}}
+		for index := 1; index <= 5; index++ {
+			parts := strings.SplitN(rows[index], " | ", 3)
+			if len(parts) != 3 {
+				t.Fatalf("width %d row %d = %q, want three columns", width, index+1, rows[index])
+			}
+			cells["left"] = append(cells["left"], parts[0])
+			cells["center"] = append(cells["center"], parts[1])
+		}
+		for name, wantWidth := range map[string]int{"left": left, "center": center} {
+			leftEdge, rightEdge := -1, -1
+			longestLabel := 0
+			for _, cell := range cells[name] {
+				open := strings.Index(cell, "[")
+				close := strings.LastIndex(cell, "]")
+				if open < 0 || close < 0 {
+					t.Fatalf("width %d %s cell = %q, want a bar graph", width, name, cell)
+				}
+				openColumn := displayWidth(cell[:open])
+				closeColumn := displayWidth(cell[:close])
+				if label := displayWidth(strings.TrimRight(cell[:open], " ")); label > longestLabel {
+					longestLabel = label
+				}
+				if leftEdge < 0 {
+					leftEdge, rightEdge = openColumn, closeColumn
+				}
+				if openColumn != leftEdge || closeColumn != rightEdge {
+					t.Fatalf("width %d %s graph edges [%d,%d] do not align with [%d,%d]", width, name, openColumn, closeColumn, leftEdge, rightEdge)
+				}
+				if displayWidth(cell) != wantWidth || closeColumn != wantWidth-1 {
+					t.Fatalf("width %d %s cell = %q, right edge %d does not match pane width %d", width, name, cell, closeColumn, wantWidth)
+				}
+			}
+			if width == 243 && leftEdge != longestLabel {
+				t.Fatalf("width %d %s graphs start at column %d after a %d-column label, want no padding", width, name, leftEdge, longestLabel)
+			}
+		}
+		// The 80% and 90% scale marks occupy the same columns on every gauge in
+		// the centre column: filesystem gauges and the Disk queue gauge alike.
+		markColumns := ""
+		for _, cell := range cells["center"][:4] {
+			columns := []string{}
+			for index, r := range []rune(cell) {
+				if r == '|' {
+					columns = append(columns, fmt.Sprint(index))
+				}
+			}
+			join := strings.Join(columns, ",")
+			if markColumns == "" {
+				markColumns = join
+			}
+			if join != markColumns {
+				t.Fatalf("width %d scale marks at [%s], want [%s] on row %q", width, join, markColumns, cell)
+			}
+		}
 	}
 }
 
@@ -719,7 +833,7 @@ func TestLogPaneCursorIsALineSelector(t *testing.T) {
 	// The cursor is one surface: plain inverse across the whole line, with no
 	// palette inside it, so the highlight reads as a bar rather than as ragged
 	// colours.
-	parts := strings.SplitN(rows[cursor], " | ", 3)
+	parts := splitPaneCells(rows[cursor], 3)
 	if len(parts) != 3 {
 		t.Fatalf("row %d = %q, want the three columns", cursor+1, rows[cursor])
 	}
@@ -798,6 +912,10 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"enter", "\r", "enter"},
 		{"enter line feed", "\n", "enter"},
 		{"escape", "\x1b", "escape"},
+		{"wheel up", "\x1b[<64;10;10M", "up"},
+		{"wheel down", "\x1b[<65;10;10M", "down"},
+		{"wheel up x10", "\x1b[M`\x0a\x0a", "up"},
+		{"wheel down x10", "\x1b[Ma\x0a\x0a", "down"},
 	} {
 		keys := make(chan string, 4)
 		go readKeys(strings.NewReader(tc.input), keys)
@@ -1331,7 +1449,7 @@ func TestLogHeadingIsAPaneTitleBar(t *testing.T) {
 	if heading == "" {
 		t.Fatal("the log pane has no heading")
 	}
-	parts := strings.SplitN(heading, " | ", 3)
+	parts := splitPaneCells(heading, 3)
 	if len(parts) != 3 {
 		t.Fatalf("heading = %q, want the three columns", heading)
 	}
@@ -2529,7 +2647,7 @@ func TestWrappedHistoryLineMarksTheNode(t *testing.T) {
 	// after the divider, so status-cell colours cannot shift the check.
 	marked := 0
 	for _, row := range split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true)) {
-		parts := strings.SplitN(row, " | ", 3)
+		parts := splitPaneCells(row, 3)
 		if len(parts) >= 2 && strings.HasPrefix(parts[1], selectStyle) {
 			marked++
 		}
@@ -3639,6 +3757,93 @@ func TestQuestionTallyColours(t *testing.T) {
 	}
 }
 
+// Pending escalations and decisions require a human, so their number and label
+// get white-on-red highlight; pending questions alone stay yellow.
+func TestQuestionTallyHighlightsHumanCounters(t *testing.T) {
+	model := testModel()
+	model.Questions = []Question{{Open: true, Answerable: true}}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], alertStyle+"1e"+resetStyle) {
+		t.Fatalf("escalation tally = %q, want 1e highlighted", rows[1])
+	}
+	if strings.Contains(rows[1], alertStyle+"0d"+resetStyle) {
+		t.Fatalf("escalation tally = %q, highlighted zero decisions", rows[1])
+	}
+
+	model.Questions = []Question{{Kind: "decision", Status: "OPEN", Open: true}}
+	rows = split(model.Render(243, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], alertStyle+"1 decision pending"+resetStyle) {
+		t.Fatalf("decision tally = %q, want the decision number and label highlighted", rows[1])
+	}
+
+	model.Questions = []Question{
+		{Open: true, Answerable: true},
+		{Kind: "decision", Status: "OPEN", Open: true},
+	}
+	rows = split(model.Render(243, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	if !strings.Contains(rows[1], alertStyle+"1 escalation pending"+resetStyle) ||
+		!strings.Contains(rows[1], alertStyle+"1 decision pending"+resetStyle) {
+		t.Fatalf("both counters tally = %q, want escalation and decision highlighted", rows[1])
+	}
+
+	plain := split(model.Render(243, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if strings.Contains(plain[1], "\x1b[") {
+		t.Fatalf("no-colour tally carries an escape: %q", plain[1])
+	}
+}
+
+// A job row waiting on a human (a decision suspension or an escalation) is
+// highlighted across the whole left-pane line with the tally's alert style; a
+// plain question/arbiter wait is not.
+func TestHumanWaitJobRowsHighlightTheWholeLine(t *testing.T) {
+	model := jobModel()
+	model.Rows = []Row{
+		{Key: "job-sd", Verdict: "suspended", WorkflowStatus: "suspended", SuspensionReason: "decision",
+			Workflow: "suspended 20m", Idle: "20m", Step: "disposition"},
+		{Key: "job-sq", Verdict: "suspended", WorkflowStatus: "suspended", SuspensionReason: "question",
+			Workflow: "suspended 5m", Idle: "5m", Step: "implemented-1",
+			Escalation: &Escalation{Ticket: 10, CorrelationID: "q-1", Question: "Proceed?"}},
+		{Key: "job-wait", Verdict: "suspended", WorkflowStatus: "suspended", SuspensionReason: "question",
+			Workflow: "suspended 1m", Idle: "1m", Step: "planned-1"},
+	}
+	render := func() []string {
+		return split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	}
+	listPart := func(row string) string { return strings.SplitN(row, " | ", 2)[0] }
+	rows := render()
+	first, second, third := listPart(rows[9]), listPart(rows[10]), listPart(rows[11])
+	if !strings.HasPrefix(first, alertCursorStyle) || strings.Contains(first, alertStyle) {
+		t.Fatalf("selected decision row = %q, want the reversed alert cursor style", first)
+	}
+	if !strings.HasPrefix(second, alertStyle) || strings.Contains(second, alertCursorStyle) {
+		t.Fatalf("unselected escalation row = %q, want the normal alert style", second)
+	}
+	if !strings.Contains(first, "sd") || !strings.Contains(second, "sq") {
+		t.Fatalf("highlighted rows lost their ST codes: %q / %q", first, second)
+	}
+	if strings.Contains(third, alertStyle) || strings.Contains(third, alertCursorStyle) {
+		t.Fatalf("arbiter-wait row = %q, must not require a human", third)
+	}
+	// Moving the cursor off the alert row restores its normal alert style and
+	// reverses the row the cursor now sits on.
+	model.key("down")
+	rows = render()
+	first, second = listPart(rows[9]), listPart(rows[10])
+	if !strings.HasPrefix(first, alertStyle) || !strings.HasPrefix(second, alertCursorStyle) {
+		t.Fatalf("after moving cursor: first=%q second=%q, want normal alert then reversed cursor alert", first, second)
+	}
+	model.Focus = FocusDetails
+	rows = render()
+	first = listPart(rows[9])
+	if !strings.HasPrefix(first, alertStyle) || strings.Contains(first, alertCursorStyle) {
+		t.Fatalf("unfocused selected alert row = %q, want the normal alert style", first)
+	}
+	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if strings.Contains(listPart(plain[9]), "\x1b[") {
+		t.Fatalf("no-colour human row carries an escape: %q", plain[9])
+	}
+}
+
 // Moving the cursor out of the job list keeps the status and verdict colours on
 // the unselected job lines.
 func TestJobColoursStayWhenCursorLeavesPane(t *testing.T) {
@@ -3657,5 +3862,35 @@ func TestJobColoursStayWhenCursorLeavesPane(t *testing.T) {
 	if !strings.Contains(focused[10], verdictStyle("stalled")) ||
 		!strings.Contains(unfocused[10], verdictStyle("stalled")) {
 		t.Fatalf("job-2 lost its verdict colour with focus=%d: focused=%q unfocused=%q", model.Focus, focused[10], unfocused[10])
+	}
+}
+
+// Every vertical pane divider in the header and body carries the same
+// black-on-cyan style as the title bar when colour is enabled, and stays plain
+// text without colour.
+func TestPaneDividersUseTitleBarStyle(t *testing.T) {
+	model := jobModel()
+	model.Records = Record{Whole: []string{"state     executing"}}
+	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	styled := paneDivider(" | ", true)
+	if styled != titleBarStyle+" | "+resetStyle {
+		t.Fatalf("paneDivider = %q, want the title-bar style", styled)
+	}
+	// Rows 2-7 (header cells) plus rows 10-29 (one per body row) carry dividers;
+	// the title bar row 9 is already one continuous title bar, and the tab row 8
+	// has no divider.
+	for _, index := range []int{1, 2, 3, 4, 5, 6, HeaderBandRows} {
+		if !strings.Contains(coloured[index], styled) {
+			t.Fatalf("row %d lacks styled dividers: %q", index+1, coloured[index])
+		}
+		if strings.Contains(plain[index], "\x1b[") {
+			t.Fatalf("row %d carries colour with --no-color: %q", index+1, plain[index])
+		}
+	}
+	for index := HeaderBandRows; index < len(coloured)-1; index++ {
+		if !strings.Contains(coloured[index], styled) {
+			t.Fatalf("body row %d lacks styled dividers: %q", index+1, coloured[index])
+		}
 	}
 }

@@ -696,11 +696,11 @@ the selected job, so there is nothing to expand.
 
 ```
 ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
-CPU     [ 42.0% ██████████████████████░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /       [ 55.0% ██████████████░░░░░░|░░|░] |          0q  0e  0d  pending  0 resolved
-Memory  [ 71.5% ██████████████████████████████████████░░░░|░░░░░|░░░░] | /home   [ 81.0% ████████████████████|░░|░] |                                           
-Swap    [ 12.0% ██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░░░|░░░░] | /tmp    [ 95.0% ████████████████████|██|░] |                                           
-Processes 421/1000 (5s)   [··········································] | Disk    [ 33.0% ████████░░░░░░░░░░░░|░░|░] |                                           
-Load 1.2/1.1/0.9 /16 (5s) [··········································] | Disk 33.0% (5s)           [··············] |                                           
+CPU                       [ 42.0% ████████████████░░░░░░░░░░░░░░░|░░░|░░░] | /                    [ 55.0% ██████░░||] |          0q  0e  0d  pending  0 resolved
+Memory                    [ 71.5% ████████████████████████████░░░|░░░|░░░] | /home                [ 81.0% ████████||] |
+Swap                      [ 12.0% █████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░|░░░] | /tmp                 [ 95.0% ████████||] |
+Processes 421/1000 (5s)   [··············································] | Disk /64             [  2.5  █░░░░░░░||] |
+Load 1.2/1.1/0.9 /32 (5s) [··············································] | Disk 2.5 avgq (5s)   [·················] |
 Net KB/s unavailable      [··········································] |                                            | 3 live · 2 working · 1 stalled · 2 suspended
 ST  WORKFLOW          IDLE    STEP            TTOK  TOOL     COST KEY      | SELECTED DETAILS                           | SELECTION DETAILS
 x  [implemented     5s      api-checked-1      -     -        - …0000002]| state     executing        | The details column follows the centre
@@ -732,8 +732,8 @@ sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | 1 | title, root and read state | (spans the rest) | |
 | 2 | CPU | `/` | the question tally: `0q  0e  0d  pending  0 resolved` |
 | 3-4 | Memory, Swap | `/home`, `/tmp` | (blank; reserved) |
-| 5 | process-count history | `Disk` gauge | (blank; reserved) |
-| 6 | load history | disk-busy history | (blank; reserved) |
+| 5 | process-count history | `Disk` queue depth | (blank; reserved) |
+| 6 | load history | disk queue-depth history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
 | 8 | **Tabs**: `Workflows` / `Escalations` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
 | 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
@@ -759,10 +759,13 @@ While the **questions list** is open, row 9's three headings become one
 **current** list, the **question history**, and the selected row's full
 **detail**. `Tab` cycles the cursor through the tab layer, the current list, the
 history list and the detail pane; `Shift-Tab` cycles backwards. `↑`/`↓`,
-`PgUp`/`PgDn` and `Home`/`End` move within the focused pane. `←`/`→` switches
+`PgUp`/`PgDn` and `Home`/`End` move within the focused pane; the mouse wheel
+scrolls the focused pane too. A list pane shows a scrollbar at its right edge
+when its rows outgrow the window. `←`/`→` switches
 between the current list and the history pane. The current list has one row per
 issue currently active in the Workflow pane, even when that issue has raised no
-question or escalation (the row is `unknown` until a question record exists).
+question or escalation (the row is `unknown` until a question record exists),
+and it orders those rows in the same order as the Workflows pane.
 The detail block follows the list pane holding the cursor, so selecting an open
 issue in the middle history pane shows its detail in the bottom pane, including
 its available `options` (`answer`/`assistant` for an answerable escalation, or
@@ -794,8 +797,10 @@ response and an arbiter decision still in progress — **pending answerable
 escalations**, **pending decisions**, and **resolved** records (answered
 questions and answered decisions). The short form `0q  0e  0d  pending  0
 resolved` is used when the right column is narrow. It is green when nothing is
-pending and yellow when any pending counter is non-zero; `--no-color` keeps the
-words and drops only the colour.
+pending and yellow when questions are pending. A pending escalation or decision
+requires a human, so its number and label are highlighted white on red (both
+counters when both are positive); `--no-color` keeps the words and drops only the
+colour.
 
 A **decision** row opens an actions panel with three writer-backed actions:
 **Accept the work** (authorise the route to proceed past `route-cycle-budget`
@@ -947,7 +952,9 @@ across all three cells and both dividers, so no cell can come out a different
 colour. Like the selection marker it is an SGR attribute, so `--no-color`
 renders it as plain text; the focused pane is named in the control legend rather
 than marked on the bar, because any attribute that marks it would change the
-text colour the bar exists to fix.
+text colour the bar exists to fix. The vertical `|` dividers on the other column
+rows use the same black-on-cyan style, so the pane boundaries read continuously
+from the headings through the body.
 
 The left pane's first column is the **ST code**:
 
@@ -985,7 +992,12 @@ progressing). A control state of `running` or an absent `@control` row leaves
 the ordinary code unchanged. For a suspended route the center pane's top line
 states the full phrase, for example `state     suspended because of decision`;
 for an active control state it states `state     pause requested`,
-`state     paused` or `state     resume requested`.
+`state     paused` or `state     resume requested`. A job row that requires a
+human — a suspension because of decision, or a readable human escalation —
+highlights the entire left-pane line white on red, the same alert style as the
+Escalations/Decisions tally counters; while the job-list cursor sits on it, the
+foreground and background are reversed (red on bright white) so the cursor
+stays visible. An arbiter wait or other suspension does not highlight.
 
 A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
@@ -1103,8 +1115,24 @@ returns as soon as the terminal is large enough again.
 Every chart states its scale in its label, and is drawn on that fixed scale so a
 column's height means a value rather than a position in whatever the window
 happens to contain: processes against 1000, load against the logical CPU count,
-disk busy against 100%, and the byte rate against 0–4000 KB/s. A busier interval
-clips at the top instead of rescaling its neighbours.
+the Disk queue-depth bar against 64 average requests in flight, and the byte
+rate against 0–4000 KB/s. A busier interval clips at the top instead of
+rescaling its neighbours. Each pane's label column is exactly as wide as that pane's longest label
+(narrowed only if the pane cannot spare the room for a readable bar), so every
+bar graph in the pane starts as far left as the label text allows and all share
+one pair of bracket edges. All gauges also share the same value-column width, so
+the 80% and 90% scale marks fall on the same cells across rows; the Disk gauge
+states its `/64` ceiling in the label for the same reason.
+
+The **Disk** gauge and history report the busiest whole disk's **average I/O
+queue depth** — weighted busy milliseconds (field 11) divided by elapsed
+milliseconds, the mean number of requests in flight — not disk busy time and not
+filesystem space. Unweighted busy time (`io_ticks`, field 10) sits at 100% on
+fast devices whenever one request stays outstanding, so it hides how much the
+queue is actually building. The gauge draws a bar graph against the fixed
+64-request ceiling, clipping a deeper queue at the top while still printing its
+actual value; the history is drawn relative to the greatest value in the
+visible window and its label states the current average.
 
 The byte band is labelled **Net**, not TCP: `/proc/net/dev` counts every byte on
 the interface, so it is a link total — UDP, ICMP and non-IP frames included — and
@@ -1150,6 +1178,7 @@ keeps its previous value until a real interval has passed.
 | `r` | on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n); everywhere else, re-read the registry now |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
+| `Enter` | on a job line in the Workflows job list, open the Escalations view at that issue: select its line in the current list, select the first open row in its history list, and put the cursor on the detail pane's `options` line |
 | `e` | open the **questions** view: the live rows' escalations, questions and decisions above the full question history and detail pane; `Tab`/`Shift-Tab` move the cursor across the tab layer, current list, history list and detail, `←`/`→` switch between the current list and the history, `↑`/`↓` move the focused pane, `Enter` selects the issue or opens decision actions, `o` opens decision actions, `a` answers an open escalation, `A` starts the AI Assistant for an open escalation, and `Esc` closes the view |
 | `A` | in the questions list, start or reopen the AI Assistant for the selected open escalation |
 | `o` | on a selected decision row, open the decision actions panel: Accept the work, Cut a new route, Abandon |

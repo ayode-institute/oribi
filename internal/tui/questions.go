@@ -20,6 +20,7 @@ import (
 // Opening from the board puts the cursor on the current list; opening from the
 // tab layer leaves the cursor on the tab.
 func (m *Model) openQuestions() {
+	m.orderQuestionsLikeWorkflows()
 	m.QuestionsOpen = true
 	m.QuestionNotice = ""
 	if len(m.QuestionHistory) == 0 && len(m.Questions) > 0 {
@@ -112,6 +113,79 @@ func (m *Model) toggleQuestions() {
 		return
 	}
 	m.openQuestions()
+}
+
+// openQuestionsForSelectedJob jumps from the Workflows job list into the
+// Escalations view for the selected issue: it selects that issue's line in the
+// current list, selects the first open history row for it, and puts the cursor
+// on the detail pane's options line.
+func (m *Model) openQuestionsForSelectedJob() {
+	row, rowOK := m.selectedRow()
+	m.openQuestions()
+	if rowOK {
+		issue := strings.TrimSpace(row.Issue)
+		selected := -1
+		if issue != "" {
+			for index, question := range m.Questions {
+				if strings.TrimSpace(question.Issue) == issue {
+					selected = index
+					break
+				}
+			}
+		}
+		if selected < 0 && row.Key != "" {
+			for index, question := range m.Questions {
+				if question.Key == row.Key {
+					selected = index
+					break
+				}
+			}
+		}
+		if selected >= 0 {
+			m.QuestionSelected = selected
+			m.clampQuestionCursor()
+			m.ensureQuestionVisible()
+			m.syncHistorySelectionToCurrent()
+			m.clampQuestionHistoryCursor()
+			m.ensureQuestionHistoryVisible()
+		}
+	}
+	history := m.questionHistoryView()
+	chosen := -1
+	for index, question := range history {
+		if questionOpen(question) && len(m.questionOptions(question)) > 0 {
+			chosen = index
+			break
+		}
+	}
+	if chosen < 0 {
+		for index, question := range history {
+			if questionOpen(question) {
+				chosen = index
+				break
+			}
+		}
+	}
+	if chosen >= 0 {
+		m.QuestionHistorySelected = chosen
+		m.QuestionHistoryFocus = true
+		m.clampQuestionHistoryCursor()
+		m.ensureQuestionHistoryVisible()
+	} else {
+		m.QuestionHistoryFocus = false
+	}
+	m.Focus = FocusQuestionDetail
+	m.questionDetailOptions = true
+}
+
+// questionOptionsLine returns the first detail line carrying the options label.
+func questionOptionsLine(lines []string) int {
+	for index, line := range lines {
+		if strings.HasPrefix(line, "options") {
+			return index
+		}
+	}
+	return -1
 }
 
 // questionsKey applies one keystroke while the question list is open. Each pane
@@ -243,6 +317,12 @@ func (m *Model) ensureQuestionVisible() {
 	if m.QuestionSelected >= m.QuestionOffset+rows {
 		m.QuestionOffset = m.QuestionSelected - rows + 1
 	}
+	if maxOffset := len(m.Questions) - rows; m.QuestionOffset > maxOffset {
+		if maxOffset < 0 {
+			maxOffset = 0
+		}
+		m.QuestionOffset = maxOffset
+	}
 	m.clampQuestionCursor()
 }
 
@@ -359,6 +439,12 @@ func (m *Model) ensureQuestionHistoryVisible() {
 	}
 	if m.QuestionHistorySelected >= m.QuestionHistoryOffset+rows {
 		m.QuestionHistoryOffset = m.QuestionHistorySelected - rows + 1
+	}
+	if maxOffset := len(m.questionHistoryView()) - rows; m.QuestionHistoryOffset > maxOffset {
+		if maxOffset < 0 {
+			maxOffset = 0
+		}
+		m.QuestionHistoryOffset = maxOffset
 	}
 	m.clampQuestionHistoryCursor()
 }
@@ -537,6 +623,12 @@ func (m *Model) ensureQuestionDetailVisible() {
 	}
 	if m.QuestionDetailCursor >= m.QuestionDetailOffset+rows {
 		m.QuestionDetailOffset = m.QuestionDetailCursor - rows + 1
+	}
+	if maxOffset := m.questionDetailCount - rows; m.QuestionDetailOffset > maxOffset {
+		if maxOffset < 0 {
+			maxOffset = 0
+		}
+		m.QuestionDetailOffset = maxOffset
 	}
 	m.clampQuestionDetailCursor()
 }
@@ -736,6 +828,60 @@ func (m *Model) questionHintBar() string {
 	return "questions · " + pane + " | ↑/↓ · PgUp/Dn · Home/End · ←/→ pane · Tab→" + next + " · " + enter + answer + " · Esc close · R refresh · q quit" + notice
 }
 
+// orderQuestionsLikeWorkflows orders the current list the way the Workflows
+// pane draws its rows: open rows in their displayed order, then completed rows.
+// The selected row keeps its identity across the reorder. Rows with no
+// Workflows line keep their relative order after the keyed rows.
+func (m *Model) orderQuestionsLikeWorkflows() {
+	if len(m.Questions) < 2 || len(m.Rows) == 0 {
+		return
+	}
+	position := make(map[string]int, len(m.Rows))
+	next := 0
+	for _, row := range m.Rows {
+		if row.Completed() {
+			continue
+		}
+		if _, known := position[row.Key]; !known {
+			position[row.Key] = next
+			next++
+		}
+	}
+	for _, row := range m.Rows {
+		if !row.Completed() {
+			continue
+		}
+		if _, known := position[row.Key]; !known {
+			position[row.Key] = next
+			next++
+		}
+	}
+	selected, identity := -1, ""
+	if m.QuestionSelected >= 0 && m.QuestionSelected < len(m.Questions) {
+		selected = m.QuestionSelected
+		identity = questionIdentity(m.Questions[selected])
+	}
+	sort.SliceStable(m.Questions, func(left, right int) bool {
+		leftAt, leftOK := position[m.Questions[left].Key]
+		rightAt, rightOK := position[m.Questions[right].Key]
+		if leftOK != rightOK {
+			return leftOK
+		}
+		if leftOK && leftAt != rightAt {
+			return leftAt < rightAt
+		}
+		return false
+	})
+	if selected >= 0 {
+		for index := range m.Questions {
+			if questionIdentity(m.Questions[index]) == identity {
+				m.QuestionSelected = index
+				break
+			}
+		}
+	}
+}
+
 // questionsBody renders the full-body question view. It returns exactly rows
 // lines: the current list, the history pane below it (newest first), and the
 // selected row's full text. The history pane is omitted when the screen is too
@@ -744,6 +890,7 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 	if rows < 1 {
 		return nil
 	}
+	m.orderQuestionsLikeWorkflows()
 	// The history callback may hand the model a fresh order; sorting here keeps
 	// the pane's promise even when a caller set the data directly.
 	m.sortQuestionHistory()
@@ -807,6 +954,7 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 		m.questionHistoryRows = historyRows
 	} else {
 		m.questionHistoryRows = 1
+		m.QuestionHistoryFocus = false
 		// The pane is not on screen, so the cursor cannot be in it.
 		if m.Focus == FocusQuestionHistory {
 			m.Focus = FocusQuestionList
@@ -814,6 +962,24 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 	}
 	m.ensureQuestionVisible()
 	m.ensureQuestionHistoryVisible()
+
+	// Each list pane scrolls with its cursor and shows a scrollbar in the last
+	// cell when the rows outgrow the window, so rows below the fold are
+	// visibly reachable rather than silently missing.
+	currentScrollbar := len(m.Questions) > currentRows
+	currentWidth := width
+	currentBarStart, currentBarSize := 0, 0
+	if currentScrollbar {
+		currentWidth = width - 1
+		currentBarStart, currentBarSize = scrollThumb(currentRows, len(m.Questions), m.QuestionOffset)
+	}
+	historyScrollbar := showHistory && len(history) > historyRows
+	historyWidth := width
+	historyBarStart, historyBarSize := 0, 0
+	if historyScrollbar {
+		historyWidth = width - 1
+		historyBarStart, historyBarSize = scrollThumb(historyRows, len(history), m.QuestionHistoryOffset)
+	}
 
 	lines = append(lines, style(line(m.questionColumns(" ", "STATUS", "ACTOR", "ISSUE", "TICKET", "STEP", "AGE", "QUESTION"), width), boldStyle, colour))
 	if len(m.Questions) == 0 {
@@ -827,12 +993,20 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 		for slot := 0; slot < currentRows; slot++ {
 			index := m.QuestionOffset + slot
 			if index >= len(m.Questions) {
-				lines = append(lines, line("", width))
+				row := line("", currentWidth)
+				if currentScrollbar {
+					row += scrollbarCell(slot, currentBarStart, currentBarSize)
+				}
+				lines = append(lines, row)
 				continue
 			}
 			question := m.Questions[index]
 			selected := index == m.QuestionSelected
-			lines = append(lines, m.questionRow(question, selected, selected && m.Focus == FocusQuestionList, width, now, colour))
+			row := m.questionRow(question, selected, selected && m.Focus == FocusQuestionList, currentWidth, now, colour)
+			if currentScrollbar {
+				row += scrollbarCell(slot, currentBarStart, currentBarSize)
+			}
+			lines = append(lines, row)
 		}
 	}
 
@@ -856,12 +1030,20 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 			for slot := 0; slot < historyRows; slot++ {
 				index := m.QuestionHistoryOffset + slot
 				if index >= len(history) {
-					lines = append(lines, line("", width))
+					row := line("", historyWidth)
+					if historyScrollbar {
+						row += scrollbarCell(slot, historyBarStart, historyBarSize)
+					}
+					lines = append(lines, row)
 					continue
 				}
 				question := history[index]
 				selected := index == m.QuestionHistorySelected
-				lines = append(lines, m.questionRow(question, selected, selected && m.Focus == FocusQuestionHistory, width, now, colour))
+				row := m.questionRow(question, selected, selected && m.Focus == FocusQuestionHistory, historyWidth, now, colour)
+				if historyScrollbar {
+					row += scrollbarCell(slot, historyBarStart, historyBarSize)
+				}
+				lines = append(lines, row)
 			}
 		}
 	}
@@ -886,14 +1068,33 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 		m.questionDetailKey = detailKey
 		m.QuestionDetailCursor, m.QuestionDetailOffset = 0, 0
 	}
+	detailScrollbar := false
+	detailWidth := width
+	var detailBarStart, detailBarSize int
+	// Measure at the full width first; when the bar is needed, wrap one column
+	// narrower. The narrower width can only add lines, so the decision stands.
 	detail := m.questionDetailLines(width - 1)
+	if len(detail) > detailRows {
+		detailScrollbar = true
+		detailWidth = width - 1
+		detail = m.questionDetailLines(detailWidth - 1)
+	}
 	if len(detail) == 0 {
 		detail = []string{"no question selected"}
+	}
+	if m.questionDetailOptions {
+		m.questionDetailOptions = false
+		if at := questionOptionsLine(detail); at >= 0 {
+			m.QuestionDetailCursor = at
+		}
 	}
 	m.questionDetailRows = detailRows
 	m.questionDetailCount = len(detail)
 	m.clampQuestionDetailCursor()
 	m.ensureQuestionDetailVisible()
+	if detailScrollbar {
+		detailBarStart, detailBarSize = scrollThumb(detailRows, len(detail), m.QuestionDetailOffset)
+	}
 	for index := 0; index < detailRows; index++ {
 		at := m.QuestionDetailOffset + index
 		if at < len(detail) {
@@ -901,23 +1102,29 @@ func (m *Model) questionsBody(width, rows int, now time.Time, colour bool) []str
 			selected := at == m.QuestionDetailCursor
 			plain := textwidth.StripANSI(row)
 			if selected {
-				row = bracketLine(plain, width)
+				row = bracketLine(plain, detailWidth)
 			} else {
-				row = line(plain, width)
+				row = line(plain, detailWidth)
 				if colour && strings.HasPrefix(plain, "response") {
 					row = style(row, cyanStyle, colour)
 				}
 			}
 			switch {
 			case selected && m.Focus == FocusQuestionDetail:
-				lines = append(lines, style(row, selectStyle, colour))
+				row = style(row, selectStyle, colour)
 			case selected:
-				lines = append(lines, style(row, selectionStyle, colour))
-			default:
-				lines = append(lines, row)
+				row = style(row, selectionStyle, colour)
 			}
+			if detailScrollbar {
+				row += scrollbarCell(index, detailBarStart, detailBarSize)
+			}
+			lines = append(lines, row)
 		} else {
-			lines = append(lines, line("", width))
+			row := line("", detailWidth)
+			if detailScrollbar {
+				row += scrollbarCell(index, detailBarStart, detailBarSize)
+			}
+			lines = append(lines, row)
 		}
 	}
 	// The list and detail rows can overrun on a very short screen; the frame's
@@ -1259,24 +1466,93 @@ func (m *Model) questionOptions(question Question) []string {
 	return options
 }
 
+// tallyPart is one segment of the question tally; alert marks a counter that
+// requires a human (a pending escalation or decision).
+type tallyPart struct {
+	text  string
+	alert bool
+}
+
+// questionTallyParts lays out the tally in its full or compact form.
+func questionTallyParts(counts questionCountsValue, compact bool) []tallyPart {
+	if compact {
+		return []tallyPart{
+			{text: fmt.Sprintf("%dq", counts.PendingQuestions)},
+			{text: "  "},
+			{text: fmt.Sprintf("%de", counts.PendingEscalations), alert: counts.PendingEscalations > 0},
+			{text: "  "},
+			{text: fmt.Sprintf("%dd", counts.PendingDecisions), alert: counts.PendingDecisions > 0},
+			{text: fmt.Sprintf("  pending  %d resolved", counts.Resolved)},
+		}
+	}
+	return []tallyPart{
+		{text: fmt.Sprintf("%d %s pending", counts.PendingQuestions, plural(counts.PendingQuestions, "question"))},
+		{text: "  "},
+		{text: fmt.Sprintf("%d %s pending", counts.PendingEscalations, plural(counts.PendingEscalations, "escalation")), alert: counts.PendingEscalations > 0},
+		{text: "  "},
+		{text: fmt.Sprintf("%d %s pending", counts.PendingDecisions, plural(counts.PendingDecisions, "decision")), alert: counts.PendingDecisions > 0},
+		{text: "  "},
+		{text: fmt.Sprintf("%d resolved", counts.Resolved)},
+	}
+}
+
 // questionTally is the top-right status: pending questions, pending
 // escalations, pending decisions and resolved records. Green means nothing is
-// pending; yellow means at least one counter needs attention.
+// pending; yellow means questions are pending; a positive escalation or decision
+// counter requires a human and carries the alert style.
 func (m *Model) questionTally(maxWidth int) (string, string) {
 	counts := questionCounts(m.Questions)
-	text := fmt.Sprintf("%d %s pending  %d %s pending  %d %s pending  %d resolved",
-		counts.PendingQuestions, plural(counts.PendingQuestions, "question"),
-		counts.PendingEscalations, plural(counts.PendingEscalations, "escalation"),
-		counts.PendingDecisions, plural(counts.PendingDecisions, "decision"),
-		counts.Resolved)
-	if maxWidth > 0 && displayWidth(text) > maxWidth {
-		text = fmt.Sprintf("%dq  %de  %dd  pending  %d resolved",
-			counts.PendingQuestions, counts.PendingEscalations, counts.PendingDecisions, counts.Resolved)
+	plain := joinTallyParts(questionTallyParts(counts, false))
+	if maxWidth > 0 && displayWidth(plain) > maxWidth {
+		plain = joinTallyParts(questionTallyParts(counts, true))
 	}
+	if counts.PendingEscalations > 0 || counts.PendingDecisions > 0 {
+		return plain, alertStyle
+	}
+	if counts.PendingQuestions > 0 {
+		return plain, yellowStyle
+	}
+	return plain, greenStyle
+}
+
+func joinTallyParts(parts []tallyPart) string {
+	var out strings.Builder
+	for _, part := range parts {
+		out.WriteString(part.text)
+	}
+	return out.String()
+}
+
+// questionTallyCell renders the right-aligned tally cell. Pending escalations
+// and decisions get the alert style across both their number and their label,
+// while the rest of the tally keeps the normal pending/nothing-pending colour.
+func (m *Model) questionTallyCell(maxWidth int, colour bool) string {
+	counts := questionCounts(m.Questions)
+	parts := questionTallyParts(counts, false)
+	plain := joinTallyParts(parts)
+	if maxWidth > 0 && displayWidth(plain) > maxWidth {
+		parts = questionTallyParts(counts, true)
+		plain = joinTallyParts(parts)
+	}
+	base := greenStyle
 	if counts.PendingQuestions > 0 || counts.PendingEscalations > 0 || counts.PendingDecisions > 0 {
-		return text, yellowStyle
+		base = yellowStyle
 	}
-	return text, greenStyle
+	var out strings.Builder
+	if pad := maxWidth - displayWidth(plain); pad > 0 {
+		out.WriteString(strings.Repeat(" ", pad))
+	}
+	for _, part := range parts {
+		switch {
+		case !colour:
+			out.WriteString(part.text)
+		case part.alert:
+			out.WriteString(style(part.text, alertStyle, true))
+		default:
+			out.WriteString(style(part.text, base, true))
+		}
+	}
+	return out.String()
 }
 
 func plural(count int, word string) string {
