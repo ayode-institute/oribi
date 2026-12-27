@@ -572,6 +572,39 @@ func TestQuestionsOfListsEveryActiveIssueOnce(t *testing.T) {
 	}
 }
 
+// The current list follows the Workflows pane order (open rows by instance key,
+// then completed rows by key), not the question timestamps or scan order.
+func TestQuestionsOfOrdersLikeWorkflowsRows(t *testing.T) {
+	state := liveState{document: render.Live{Instances: []render.Instance{
+		{Key: "proj-00000003", Issue: "o/p#3", Verdict: "working", Workflow: &records.Workflow{Status: records.StatusRunning, TS: "2026-12-22T12:00:00Z"}},
+		{Key: "proj-00000000", Issue: "o/p#0", Verdict: render.SucceededVerdict, Workflow: &records.Workflow{Status: records.StatusTerminal, StateKind: records.StateKindTerminal}},
+		{Key: "proj-00000001", Issue: "o/p#1", Verdict: "working", Workflow: &records.Workflow{Status: records.StatusRunning, TS: "2026-12-22T08:00:00Z"}},
+		{Key: "proj-00000002", Issue: "o/p#2", Verdict: "working", Workflow: &records.Workflow{Status: records.StatusRunning, TS: "2026-12-22T10:00:00Z"}},
+	}}}
+	rows := state.questionsOf()
+	want := []string{"proj-00000001", "proj-00000002", "proj-00000003"}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %d, want %d: %+v", len(rows), len(want), rows)
+	}
+	for index, key := range want {
+		if rows[index].Key != key {
+			t.Fatalf("row %d = %q (%s), want %q (rows = %+v)", index, rows[index].Key, rows[index].Issue, key, rows)
+		}
+	}
+	workflow := state.rowsOf()
+	openKeys := []string{}
+	for _, row := range workflow {
+		if !row.Completed() {
+			openKeys = append(openKeys, row.Key)
+		}
+	}
+	for index, key := range want {
+		if openKeys[index] != key {
+			t.Fatalf("Workflows pane open order = %v, questions order = %v", openKeys, want)
+		}
+	}
+}
+
 // A placeholder current row filters to the issue's real history, including an
 // arbiter decision, and the placeholder itself is not inserted into history.
 func TestQuestionHistoryKeepsArbiterDecisionForPlaceholderIssue(t *testing.T) {

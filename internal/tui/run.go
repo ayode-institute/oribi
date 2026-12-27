@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -74,8 +75,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		return fmt.Errorf("enter terminal raw mode: %w", err)
 	}
 	defer func() { _ = term.Restore(int(os.Stdin.Fd()), previous) }()
-	fmt.Print("\x1b[?1049h\x1b[?25l")
-	defer fmt.Print("\x1b[?25h\x1b[?1049l")
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1007h")
+	defer fmt.Print("\x1b[?1007l\x1b[?25h\x1b[?1049l")
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM, syscall.SIGWINCH)
@@ -694,6 +695,10 @@ func (m *Model) key(pressed string) bool {
 		m.setFocus((m.Focus + 1) % 5)
 	case "back-tab":
 		m.setFocus((m.Focus + 4) % 5)
+	case "enter":
+		if m.Focus == FocusJobs {
+			m.openQuestionsForSelectedJob()
+		}
 	case "up":
 		switch m.Focus {
 		case FocusTabs:
@@ -930,6 +935,23 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 	text := func() bool { return textMode != nil && textMode.Load() }
 	var pending rune
 	hasPending := false
+	var mouseSequence strings.Builder
+	mouseBytes, mouseButton := 0, 0
+	wheel := func(button int) {
+		if button < 64 {
+			return
+		}
+		switch (button - 64) & 3 {
+		case 0:
+			output <- "up"
+		case 1:
+			output <- "down"
+		case 2:
+			output <- "left"
+		case 3:
+			output <- "right"
+		}
+	}
 	for {
 		var character rune
 		if hasPending {
@@ -976,6 +998,13 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				state = 6
 			case '6':
 				state = 4
+			case '<':
+				state = 7
+				mouseSequence.Reset()
+			case 'M':
+				state = 8
+				mouseBytes = 0
+				mouseButton = 0
 			}
 			continue
 		case 3, 4, 5, 6: // saw ESC [ 1 / 5 / 4 / 6
@@ -992,6 +1021,32 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				}
 			}
 			state = 0
+			continue
+		case 7: // saw ESC [ <, the SGR mouse button report
+			if character == 'M' || character == 'm' {
+				if parts := strings.Split(mouseSequence.String(), ";"); len(parts) >= 1 {
+					if button, err := strconv.Atoi(parts[0]); err == nil {
+						wheel(button)
+					}
+				}
+				state = 0
+			} else if character == ';' || (character >= '0' && character <= '9') {
+				mouseSequence.WriteRune(character)
+			} else {
+				state = 0
+			}
+			continue
+		case 8: // saw ESC [ M, the X10 mouse button report
+			if mouseBytes == 0 {
+				mouseButton = int(character) - 32
+				if mouseButton >= 64 && mouseButton <= 67 {
+					wheel(mouseButton)
+				}
+			}
+			mouseBytes++
+			if mouseBytes >= 3 {
+				state = 0
+			}
 			continue
 		}
 		if text() {

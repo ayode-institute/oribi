@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -471,5 +472,108 @@ func TestQuestionsHeaderMatchesActorColumnOrder(t *testing.T) {
 	}
 	if got := strings.Index(row, "o/p#1"); got < issueAt {
 		t.Fatalf("issue cell at %d, want after ISSUE(%d): %q", got, issueAt, row)
+	}
+}
+
+// The current list scrolls to its last row and states its overflow with a
+// scrollbar, so rows below the fold are reachable rather than hidden.
+func TestQuestionsCurrentPaneScrollsToTheLastRow(t *testing.T) {
+	model := questionModel()
+	model.Questions = nil
+	for index := 1; index <= 8; index++ {
+		model.Questions = append(model.Questions, Question{
+			Issue: "o/p#1", Status: "resolved", Actor: "arbiter", Step: "planned-1",
+			Ticket: uint64(index), At: "2026-12-21T09:00:00Z",
+			Question: "Question number " + fmt.Sprint(index) + "?",
+			Answer:   "answer", CorrelationID: "q-" + fmt.Sprint(index),
+		})
+	}
+	model.key("escalations")
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	// The first list pane's rows carry the scrollbar track while overflowing.
+	tracked := false
+	for _, row := range rows[HeaderBandRows+2 : HeaderBandRows+2+model.questionListRows] {
+		if strings.HasSuffix(row, "│") || strings.HasSuffix(row, "█") {
+			tracked = true
+		}
+	}
+	if !tracked {
+		t.Fatalf("overflowing current list has no scrollbar:\n%s", strings.Join(rows, "\n"))
+	}
+	for index := 0; index < 7; index++ {
+		model.key("down")
+		rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	}
+	if !strings.Contains(strings.Join(rows, "\n"), "Question number 8?") {
+		t.Fatalf("last current row is hidden below the bottom-most line:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+// The current list renders in the Workflows pane's row order even when the
+// supplied questions arrive in another order.
+func TestQuestionsCurrentPaneOrdersLikeWorkflows(t *testing.T) {
+	model := questionModel()
+	model.Rows = []Row{
+		{Key: "job-a", Verdict: "working", Idle: "1s", Step: "api-checked-2"},
+		{Key: "job-b", Verdict: "stalled", Idle: "2m0s", Step: "api-checked-2"},
+	}
+	model.Questions = []Question{
+		{Key: "job-b", Issue: "o/b#2", Ticket: 2, Step: "planned-1", Status: "resolved", Actor: "arbiter", At: "2026-12-21T10:00:00Z", Question: "Second issue?", Answer: "yes", CorrelationID: "q-b"},
+		{Key: "job-a", Issue: "o/a#1", Ticket: 1, Step: "planned-1", Status: "resolved", Actor: "arbiter", At: "2026-12-21T09:00:00Z", Question: "First issue?", Answer: "yes", CorrelationID: "q-a"},
+	}
+	model.key("escalations")
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	first := rows[HeaderBandRows+2]
+	second := rows[HeaderBandRows+3]
+	if !strings.Contains(first, "o/a#1") || !strings.Contains(second, "o/b#2") {
+		t.Fatalf("current pane order is not the Workflows order:\nfirst = %q\nsecond = %q", first, second)
+	}
+}
+
+// Enter on a Workflows job line jumps to that issue's Escalations line, picks
+// its first open history row, and lands the cursor on the detail options line.
+func TestEnterOnWorkflowJobOpensEscalationOptions(t *testing.T) {
+	model := questionModel()
+	model.Rows = []Row{
+		{Key: "job-a", Issue: "o/a#1", Verdict: "working", Idle: "1s", Step: "api-checked-2"},
+		{Key: "job-b", Issue: "o/b#2", Verdict: "suspended", WorkflowStatus: "suspended", SuspensionReason: "question", Idle: "5m", Step: "implemented-1"},
+	}
+	model.Questions = []Question{
+		{Key: "job-b", Issue: "o/b#2", Ticket: 9, Step: "implemented-1", Status: "OPEN", Actor: "human",
+			At: "2026-12-21T12:00:00Z", Question: "Current issue B?", Open: true, Answerable: true, CorrelationID: "q-b"},
+		{Key: "job-a", Issue: "o/a#1", Ticket: 3, Step: "planned-1", Status: "resolved", Actor: "arbiter",
+			At: "2026-12-21T09:00:00Z", Question: "Issue A?", Answer: "yes", CorrelationID: "q-a"},
+	}
+	model.QuestionHistory = []Question{
+		{Issue: "o/b#2", Ticket: 9, Step: "implemented-1", Status: "resolved", Actor: "arbiter",
+			At: "2026-12-21T13:00:00Z", Question: "Newer resolved B?", Answer: "yes", CorrelationID: "q-b-new"},
+		{Issue: "o/b#2", Ticket: 8, Step: "planned-1", Status: "OPEN", Actor: "human",
+			At: "2026-12-21T11:00:00Z", Question: "First open B?", Open: true, Answerable: true, CorrelationID: "q-b-open"},
+	}
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	model.Selected = 1 // job-b
+	if !model.key("enter") {
+		t.Fatal("enter quit the view")
+	}
+	if !model.QuestionsOpen {
+		t.Fatal("enter on a job line did not open the Escalations view")
+	}
+	if model.Focus != FocusQuestionDetail {
+		t.Fatalf("focus = %d, want the detail pane", model.Focus)
+	}
+	if model.QuestionSelected != 1 || strings.TrimSpace(model.selectedCurrentIssue()) != "o/b#2" {
+		t.Fatalf("selected question = %d issue=%q, want issue o/b#2 in the current list", model.QuestionSelected, model.selectedCurrentIssue())
+	}
+	if !model.QuestionHistoryFocus || model.QuestionHistorySelected != 1 {
+		t.Fatalf("history focus=%t selected=%d, want first open history row at index 1", model.QuestionHistoryFocus, model.QuestionHistorySelected)
+	}
+	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	detail := model.questionDetailLines(159)
+	wantCursor := questionOptionsLine(detail)
+	if wantCursor < 0 {
+		t.Fatalf("selected open question has no options line:\n%s", strings.Join(detail, "\n"))
+	}
+	if model.QuestionDetailCursor != wantCursor {
+		t.Fatalf("detail cursor = %d, want options line %d:\n%s", model.QuestionDetailCursor, wantCursor, strings.Join(detail, "\n"))
 	}
 }

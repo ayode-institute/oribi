@@ -99,6 +99,14 @@ const (
 	// a finding that keeps coming back. It is a colour, so --no-color drops it
 	// and the words carry the meaning alone.
 	adverseStyle = "\x1b[31m"
+	// alertStyle is bright white on a red background for the counters that
+	// require a human (escalations and decisions). It is an SGR attribute, so
+	// --no-color drops it and the words carry the meaning alone.
+	alertStyle = "\x1b[97;41m"
+	// alertCursorStyle reverses alertStyle (red on bright white) when the job
+	// list cursor sits on a human-action row, so the cursor stays visible inside
+	// the alert highlight.
+	alertCursorStyle = "\x1b[31;107m"
 	// titleBarStyle is black on cyan: the pane title bar is one bar with one
 	// colour, not two cells that happen to be inverted.
 	titleBarStyle = "\x1b[30;46m"
@@ -473,11 +481,12 @@ type Model struct {
 	// the Escalations detail pane. questionDetailRows and questionDetailCount
 	// remember the last frame's window and line count so the keys can move the
 	// cursor before the next frame is drawn.
-	QuestionDetailCursor int
-	QuestionDetailOffset int
-	questionDetailRows   int
-	questionDetailCount  int
-	questionDetailKey    string
+	QuestionDetailCursor  int
+	QuestionDetailOffset  int
+	questionDetailRows    int
+	questionDetailCount   int
+	questionDetailKey     string
+	questionDetailOptions bool
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
@@ -2619,6 +2628,20 @@ func workflowStyle(status, outcome string) string {
 	return ""
 }
 
+// rowRequiresHuman reports whether a job row is waiting on a human: a recorded
+// suspension for a decision, or a readable human escalation (usually an sq
+// question suspension). Ordinary question/arbiter waits and other suspensions
+// do not qualify.
+func rowRequiresHuman(row Row) bool {
+	if row.Completed() {
+		return false
+	}
+	if row.SuspensionReason == "decision" {
+		return true
+	}
+	return row.Escalation != nil
+}
+
 // verdictStyle colours a row by the verdict it reports. Only a working verdict
 // is green; stalled is a measurement, not a fault, so it is yellow. A succeeded
 // or closed task is finished, not running, so it is yellow too.
@@ -2744,9 +2767,16 @@ func nonRunningTone(verdict string) string {
 // already exactly its column width; colour is applied per cell so a gauge keeps
 // its own usage colour independently of its neighbours.
 func headerRow(first, second, third, firstStyle, secondStyle, thirdStyle string, colour bool) string {
-	return style(first, firstStyle, colour) + " | " +
-		style(second, secondStyle, colour) + " | " +
+	return style(first, firstStyle, colour) + paneDivider(" | ", colour) +
+		style(second, secondStyle, colour) + paneDivider(" | ", colour) +
 		style(third, thirdStyle, colour)
+}
+
+// paneDivider renders a vertical pane separator in the title bar's black-on-cyan
+// style so the column boundaries read continuously from the headings through
+// the body. Without colour it is the plain separator.
+func paneDivider(text string, colour bool) string {
+	return style(text, titleBarStyle, colour)
 }
 
 // titleBarRow renders one header row as a single continuous title bar: black
@@ -2991,7 +3021,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	}
 	disk := "Disk unavailable"
 	if stats.Disk != nil {
-		disk = fmt.Sprintf("Disk %.1f%% (5s)", math.Floor(*stats.Disk*10)/10)
+		disk = fmt.Sprintf("Disk %.1f avgq (5s)", math.Floor(*stats.Disk*10)/10)
 	}
 	// "Net", not "TCP": /proc/net/dev counts every byte on the interface, so the
 	// band is a link total and naming a protocol would claim more than the source
@@ -3001,6 +3031,15 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	if kbs, ok := sampler.lastNetwork(); ok {
 		network = fmt.Sprintf("Net %d/%d KB/s (10s)", int(kbs), networkCeilingKB)
 	}
+	// Each pane's shared label column is only as wide as that pane's longest
+	// label, so every graph starts as far left as the text allows.
+	leftLabels := []string{"CPU", "Memory", "Swap", process, load, network}
+	centerLabels := []string{"Disk /" + strconv.Itoa(int(diskQueueCeiling)), disk}
+	for _, label := range filesystemLabels {
+		centerLabels = append(centerLabels, label)
+	}
+	leftStart := chartLabelWidthFor(left, leftLabels)
+	centerStart := chartLabelWidthFor(center, centerLabels)
 	// Row 7 is the panes' title bar: one continuous inverse bar across the whole
 	// screen, with each pane's heading inside it. The records pane is itself split,
 	// so its heading and the description column's heading sit in their own cells.
@@ -3019,19 +3058,19 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	}
-	questionTally, questionTallyStyle := m.questionTally(right)
+	questionTally := m.questionTallyCell(right, colour)
 	return []string{
 		style(line(title, width), titleStyle, colour),
-		headerRow(metric("CPU", stats.CPU, cpu, left), metric(filesystemLabels[0], stats.Filesystems[0], "", center), line(fmt.Sprintf("%*s", right, questionTally), right), usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), questionTallyStyle, colour),
-		headerRow(metric("Memory", stats.Memory, "", left), metric(filesystemLabels[1], stats.Filesystems[1], "", center), blank(right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), "", colour),
-		headerRow(metric("Swap", stats.Swap, swap, left), metric(filesystemLabels[2], stats.Filesystems[2], "", center), blank(right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), "", colour),
-		headerRow(historyLine(process, sampler.processes, now, left, processCeiling, historyInterval), metric("Disk", stats.Disk, "", center), blank(right), cyanStyle, usageStyle(stats.Disk), "", colour),
-		headerRow(historyLine(load, sampler.loads, now, left, float64(cpuCount()), historyInterval), historyLine(disk, sampler.disks, now, center, 100, historyInterval), blank(right), cyanStyle, cyanStyle, "", colour),
+		headerRow(metricAt("CPU", stats.CPU, cpu, left, leftStart), metricAt(filesystemLabels[0], stats.Filesystems[0], "", center, centerStart), questionTally, usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), "", colour),
+		headerRow(metricAt("Memory", stats.Memory, "", left, leftStart), metricAt(filesystemLabels[1], stats.Filesystems[1], "", center, centerStart), blank(right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), "", colour),
+		headerRow(metricAt("Swap", stats.Swap, swap, left, leftStart), metricAt(filesystemLabels[2], stats.Filesystems[2], "", center, centerStart), blank(right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), "", colour),
+		headerRow(historyLineAt(process, sampler.processes, now, left, leftStart, processCeiling, historyInterval), diskQueueMetricAt("Disk", stats.Disk, center, centerStart), blank(right), cyanStyle, cyanStyle, "", colour),
+		headerRow(historyLineAt(load, sampler.loads, now, left, leftStart, float64(cpuCount()), historyInterval), historyLineAt(disk, sampler.disks, now, center, centerStart, 0, historyInterval), blank(right), cyanStyle, cyanStyle, "", colour),
 		// The machine-total byte band: full left third, its own ten-second cadence
 		// and fixed scale, so a column's height is a rate. The third column carries
 		// the live tally and nothing else, so the fleet's size is read at the edge
 		// of the band rather than under the filesystem gauges.
-		headerRow(historyLine(network, sampler.nets, now, left, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
+		headerRow(historyLineAt(network, sampler.nets, now, left, leftStart, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
 		m.tabsRow(width, colour),
 		titleBarRow(titleBar, colour),
 	}
@@ -3248,6 +3287,16 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 					}
 				}
 				switch {
+				// A row waiting on a human is one alert bar across the whole line,
+				// with the same white-on-red style as the Escalations/Decisions
+				// tally counters. While the job-list cursor is on it, fg and bg
+				// are reversed so the cursor is visible inside the highlight.
+				case rowRequiresHuman(m.Rows[rowOf(m, visible.key)]):
+					if position == m.Selected && m.Focus == FocusJobs {
+						jobLine = style(prefix+rest, alertCursorStyle, colour)
+					} else {
+						jobLine = style(prefix+rest, alertStyle, colour)
+					}
 				// Exactly one pane shows the cursor: the one with focus.
 				case position == m.Selected && m.Focus == FocusJobs:
 					// One surface: the status cell is inside the cursor row too.
@@ -3351,9 +3400,9 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		if at < len(selection) {
 			rightText = selection[at]
 		}
-		divider := " | "
+		divider := paneDivider(" | ", colour)
 		if extraRow {
-			divider = "| "
+			divider = paneDivider("| ", colour)
 		}
 		rightCell := line(rightText, selectionWidth)
 		if (m.DetailLogs || m.analysisShown() || m.graphShown()) && colour {
@@ -3370,7 +3419,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		if selectionScrollbar {
 			rightCell += scrollbarCell(index, selectionBarStart, selectionBarSize)
 		}
-		lines = append(lines, jobLine+divider+centerText+" | "+rightCell)
+		lines = append(lines, jobLine+divider+centerText+paneDivider(" | ", colour)+rightCell)
 	}
 
 	lines = append(lines, line(m.hintBar(), width))
@@ -3696,10 +3745,21 @@ func rowOf(m *Model, key string) int {
 	return 0
 }
 
-// Metric renders one percentage gauge: an eight-column label, the truncated
-// percentage, and a bar carrying the shared 80% and 90% marks.
+// gaugeValueWidth is the fixed value column before every gauge bar. Every gauge
+// carries the same width so the 80% and 90% scale marks fall on the same cells
+// on every row.
+const gaugeValueWidth = 7
+
+// metric renders one percentage gauge with the default label column.
 func metric(label string, percentage *float64, note string, width int) string {
-	prefix := line(label, 8) + "["
+	return metricAt(label, percentage, note, width, chartLabelWidth(width))
+}
+
+// metricAt renders one percentage gauge: a label column of labelWidth
+// columns, the truncated percentage, and a bar carrying the shared 80% and 90%
+// marks.
+func metricAt(label string, percentage *float64, note string, width, labelWidth int) string {
+	prefix := line(label, labelWidth) + "["
 	inner := width - displayWidth(prefix) - 1
 	if inner < 1 {
 		return line(prefix, width)
@@ -3713,7 +3773,7 @@ func metric(label string, percentage *float64, note string, width int) string {
 	// Truncate the displayed tenth so 79.999% cannot display as green 80.0%, and
 	// 89.999% cannot display as yellow 90.0%.
 	valueText := fmt.Sprintf("%5.1f%% ", math.Floor(*percentage*10)/10)
-	barWidth := inner - displayWidth(valueText)
+	barWidth := inner - gaugeValueWidth
 	if barWidth < 0 {
 		return prefix + line(valueText, inner) + "]"
 	}
@@ -3766,13 +3826,69 @@ func gaugeTicks(barWidth int) []int {
 	return []int{warn, alert}
 }
 
+// diskQueueMetric renders the current average I/O queue depth as a value and a
+// bar graph on the fixed diskQueueCeiling scale. The ceiling is stated in the
+// label (`Disk /64`) rather than inside the bar, so the value column and bar
+// width match every percentage gauge and their 80%/90% marks align. A queue
+// deeper than the ceiling fills the bar while the value prints the actual depth.
+// The 80%/90% marks are scale references as on the percentage gauges; queue
+// depth is not a percentage of a natural capacity, so its row stays cyan.
+func diskQueueMetric(label string, queue *float64, width int) string {
+	return diskQueueMetricAt(label, queue, width, chartLabelWidth(width))
+}
+
+// diskQueueMetricAt is diskQueueMetric with an explicit shared label width.
+func diskQueueMetricAt(label string, queue *float64, width, labelWidth int) string {
+	label += " /" + strconv.Itoa(int(diskQueueCeiling))
+	prefix := line(label, labelWidth) + "["
+	inner := width - displayWidth(prefix) - 1
+	if inner < 1 {
+		return line(prefix, width)
+	}
+	if queue == nil {
+		return prefix + line(unavailableText, inner) + "]"
+	}
+	valueText := fmt.Sprintf("%5.1f  ", math.Floor(*queue*10)/10)
+	barWidth := inner - gaugeValueWidth
+	if barWidth < 0 {
+		return prefix + line(valueText, inner) + "]"
+	}
+	filled := int(*queue/diskQueueCeiling*float64(barWidth) + 0.5)
+	if filled < 0 {
+		filled = 0
+	}
+	if filled == 0 && *queue > 0 && barWidth > 0 {
+		filled = 1
+	}
+	if filled > barWidth {
+		filled = barWidth
+	}
+	cells := make([]rune, barWidth)
+	for index := range cells {
+		if index < filled {
+			cells[index] = '█'
+		} else {
+			cells[index] = '░'
+		}
+	}
+	for _, tick := range gaugeTicks(barWidth) {
+		cells[tick] = '|'
+	}
+	return prefix + valueText + string(cells) + "]"
+}
+
 // historyLine renders a labelled history graph.
 //
 // maximum is the chart's fixed scale, or zero for a window-relative one, and
 // slot is the bucket the history was recorded in.
 func historyLine(label string, history []historySample, now time.Time, width int, maximum float64, slot time.Duration) string {
-	prefix := line(label, historyStart)
-	inner := width - historyStart - 2
+	return historyLineAt(label, history, now, width, chartLabelWidth(width), maximum, slot)
+}
+
+// historyLineAt is historyLine with an explicit shared label width.
+func historyLineAt(label string, history []historySample, now time.Time, width, labelWidth int, maximum float64, slot time.Duration) string {
+	prefix := line(label, labelWidth)
+	inner := width - labelWidth - 2
 	if inner < 0 {
 		return line(prefix, width)
 	}

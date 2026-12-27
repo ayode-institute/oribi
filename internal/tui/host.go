@@ -31,9 +31,45 @@ const (
 	historyRetention = 8640
 )
 
-// historyStart is the column the history graph begins at, so the process and
-// load labels line up with each other.
+// historyStart is the widest label column before the bar graphs begin. Every
+// graph in a pane uses the same label width for that frame so the brackets line
+// up vertically on both their left and right edges.
 const historyStart = 26
+
+// chartLabelWidth is the default hanging indent for a standalone bar graph in a
+// pane of width columns. It stays at historyStart when the pane can hold both
+// the full label and a readable bar, and narrows only on the narrowest panes so
+// the bar keeps enough cells for its value and scale marks.
+func chartLabelWidth(width int) int {
+	if limit := width - 19; limit < historyStart {
+		if limit < 0 {
+			return 0
+		}
+		return limit
+	}
+	return historyStart
+}
+
+// chartLabelWidthFor returns the narrowest shared label column that fits every
+// label drawn in a pane: the longest label, capped only so the narrowest panes
+// still leave room for the bar's value and scale marks. All graphs in the pane
+// use the returned width, so their brackets align while starting as far left as
+// the labels allow.
+func chartLabelWidthFor(width int, labels []string) int {
+	longest := 0
+	for _, label := range labels {
+		if labelWidth := displayWidth(label); labelWidth > longest {
+			longest = labelWidth
+		}
+	}
+	if limit := width - 19; longest > limit {
+		if limit < 0 {
+			return 0
+		}
+		return limit
+	}
+	return longest
+}
 
 // networkInterval is the cadence of the machine-total byte counter: a ten second
 // sample, so the rate is not dominated by a single burst.
@@ -55,6 +91,11 @@ const networkCeilingKB = 4000
 // the host were saturated.
 const processCeiling = 1000
 
+// diskQueueCeiling is the Disk gauge bar's fixed scale in average requests in
+// flight: the bar spans zero to 64 requests and a deeper queue clips at the top
+// while the printed value still reports the actual depth.
+const diskQueueCeiling = 64.0
+
 // historySample is one observation in one five-second bucket.
 type historySample struct {
 	slot  int64
@@ -74,7 +115,10 @@ type hostStats struct {
 	Processes   *int
 	Load        *[3]float64
 	Filesystems [filesystemRows]*float64
-	Disk        *float64
+	// Disk is the busiest whole disk's average I/O queue depth: the mean number
+	// of requests in flight over the sample interval, not disk space and not a
+	// saturated busy-time percentage.
+	Disk *float64
 }
 
 // hostSampler reads the host on its own timer. The zero value samples the real
