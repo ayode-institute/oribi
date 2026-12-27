@@ -119,6 +119,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	journalReads := make(chan journalMsg, 1)
 	answers := make(chan answerMsg, 1)
 	decisions := make(chan decisionMsg, 1)
+	controls := make(chan controlMsg, 1)
 	historyReads := make(chan historyMsg, 1)
 	historyFetching, historyAgain := false, false
 	requestHistory := func() {
@@ -398,6 +399,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		case result := <-decisions:
 			model.applyDecision(result)
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
+		case result := <-controls:
+			model.applyControl(result)
 		case <-refreshTicker.C:
 			request()
 		case <-cpuPrime:
@@ -420,12 +423,6 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if !ok {
 				return fmt.Errorf("terminal input closed")
 			}
-			// `r` is contextual: it asks to remove a completed issue when the
-			// option is available, and otherwise keeps its old meaning. `R` is
-			// always refresh, so a reader can still re-read from a completed row.
-			if key == "remove" && !model.CanRemove() {
-				key = "refresh"
-			}
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			wasQuestionsOpen := model.QuestionsOpen
 			if !model.key(key) {
@@ -445,6 +442,12 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				go func(request DecisionRequest) {
 					summary, err := model.Decide(request)
 					decisions <- decisionMsg{request: request, summary: summary, err: err}
+				}(*request)
+			}
+			if request := model.takePendingControl(); request != nil {
+				go func(request ControlRequest) {
+					summary, err := model.Control(request)
+					controls <- controlMsg{request: request, summary: summary, err: err}
 				}(*request)
 			}
 			// A history row is also a log selection: moving the details cursor
@@ -493,6 +496,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if model.QuestionsOpen {
 				requestHistory()
 			}
+		}
+		if model.ControlRequested {
+			model.ControlRequested = false
+			request()
 		}
 		wantJournal()
 		draw()
@@ -657,6 +664,9 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionNotice != "" && pressed != "refresh" {
 		m.DecisionNotice = ""
 	}
+	if m.ControlNotice != "" && pressed != "refresh" {
+		m.ControlNotice = ""
+	}
 	before := m.selectionIdentity()
 	// Follow's cancel rule is "moved off the line", not "is not on the line": a
 	// cursor that was already away from the newest line has not moved off it, and
@@ -667,13 +677,24 @@ func (m *Model) key(pressed string) bool {
 	case "quit":
 		return false
 	case "refresh":
-	case "remove":
-		if m.CanRemove() {
+	case "remove", "resume":
+		// Lowercase r is resume on an open paused row and remove on a completed
+		// row; the two states are mutually exclusive.
+		switch {
+		case m.CanResume():
+			m.prepareControl("resume")
+		case pressed == "remove" && m.CanRemove():
 			if row, ok := m.selectedRow(); ok {
 				m.RemovePrompt = row.Key
 				m.RemoveLink = row.CompletedLink()
 			}
+		case m.Focus == FocusJobs:
+			if row, ok := m.selectedRow(); ok {
+				m.ControlNotice = controlRefusal("resume", row)
+			}
 		}
+	case "pause":
+		m.prepareControl("pause")
 	case "answer":
 		if row, ok := m.selectedRow(); ok && m.CanAnswer() && row.Escalation != nil {
 			m.AnswerPrompt = &AnswerPrompt{
@@ -1083,6 +1104,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "down"
 		case 'r':
 			output <- "remove"
+		case 'p':
+			output <- "pause"
 		case 'R':
 			output <- "refresh"
 		case 'a':

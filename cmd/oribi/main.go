@@ -29,6 +29,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/address"
 	"github.com/ayode-institute/oribi/internal/answer"
 	"github.com/ayode-institute/oribi/internal/assistant"
+	"github.com/ayode-institute/oribi/internal/control"
 	"github.com/ayode-institute/oribi/internal/corpus"
 	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -114,7 +115,7 @@ Two output modes for the live view:
   --mode=tui      the interactive board: a fixed header band of host metrics and
                   filesystem usage, the live instances below it, and the selected
                   instance's record beside them. Keys: up/down (or k/j), Tab,
-                  Page Up/Down, r refresh, q quit.
+                  Page Up/Down, p)ause, r)esume, R refresh, q quit.
 
 A leading flag names a live option, so "oribi --mode=tui --root DIR" and
 "oribi live --mode=tui --root DIR" are the same command.
@@ -889,6 +890,24 @@ func runTUI(root *registry.Root, interval time.Duration, noColour bool, elandURL
 			AuthorizedBy: request.AuthorizedBy, Reason: request.Reason,
 			Outcome: request.Outcome, Instructions: request.Instructions,
 		})
+		if err != nil {
+			return "", err
+		}
+		return result.Summary, nil
+	}
+	controlClient, err := control.New(elandURL)
+	if err != nil {
+		return err
+	}
+	model.Control = func(request tui.ControlRequest) (string, error) {
+		target := control.Request{LiveKey: request.LiveKey, Instance: request.Instance}
+		var result control.Result
+		var err error
+		if request.Action == "pause" {
+			result, err = controlClient.Pause(context.Background(), target)
+		} else {
+			result, err = controlClient.Resume(context.Background(), target)
+		}
 		if err != nil {
 			return "", err
 		}

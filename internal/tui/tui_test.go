@@ -896,6 +896,7 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"j", "j", "down"},
 		{"k", "k", "up"},
 		{"r", "r", "remove"},
+		{"p", "p", "pause"},
 		{"R", "R", "refresh"},
 		{"y", "y", "yes"},
 		{"n", "n", "no"},
@@ -3471,8 +3472,8 @@ func TestRemoveIsOfferedOnlyOnACompletedJobLine(t *testing.T) {
 	if !model.CanRemove() {
 		t.Fatal("a completed closed job line does not offer remove")
 	}
-	if hint := model.hintBar(); !strings.Contains(hint, "r)emove") || !strings.Contains(hint, "R refresh") {
-		t.Fatalf("hint = %q, want the remove and refresh bindings", hint)
+	if hint := model.hintBar(); !strings.Contains(hint, "r)emove") || !strings.Contains(hint, "R refresh") || strings.Contains(hint, "r refresh") {
+		t.Fatalf("hint = %q, want the remove and uppercase refresh bindings only", hint)
 	}
 
 	model.Focus = FocusLogs
@@ -3487,8 +3488,8 @@ func TestRemoveIsOfferedOnlyOnACompletedJobLine(t *testing.T) {
 	if model.CanRemove() {
 		t.Fatal("a working issue offered remove")
 	}
-	if hint := model.hintBar(); !strings.Contains(hint, "r refresh") || strings.Contains(hint, "r)emove") {
-		t.Fatalf("hint = %q, want plain refresh on a working issue", hint)
+	if hint := model.hintBar(); !strings.Contains(hint, "R refresh") || strings.Contains(hint, "r refresh") || strings.Contains(hint, "r)emove") {
+		t.Fatalf("hint = %q, want only uppercase refresh on a working issue", hint)
 	}
 }
 
