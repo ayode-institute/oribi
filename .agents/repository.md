@@ -61,6 +61,13 @@ time on a suspension is display-only; it never changes the status. A queue row
 may carry the writer's automatic-recovery attributes (`autoResumeAnchor` and
 `autoResumeAttempts`), which are read as recorded and do not change its status.
 
+Pause/resume control state lives in the leaf's Sassaby `@control` collection:
+the newest row for an instance is authoritative, and the flat
+`control-events.jsonl` audit file is not a status source. The states are
+`running`, `pause-requested`, `pause-effective` and `resume-requested`; the
+Workflows ST code is `pr`, `p` or `rr` for the last three, and the selected
+record's state line states `pause requested`, `paused` or `resume requested`.
+
 The indexes are `_live` (running), `_attention` (suspended on a question,
 decision, failure or completion), `_waiting` (suspended on a lease or
 dependency), `_succeeded` (terminal, delivered) and `_closed` (terminal,

@@ -302,6 +302,9 @@ type Row struct {
 	// SuspensionReason is the recorded suspension reason when the route is
 	// suspended (question, failure, lease, decision, dependency, completion).
 	SuspensionReason string
+	// ControlState is the newest Sassaby @control state for this instance:
+	// running, pause-requested, pause-effective or resume-requested.
+	ControlState string
 	// Outcome is the terminal outcome when the status is terminal. It is empty
 	// for a running or suspended route.
 	Outcome string
@@ -1567,6 +1570,7 @@ var detailDescriptions = map[string]string{
 	"history":     "The instances that have worked this issue, newest first.",
 	"verdict":     "The verdict the writer recorded, with the reason it recorded.",
 	"state":       "The recorded state phrase, and the instance state and idle time the writer recorded.",
+	"control":     "The newest Sassaby @control state for this instance, or why it could not be read.",
 	"refusal":     "The reason the writer recorded for refusing this instance.",
 	"model":       "The model identity the writer recorded, kept as provenance.",
 	"progress":    "The progress counters the writer recorded for the current instance.",
@@ -2656,7 +2660,9 @@ func verdictLabel(verdict string) string {
 
 // workflowLetter is the ST cell and its colour. The writer's execution status
 // is the authority; the queue row supplies the admission phase when no workflow
-// exists. One letter is chosen in this order: queued, suspended, terminal,
+// exists. An active Sassaby @control state marks a running execution as
+// pause-requested (pr), paused (p) or resume-requested (rr). One letter is
+// chosen in this order: queued, suspended, terminal, active control state,
 // running authoring, running holding, running work, unknown.
 func workflowLetter(row Row) (string, string) {
 	status := row.WorkflowStatus
@@ -2671,6 +2677,15 @@ func workflowLetter(row Row) (string, string) {
 	case "terminal":
 		return "t", yellowStyle
 	case "running":
+		// A paused instance stops making progress, so its liveness verdict may
+		// say stalled; the recorded control state is still the execution mode
+		// the operator set. Dead or failed still wins because there is no
+		// running execution to pause or resume.
+		if row.Verdict != "dead" && row.Verdict != "failed" {
+			if code := render.ControlCode(row.ControlState); code != "" {
+				return code, yellowStyle
+			}
+		}
 		// A running workflow record is not proof of execution: the graph treats
 		// only liveness verdict working as actively running, so the status cell
 		// must not claim executing when the liveness row says dead, stalled,
@@ -2700,8 +2715,16 @@ func workflowLetter(row Row) (string, string) {
 	case "closed":
 		return "t", yellowStyle
 	case "working":
+		if code := render.ControlCode(row.ControlState); code != "" {
+			return code, yellowStyle
+		}
 		return "x", ""
-	case "stalled", "dead":
+	case "stalled":
+		if code := render.ControlCode(row.ControlState); code != "" {
+			return code, yellowStyle
+		}
+		return "?", nonRunningTone(row.Verdict)
+	case "dead":
 		return "?", nonRunningTone(row.Verdict)
 	}
 	return "?", yellowStyle

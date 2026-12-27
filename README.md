@@ -82,6 +82,7 @@ every agent that ever worked on it, regardless of host or date.
         @state                append-only route history for the issue (one or more runs)
         @interventions        wake/start/stop/adopt attempts — delivered or not
         @attempts             Eland's current-attempt projection (newest row wins)
+        @control              append-only pause/resume control state (newest row per instance wins)
         @pointer              only when covered by an umbrella issue
 <root>/_index/@agents     one row per instance: run · agent · step · instance → leaf
 <root>/_index/@runs       one row per run: run → the leaves it touched
@@ -963,18 +964,28 @@ The left pane's first column is the **ST code**:
 | `se` | suspended because of external dependency |
 | `s` | suspended with no recognised reason recorded |
 | `t` | terminal — the route completed; `WORKFLOW` states delivered or the non-delivery outcome |
+| `pr` | pause requested — the newest Sassaby `@control` state for the running instance is `pause-requested` |
+| `p` | paused — the newest Sassaby `@control` state is `pause-effective` |
+| `rr` | resume requested — the newest Sassaby `@control` state is `resume-requested` |
 | `?` | unknown or not actively executing — no usable workflow, queue or verdict record, or a stale running workflow whose liveness verdict is dead, stalled, suspended, failed or unmeasured |
 
 The code is chosen in that order: `q`, suspended (`sq`/`sf`/`sl`/`sd`/`se`, or
-`s` when the reason is absent), `t`, `r`, `h`, `x`, `?`. A queued authoring
-ticket is therefore `q`, not `r`; a suspended disposition is `sd`, not `h`; and
-a suspended route at `closed` keeps its suspension code, not `t`. An
+`s` when the reason is absent), `t`, the active Sassaby `@control` state
+(`pr`/`p`/`rr`), `r`, `h`, `x`, `?`. A queued authoring ticket is therefore
+`q`, not `r`; a suspended disposition is `sd`, not `h`; a suspended route at
+`closed` keeps its suspension code, not `t`; and a terminal route keeps `t`
+even if its last instance left a control row behind. An
 implementation agent is `x`: `implemented` is a work state, never a holding
 state. `r`, `h` and `x` are shown only while the liveness verdict is `working`;
 a workflow record still marked `running` whose verdict says `dead`, `stalled`,
 `suspended`, `failed` or `unmeasured` is `?` in the verdict's tone instead of
-claiming execution. For a suspended route the center pane's top line states the
-full phrase, for example `state     suspended because of decision`.
+claiming execution, except that an active control state still shows on a
+running execution whose liveness verdict is `stalled` (a paused agent stops
+progressing). A control state of `running` or an absent `@control` row leaves
+the ordinary code unchanged. For a suspended route the center pane's top line
+states the full phrase, for example `state     suspended because of decision`;
+for an active control state it states `state     pause requested`,
+`state     paused` or `state     resume requested`.
 
 A suspended route shows `suspended <elapsed>`; a terminal route shows
 `<state> <outcome>`. The column's pad keeps the `ST` heading clear of the
@@ -1201,6 +1212,12 @@ The selected job's record also names each independent arbiter decision recorded
 under its step: question ID, role, decision, answer and artifacts or reason and
 owner, and the record path. A directory with no decision is stated as in
 progress. The arbiter never writes the board; Oribi only reads its record.
+
+The pause/resume control state comes only from the leaf's Sassaby `@control`
+collection, newest row for the current instance. The flat
+`control-events.jsonl` audit file is never used as a status source. Unreadable
+`@control` rows are reported on the record's `control   refused:` line without
+replacing the ordinary state phrase.
 
 ## The job line
 
