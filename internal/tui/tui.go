@@ -556,6 +556,12 @@ type Model struct {
 	DecisionNotice    string
 	DecisionRequested bool
 	pendingDecision   *DecisionRequest
+	// Control submits a pause or resume action for the selected Workflows job to
+	// Eland; Eland owns target resolution and the control transition.
+	Control          func(ControlRequest) (string, error)
+	ControlNotice    string
+	ControlRequested bool
+	pendingControl   *ControlRequest
 	// analysis is the analysis on screen, analysisKey the job it describes and
 	// analysisAt the read it was computed from. It is recomputed when the cursor
 	// lands on a job and the records have been read again, so it is never a
@@ -3455,10 +3461,18 @@ func (m *Model) hintBar() string {
 		return "remove " + m.RemoveLink + "/" + m.RemovePrompt + "? y/n · q quit"
 	}
 	const legends = "·=no sample · [brackets]=selection"
-	// `r` is remove only where the option is offered; `R` is always refresh.
-	refresh := " · r refresh · q quit"
+	// `r` is remove only on a completed job line and resume only on an open
+	// paused job line; `R` is always refresh.
+	refresh := " · R refresh · q quit"
 	if m.CanRemove() {
 		refresh = " · r)emove · R refresh · q quit"
+	}
+	control := ""
+	if m.CanPause() {
+		control += " · p)ause"
+	}
+	if m.CanResume() {
+		control += " · r)esume"
 	}
 	escalations := " · e)questions"
 	answer := ""
@@ -3470,6 +3484,8 @@ func (m *Model) hintBar() string {
 		notice = " · " + m.RemoveNotice
 	} else if m.AnswerNotice != "" {
 		notice = " · " + m.AnswerNotice
+	} else if m.ControlNotice != "" {
+		notice = " · " + m.ControlNotice
 	}
 	// Follow is named only where it works: the newest line of the pane holding the
 	// cursor. A key that would do nothing is not offered, so its absence is the
@@ -3497,7 +3513,7 @@ func (m *Model) hintBar() string {
 	case FocusSelection:
 		return legends + " | ↑/↓ · PgUp/Dn page · Home/End · ⇧Tab→details" + escalations + refresh + answer + notice
 	}
-	return legends + " | ↑/↓ · PgUp/Dn page · Home/End · Tab→logs · t)ext · g)raphic" + escalations + refresh + answer + notice
+	return legends + " | ↑/↓ · PgUp/Dn page · Home/End · Tab→logs · t)ext · g)raphic" + escalations + refresh + answer + control + notice
 }
 
 // reconcile keeps the selection and the job list scroll inside the visible window.

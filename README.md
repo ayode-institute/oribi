@@ -25,8 +25,9 @@ a writer already recorded, cited to the row that recorded it, except the
 short-lived `transitioning...` state described below. Its only mutation of the
 registry is the operator-confirmed removal of a single terminal index link (`_succeeded` or `_closed`);
 it unlinks exactly that entry. Its `answer` command and its interactive answer,
-assistant and decision actions make loopback MCP requests to Eland, which owns
-the decision file, assistant session and queue transition. It also writes local
+assistant, decision, pause and resume actions make loopback MCP requests to
+Eland, which owns the decision file, assistant session, queue transition and
+instance control state. It also writes local
 reader state outside the registry — a
 `transitions.json` memory for the live view and an on-disk usage cache — neither
 of which touches a leaf or any index.
@@ -989,10 +990,15 @@ a workflow record still marked `running` whose verdict says `dead`, `stalled`,
 claiming execution, except that an active control state still shows on a
 running execution whose liveness verdict is `stalled` (a paused agent stops
 progressing). A control state of `running` or an absent `@control` row leaves
-the ordinary code unchanged. For a suspended route the center pane's top line
-states the full phrase, for example `state     suspended because of decision`;
-for an active control state it states `state     pause requested`,
-`state     paused` or `state     resume requested`. A job row that requires a
+the ordinary code unchanged. In the left-most Workflows pane, `p` asks Eland to
+pause the selected open instance only while its `@control` state is `running`;
+`r` asks Eland to resume it only while its state is `pause-effective` (paused).
+Requested, resuming, absent or unreadable control states do not send a pause or
+resume request; the board reports the refusal in its notice. For a suspended
+route the center pane's top line states the full phrase, for example
+`state     suspended because of decision`; for an active control state it states
+`state     pause requested`, `state     paused` or
+`state     resume requested`. A job row that requires a
 human — a suspension because of decision, or a readable human escalation —
 highlights the entire left-pane line white on red, the same alert style as the
 Escalations/Decisions tally counters; while the job-list cursor sits on it, the
@@ -1175,7 +1181,8 @@ keeps its previous value until a real interval has passed.
 | `←` / `→` | on the tab layer, switch between Workflows and Escalations; in Escalations, switch between the current list and the history list |
 | `Ctrl-W` / `Ctrl-E` | switch the top-level screen to **Workflows** / **Escalations** from any non-modal pane |
 | `t` / `g` | in the job list, show the selected job's **text** (progress analysis) or **graphic** (owning-agent route diagram) in the right column |
-| `r` | on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n); everywhere else, re-read the registry now |
+| `p` | on an open job line in the Workflows job list whose newest Sassaby `@control` state is `running`, ask Eland to pause the instance; unavailable for `pause-effective`, `pause-requested`, `resume-requested` and absent `@control` rows |
+| `r` | on an open job line whose newest Sassaby `@control` state is `pause-effective` (paused), ask Eland to resume the instance; on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n). The two states are mutually exclusive; lowercase `r` no longer refreshes |
 | `R` | re-read the registry now, including from a succeeded job line |
 | `a` | on a job line suspended on a human escalation, open the one-line answer prompt; `Enter` submits it to Eland and `Esc` cancels |
 | `Enter` | on a job line in the Workflows job list, open the Escalations view at that issue: select its line in the current list, select the first open row in its history list, and put the cursor on the detail pane's `options` line |
