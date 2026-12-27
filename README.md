@@ -8,10 +8,13 @@ https://ayode.institute
 
 # oribi
 
-Oribi reads a registry and reports what it says. It answers two questions —
+Oribi is the human interface to an Eland MCP server. It answers two questions —
 *is this step still working?* and *what do we know about this issue?* — without
-guessing, and without scanning on the live board. The question history is read
-from the storage tree on demand when the Escalations view opens or is refreshed.
+touching the Sassaby registry or storage tree itself. Every view, log, journal,
+question history, classification and mutation is fetched from the Eland instance
+selected with `--eland` at startup and validated against the JSON Schemas Eland
+serves as the source of truth. When Eland is unavailable, Oribi shows a degraded
+state and retries on the next poll. Verification lives in `eland verify`.
 
 ![A male oribi standing in grassland in Murchison Falls National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg/960px-Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg)
 
@@ -61,7 +64,7 @@ current-state snapshots live beside it under the storage root:
 
 ```
 <storage-root>/
-├── registry/                       registry root, passed as --root
+├── registry/                       registry root, owned by the Eland daemon
 ├── sassaby/store/                  Sassaby backing store
 ├── logs/                           supervisor-level logs
 └── <project>/<issue>/
@@ -122,7 +125,7 @@ run while `seq` stays monotonic across the leaf.
 For a leaf, the local state directory resolves from `@session.storage.stateDir`
 when the writer recorded it, and otherwise from `--storage-root` as
 `<storage-root>/<project>/<issue>/state`. `--storage-root` defaults to the parent
-of a registry root named `registry`, so `--root ~/eland/registry` reads
+of a registry root named `registry`, so `--eland http://127.0.0.1:18090/mcp` reads
 `~/eland/<project>/<issue>/state` without a second flag.
 
 ## Two writers, one vocabulary
@@ -169,38 +172,19 @@ states; they are never the liveness `state` or `verdict`, and a reader that
 confused the two would report a route move as a change in working state. The
 legacy collections stay readable for the leaves that already carry them.
 
-## The root is a launch parameter
+## Binding to Eland
 
-`--root` is required, absolute, and never defaulted, discovered or inferred.
-
-This is the single decision that removes the alternative. A reader that chooses
-its own root answers questions about a tree nobody asked about; a reader that
-accepts two layouts has two behaviours and no contract. So every launch states
-the root, and a tree that is not a registry is refused with the reason:
-
-- **the root itself carries a retired publication marker** (`registry-v2`,
-  `registry`, `projection-v1`) → refused **by name**. That means the caller
-  pointed at a run directory: the format is keyed by host, date and instance, so
-  an issue cannot be found from a path at all.
-- **no registry surface** — no `_index`, no `_live` and no issue leaf → not a
-  registry root, and the error names what it found instead.
-
-A root that holds retired run trees *beside* issue leaves is **accepted**. The
-launcher's Sassaby mount is one tree: run trees and leaves live together, and a
-reader that named the whole mount legacy would refuse the only root the fleet
-has. That distinction is the difference between a diagnosis and a false refusal.
-
-`--storage-root` names the tree that holds the local state. It is absolute and
-optional; when it is absent, a registry root named `registry` derives the parent
-as the storage root. The flag never changes the registry address: the leaf is
-still found from the issue string, and the storage tree is read for the issue's
-`state/` and `logs/` directories (and the storage references the writer
-published). A `@session.storage` reference is preferred over a derived path,
-because it is the path the writer recorded.
+`--eland` names the Eland MCP endpoint at startup; the default is the loopback
+endpoint `http://127.0.0.1:18090/mcp`. Oribi does not accept a registry root or
+storage root: Eland owns the Sassaby registry, the storage tree, classification,
+verification and registry mutations. On startup Oribi fetches Eland's
+`view_schemas` contract and validates every `structuredContent` response against
+it. If Eland is unavailable at startup or later becomes unavailable, Oribi keeps
+the last view marked with the degraded error and retries on the next poll.
 
 ## Configuration files
 
-Oribi needs no configuration file to read a registry. `--root` names the registry and `--storage-root` names the storage tree; every other reader input is a flag or an environment variable (`NO_COLOR`; `XDG_STATE_HOME`/`XDG_CACHE_HOME` for local reader state).
+Oribi needs no configuration file. `--eland` names the Eland MCP endpoint; every other input is a flag or an environment variable (`NO_COLOR`).
 
 The optional AI Assistant is configured and launched by Eland, not Oribi; see [AI Assistant](#ai-assistant-eland-owned). Oribi itself reads no assistant configuration file.
 
@@ -231,10 +215,10 @@ Oribi does not install dependencies, mount anything or start anything.
 ### `oribi live` — what is running now
 
 ```sh
-oribi live --root /srv/registry               # --mode=console, the default
-oribi live --root /srv/registry --mode=tui    # the interactive view
-oribi live --root /srv/registry --json        # the same read as JSON
-oribi live --root ~/eland/registry --storage-root ~/eland
+oribi live --eland http://127.0.0.1:18090/mcp               # --mode=console, the default
+oribi live --eland http://127.0.0.1:18090/mcp --mode=tui    # the interactive view
+oribi live --eland http://127.0.0.1:18090/mcp --json        # the same read as JSON
+oribi live --eland http://127.0.0.1:18090/mcp
 ```
 
 The live view has three output forms — `console` (default), `tui`, and `--json`
@@ -246,8 +230,8 @@ exits.
 | `console` (default) | one table, one line per instance, then each refusal in full |
 | `tui` | the interactive view: see [The interactive view](#the-interactive-view) |
 
-A leading flag names a live option, so `oribi --mode=tui --root DIR` and
-`oribi live --mode=tui --root DIR` are the same command.
+A leading flag names a live option, so `oribi --mode=tui --eland URL` and
+`oribi live --mode=tui --eland URL` are the same command.
 
 ```
 root /srv/registry at 2026-12-05T22:57:55Z — 4 live link(s), 2 suspended (1 attention, 1 waiting), 1 succeeded, 1 closed
@@ -358,9 +342,9 @@ meaning, and `R` always refreshes.
 ### `oribi show` — one issue's leaf
 
 ```sh
-oribi show --root /srv/registry --issue ayode-institute/blesbok#1
-oribi show --root ~/eland/registry --storage-root ~/eland --issue ayode-institute/blesbok#1
-oribi show --root /srv/registry --issue ayode-institute/blesbok#1 --json
+oribi show --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
+oribi show --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
+oribi show --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1 --json
 ```
 
 Resolves the address, follows at most one `@pointer`, and prints the leaf's
@@ -403,7 +387,7 @@ in progress, never as an answer.
 ### `oribi check` — the liveness decision, as an exit code
 
 ```sh
-oribi check --root /srv/registry --issue ayode-institute/blesbok#1
+oribi check --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
 ```
 
 `0` working or **lease-pending** (a route status); `1` error (including an
@@ -418,17 +402,17 @@ has not moved yet.
 ### `oribi agents`, `oribi runs` — the two index directions
 
 ```sh
-oribi agents --root /srv/registry --agent merge-reviewer
-oribi runs   --root /srv/registry --run 20261205T182655Z-7aeda88813ee614a
-oribi agents --root /srv/registry --json
-oribi runs   --root /srv/registry --json
+oribi agents --eland http://127.0.0.1:18090/mcp --agent merge-reviewer
+oribi runs   --eland http://127.0.0.1:18090/mcp --run 20261205T182655Z-7aeda88813ee614a
+oribi agents --eland http://127.0.0.1:18090/mcp --json
+oribi runs   --eland http://127.0.0.1:18090/mcp --json
 ```
 
 ### `oribi interventions` — what was done to help
 
 ```sh
-oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1
-oribi interventions --root /srv/registry --issue ayode-institute/blesbok#1 --limit 0
+oribi interventions --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
+oribi interventions --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1 --limit 0
 ```
 
 ```
@@ -451,8 +435,8 @@ collection exists to answer.
 ### `oribi questions` — escalations, questions and responses
 
 ```sh
-oribi questions --root /srv/registry
-oribi questions --root ~/eland/registry --storage-root ~/eland --json
+oribi questions --eland http://127.0.0.1:18090/mcp
+oribi questions --eland http://127.0.0.1:18090/mcp --json
 ```
 
 The command lists one row per active issue in the Workflow pane, even when that
@@ -516,9 +500,9 @@ omitted.
 ### `oribi answer` — answer a suspended escalation
 
 ```sh
-oribi answer --root /srv/registry --ticket 7
-oribi answer --root /srv/registry --issue ayode-institute/blesbok#1
-oribi answer --root /srv/registry --ticket 7 --decision disposition \
+oribi answer --eland http://127.0.0.1:18090/mcp --ticket 7
+oribi answer --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
+oribi answer --eland http://127.0.0.1:18090/mcp --ticket 7 --decision disposition \
   --outcome withdrawn --authorized-by human:operator --reason "no longer wanted"
 ```
 
@@ -578,11 +562,10 @@ actions — not the question record. A past run the queue no longer names is not
 walked by `oribi questions`; its `question.json`, `query.response.json` and
 `escalation.json` remain in its run directory.
 
-### `oribi verify` — the writer invariants
+### `eland verify` — the writer invariants (formerly `oribi verify`)
 
 ```sh
-oribi verify --root /srv/registry --json
-oribi verify --root /srv/registry --legacy          # force the pre-v2 contract
+eland verify --sassaby-root /srv/registry --json
 ```
 
 Checks: one file per collection, leaf totality, monotonicity, cadence,
@@ -608,8 +591,8 @@ exists to answer. A row without a version or a timestamp is still a failure.
 
 A legacy leaf — no `@state`, no storage references — is read under the legacy
 contract and is **not** failed for the collections the new contract removed; its
-`@liveness` and `@supervision` rows remain a valid record. `--legacy` forces that
-reading for every leaf, which is how an old tree is verified as itself.
+The retired `--legacy` verification flag no longer exists; storage v2 is the only
+verification surface.
 
 Exit `0` pass, `1` fail, `2` indeterminate. A check that cannot be performed is
 **reported**, never omitted: an invariant nobody established must be visible, and
@@ -628,7 +611,7 @@ Writes a deterministic storage v2 tree covering every acceptance scenario the
 contract names: the registry at `<out>/registry`, the local snapshots at
 `<out>/<project>/<issue>/state`, with the store's metadata trailer on every
 collection and plain JSON for the snapshots. Open it with
-`--root <out>/registry`; the storage root is derived as `<out>`.
+`--eland http://127.0.0.1:18090/mcp`; the storage root is derived as `<out>`.
 
 Among others, it covers: the refusal that must not happen; a silent turn; a nudge
 delivered and ignored; a nudge refused with a reason; a step nothing tried to
@@ -1562,7 +1545,7 @@ To review the layout without a terminal — in a test, a review, a CI check — 
 `--print-frame`, which renders one frame at 160×30 and exits:
 
 ```sh
-oribi live --mode=tui --print-frame --no-color --root /srv/registry
+oribi live --mode=tui --print-frame --no-color --eland http://127.0.0.1:18090/mcp
 ```
 
 ## The liveness decision

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
 )
 
@@ -111,7 +110,7 @@ func TestWriteLiveLabelsLeasePending(t *testing.T) {
 		Root: "/r", ReadAt: "now", Links: 1,
 		Instances: []Instance{{
 			Key: "job-1", Verdict: string(records.VerdictLeasePending),
-			Refusal: decide.LeasePendingText(lease), Lease: lease,
+			Refusal: renderLeasePendingText(lease), Lease: lease,
 		}},
 	})
 	text := out.String()
