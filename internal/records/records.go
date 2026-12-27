@@ -110,6 +110,15 @@ func (f *Flag) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// MarshalJSON round-trips the spelling UnmarshalJSON accepted so Eland's MCP
+// structuredContent uses the same JSON vocabulary as the writer rows.
+func (f Flag) MarshalJSON() ([]byte, error) {
+	if !f.set {
+		return []byte("null"), nil
+	}
+	return []byte(f.text), nil
+}
+
 // Set reports whether the writer recorded the fact at all.
 func (f Flag) Set() bool { return f.set }
 
@@ -601,6 +610,18 @@ func (t *TokenCounts) UnmarshalJSON(raw []byte) error {
 	default:
 		return json.Unmarshal(raw, &t.Counts)
 	}
+}
+
+// MarshalJSON round-trips TokenCounts as the object or redaction string that
+// UnmarshalJSON accepts.
+func (t TokenCounts) MarshalJSON() ([]byte, error) {
+	if t.Marker != "" {
+		return json.Marshal(t.Marker)
+	}
+	if t.Counts == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(t.Counts)
 }
 
 // DecodeSummary decodes one `@summary` row.

@@ -20,9 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ayode-institute/oribi/internal/decide"
 	"github.com/ayode-institute/oribi/internal/records"
-	"github.com/ayode-institute/oribi/internal/verify"
 )
 
 // Instance is one live instance's conclusion.
@@ -306,16 +304,6 @@ type Index struct {
 	ReadAt string     `json:"readAt"`
 	Name   string     `json:"index"`
 	Rows   [][]string `json:"rows"`
-}
-
-// Verify is the document `oribi verify` prints.
-type Verify struct {
-	Root       string           `json:"root"`
-	ReadAt     string           `json:"readAt"`
-	Leaves     int              `json:"leaves"`
-	Worst      string           `json:"worst"`
-	AnyFinding bool             `json:"anyFinding"`
-	Findings   []verify.Finding `json:"findings"`
 }
 
 // StateText is the full state phrase shown on the selected record's state line,
@@ -796,7 +784,7 @@ func LeaseLines(lease *records.Lease) []string {
 		}
 		return []string{line}
 	case records.LeasePending:
-		text := strings.Split(decide.LeasePendingText(lease), "\n")
+		text := strings.Split(renderLeasePendingText(lease), "\n")
 		lines := []string{"lease   " + text[0]}
 		for _, line := range text[1:] {
 			lines = append(lines, "        "+line)
@@ -985,7 +973,7 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "state  %d route transition(s), newest first\n", document.StateTotal)
 		for _, row := range document.State {
 			line := fmt.Sprintf("       run=%s seq=%d %s %s → %s outcome=%s",
-				orDash(row.Run), row.Seq, decide.Clock(row.Timestamp()), orDash(row.From), orDash(row.To), orDash(string(row.Outcome)))
+				orDash(row.Run), row.Seq, renderClock(row.Timestamp()), orDash(row.From), orDash(row.To), orDash(string(row.Outcome)))
 			if row.Decision != "" {
 				line += " decision=" + row.Decision
 			}
@@ -1134,7 +1122,7 @@ func WriteShow(w io.Writer, document Show) {
 		fmt.Fprintf(w, "tried  %d row(s):\n", len(document.Interventions))
 		for _, attempt := range document.Interventions {
 			fmt.Fprintf(w, "       %s  %-12s %-8s %-11s %s\n",
-				decide.Clock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
+				renderClock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
 		}
 	case document.InterventionsRecorded:
 		fmt.Fprintln(w, "tried  nothing — the collection exists and holds no attempt")
@@ -1247,7 +1235,7 @@ func WriteInterventions(w io.Writer, document Interventions) {
 	fmt.Fprintf(w, "%-13s %-14s %-9s %-12s %s\n", "AT", "KIND/ACTION", "SOURCE", "OUTCOME", "REASON")
 	for _, attempt := range document.Rows {
 		fmt.Fprintf(w, "%-13s %-14s %-9s %-12s %s\n",
-			decide.Clock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
+			renderClock(attempt.TS), attempt.Label(), attempt.Source, attempt.OutcomeText(), orDash(attempt.Reason))
 	}
 	// The newest HELP row is the one the contract says a refusal must cite.
 	// Lifecycle action rows may be newer, and a bounded list may omit an older
@@ -1261,7 +1249,7 @@ func WriteInterventions(w io.Writer, document Interventions) {
 		fmt.Fprintln(w, "\nnewest: no help attempt — the recorded rows are lifecycle actions, not nudges or wakes")
 		return
 	}
-	fmt.Fprintf(w, "\nnewest: %s\n", decide.InterventionLine(decide.InterventionState{Recorded: true, Newest: newest}))
+	fmt.Fprintf(w, "\nnewest: %s\n", renderInterventionLine(newest))
 }
 
 // WriteIndex prints an index table.
@@ -1277,52 +1265,70 @@ func WriteIndex(w io.Writer, document Index, headers []string) {
 	}
 }
 
-// WriteVerify prints the invariant report.
-//
-// Findings that decided the result and findings that could not be checked are
-// printed in separate sections, because an invariant nobody could establish is
-// information, not a pass and not a failure.
-func WriteVerify(w io.Writer, document Verify) {
-	fmt.Fprintf(w, "root %s at %s — %d leaf(leaves), worst %s\n",
-		document.Root, document.ReadAt, document.Leaves, document.Worst)
-
-	var decided, advisories []verify.Finding
-	for _, finding := range document.Findings {
-		if finding.Advisory {
-			advisories = append(advisories, finding)
-			continue
-		}
-		decided = append(decided, finding)
+func renderLeasePendingText(lease *records.Lease) string {
+	if lease == nil || lease.Pending == nil {
+		return "lease pending: the writer recorded no pending detail"
 	}
-	var fails, indeterminate int
-	for _, finding := range decided {
-		switch finding.Status {
-		case verify.Fail:
-			fails++
-		case verify.Indeterminate:
-			indeterminate++
-		}
+	pending := lease.Pending
+	lines := []string{}
+	if len(pending.Keys) == 0 {
+		lines = append(lines, "lease pending: the writer recorded no pending key")
+	} else {
+		lines = append(lines, "lease pending: "+strings.Join(pending.Keys, ", "))
 	}
-	fmt.Fprintf(w, "%d checked: %d fail, %d indeterminate, %d pass\n\n",
-		len(decided), fails, indeterminate, len(decided)-fails-indeterminate)
-	for _, finding := range decided {
-		leaf := finding.Leaf
-		if leaf == "" {
-			leaf = "(root)"
-		}
-		fmt.Fprintf(w, "%-11s %-28s %-42s %s\n", finding.Status, finding.Invariant, leaf, finding.Detail)
-	}
-	if len(advisories) > 0 {
-		fmt.Fprintf(w, "\n%d not checkable by a reader (never counted as a pass):\n", len(advisories))
-		for _, finding := range advisories {
-			fmt.Fprintf(w, "%-11s %-28s %s\n", "advisory", finding.Invariant, finding.Detail)
+	if len(pending.Blockers) == 0 {
+		lines = append(lines, "held by another instance; the writer recorded no holder")
+	} else {
+		for _, blocker := range pending.Blockers {
+			who := blocker.Producer
+			if who == "" {
+				who = "another instance"
+			}
+			detail := fmt.Sprintf("%s held by %s", blocker.Resource, who)
+			if blocker.LeaseID != "" {
+				detail += " (lease " + blocker.LeaseID
+				if blocker.ExpiresAt != "" {
+					detail += ", expires " + blocker.ExpiresAt
+				}
+				detail += ")"
+			}
+			lines = append(lines, detail)
 		}
 	}
+	if pending.Attempt > 0 {
+		line := fmt.Sprintf("attempt %d", pending.Attempt)
+		if pending.Deadline != "" {
+			line += ", deadline " + pending.Deadline
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
-// VerdictSummary renders a decision in one line, for `oribi check`.
-func VerdictSummary(decision decide.Decision) string {
-	return fmt.Sprintf("%s (%s)", decision.Verdict, decision.Reason)
+func renderClock(rfc3339 string) string {
+	if rfc3339 == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, rfc3339)
+	if err != nil {
+		return rfc3339
+	}
+	return parsed.UTC().Format("15:04:05Z")
+}
+
+func renderInterventionLine(newest *records.InterventionLog) string {
+	if newest == nil {
+		return "tried: nothing — no intervention was attempted, so the refusal is about the agent"
+	}
+	when := renderClock(newest.TS)
+	source := newest.Source
+	if strings.TrimSpace(string(source)) == "" {
+		source = "-"
+	}
+	if newest.Delivered() {
+		return fmt.Sprintf("tried: %s (%s) at %s — delivered, so the agent was helped and did not respond: the refusal is about the agent", newest.Label(), source, when)
+	}
+	return fmt.Sprintf("tried: %s (%s) at %s — %s: %s — the step was never helped, so the refusal is about the attempt", newest.Label(), source, when, orDash(string(newest.OutcomeText())), newest.Reason)
 }
 
 func orDash(value string) string {
