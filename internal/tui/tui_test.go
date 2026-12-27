@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -2802,35 +2803,38 @@ func TestScrollShowsTheWholeSelectedLineWhenItFits(t *testing.T) {
 	}
 }
 
-// The analysis is not asked for: it follows the job list. Landing on a job
-// computes it for that job, and the next frame keeps it until the records move.
+// The analysis is cached state supplied off the event loop: a frame draws the
+// selected job's analysis without calling the reader, and an analysis for the
+// previous job is never shown against the new selection.
 func TestAnalysisFollowsTheTopLevelSelection(t *testing.T) {
 	model := testModel()
 	calls := 0
-	model.Analyse = func(key string) []AnalysisLine {
+	model.Analyse = func(context.Context, string) []AnalysisLine {
 		calls++
-		return []AnalysisLine{{Text: "job " + key}}
+		return []AnalysisLine{{Text: "unexpected reader call"}}
 	}
-	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
-	if calls != 1 {
-		t.Fatalf("the first frame computed the analysis %d times, want 1", calls)
-	}
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "job blesbok-00000002"}})
 	frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	if !strings.Contains(frame, "job blesbok-00000002") {
 		t.Fatalf("the analysis is not shown:\n%s", frame)
 	}
-	// A second frame at the same read is not a cursor move, so it is not
-	// recomputed.
-	if calls != 1 {
-		t.Fatalf("an unchanged frame recomputed the analysis (%d calls)", calls)
+	// A second frame at the same read draws the same cached analysis.
+	frame = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if !strings.Contains(frame, "job blesbok-00000002") {
+		t.Fatalf("the cached analysis disappeared:\n%s", frame)
 	}
-	// Moving to the next job recomputes it for that job.
+	// Moving to the next job must not attribute the previous job's analysis to it.
 	model.key("down")
+	frame = model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
+	if strings.Contains(frame, "job blesbok-00000002") {
+		t.Fatalf("the previous job's analysis was shown against the next job:\n%s", frame)
+	}
+	model.SetAnalysis("blesbok-00000014", []AnalysisLine{{Text: "job blesbok-00000014"}})
 	if frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false); !strings.Contains(frame, "job blesbok-00000014") {
 		t.Fatalf("the analysis did not follow the cursor to the next job:\n%s", frame)
 	}
-	if calls != 2 {
-		t.Fatalf("the analysis was computed %d times, want 2", calls)
+	if calls != 0 {
+		t.Fatalf("Render called Analyse %d times; rendering must only draw cached state", calls)
 	}
 }
 
@@ -2838,13 +2842,11 @@ func TestAnalysisFollowsTheTopLevelSelection(t *testing.T) {
 // examined on its own: the usage gauges use red for a full filesystem.
 func TestAdverseAnalysisLinesAreRed(t *testing.T) {
 	model := testModel()
-	model.Analyse = func(string) []AnalysisLine {
-		return []AnalysisLine{
-			{Text: "now       implemented-1 · running"},
-			{Text: "blocked   feature-reviewed-1", Adverse: true},
-			{Text: "          no authorized partition", Adverse: true},
-		}
-	}
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{
+		{Text: "now       implemented-1 · running"},
+		{Text: "blocked   feature-reviewed-1", Adverse: true},
+		{Text: "          no authorized partition", Adverse: true},
+	})
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	left, center, _ := columnWidths(160)
 	cells := func(colour bool) []string {
@@ -2878,7 +2880,8 @@ func TestAdverseAnalysisLinesAreRed(t *testing.T) {
 // The legend no longer names a key for the analysis: it is always current.
 func TestHintNamesNoAnalysisKey(t *testing.T) {
 	model := testModel()
-	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "x"}} }
+	model.Analyse = func(context.Context, string) []AnalysisLine { return []AnalysisLine{{Text: "x"}} }
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "x"}})
 	for _, focus := range []int{FocusJobs, FocusDetails, FocusLogs, FocusSelection} {
 		model.Focus = focus
 		rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -2892,7 +2895,8 @@ func TestHintNamesNoAnalysisKey(t *testing.T) {
 // and the details column reverts to the selection while it is elsewhere.
 func TestAnalysisShowsOnlyFromTheJobList(t *testing.T) {
 	model := testModel()
-	model.Analyse = func(string) []AnalysisLine { return []AnalysisLine{{Text: "job"}} }
+	model.Analyse = func(context.Context, string) []AnalysisLine { return []AnalysisLine{{Text: "job"}} }
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "job"}})
 	render := func() string {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
@@ -2917,12 +2921,15 @@ func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 	model.Records.Whole = []string{"history   1 instance(s), newest first", long}
 	model.Records.History = []HistoryEntry{{Step: "feature-reviewed-5", Agent: "reviewer", Instance: "003217s384394Z-66902-reviewer"}}
 	model.Focus = FocusDetails
-	model.MCPFor = func(key, step string) []string {
+	calls := 0
+	model.MCPFor = func(ctx context.Context, key, step string) []string {
+		calls++
 		if step == "feature-reviewed-5" {
 			return []string{"api-check", "ops-console"}
 		}
 		return nil
 	}
+	model.SetMCPServers("blesbok-00000002", "feature-reviewed-5", []string{"api-check", "ops-console"})
 	model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	at := -1
 	for index, line := range model.details {
@@ -2943,9 +2950,12 @@ func TestHistoryRowNamesItsDeclaredMCP(t *testing.T) {
 		}
 	}
 
-	model.MCPFor = func(key, step string) []string { return nil }
+	model.SetMCPServers("blesbok-00000002", "feature-reviewed-5", nil)
 	if frame := model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false); !strings.Contains(frame, "none declared") {
 		t.Fatalf("an empty declaration is not stated:\n%s", frame)
+	}
+	if calls != 0 {
+		t.Fatalf("Render called MCPFor %d times; rendering must only draw cached state", calls)
 	}
 }
 

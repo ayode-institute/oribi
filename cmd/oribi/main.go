@@ -237,22 +237,21 @@ func liveCommand(args []string) error {
 }
 
 func attachCallbacks(client *elandview.Client, model *tui.Model, state *viewState) {
-	ctx := context.Background()
-	model.Analyse = func(key string) []tui.AnalysisLine {
+	model.Analyse = func(ctx context.Context, key string) []tui.AnalysisLine {
 		lines, err := client.Analysis(ctx, key, state.issue(key))
 		if err != nil {
 			return []tui.AnalysisLine{{Text: "analysis unavailable (eland): " + err.Error(), Adverse: true}}
 		}
 		return lines
 	}
-	model.GraphFor = func(key string, width int, now time.Time) []tui.AnalysisLine {
+	model.GraphFor = func(ctx context.Context, key string, width int, now time.Time) []tui.AnalysisLine {
 		lines, err := client.Graph(ctx, key, state.issue(key), width)
 		if err != nil {
 			return []tui.AnalysisLine{{Text: "graph unavailable (eland): " + err.Error(), Adverse: true}}
 		}
 		return lines
 	}
-	model.MCPFor = func(key, step string) []string {
+	model.MCPFor = func(ctx context.Context, key, step string) []string {
 		servers, err := client.MCPServers(ctx, key, state.issue(key), step)
 		if err != nil {
 			return nil
@@ -275,6 +274,11 @@ func printOneFrame(client *elandview.Client, noColour bool) error {
 		model.Questions = payload.Questions
 		if len(payload.Rows) > 0 {
 			key := payload.Rows[0].Key
+			analysis, analysisErr := client.Analysis(context.Background(), key, state.issue(key))
+			if analysisErr != nil {
+				analysis = []tui.AnalysisLine{{Text: "analysis unavailable (eland): " + analysisErr.Error(), Adverse: true}}
+			}
+			model.SetAnalysis(key, analysis)
 			record, recordErr := client.Record(context.Background(), key, state.issue(key))
 			if recordErr == nil {
 				model.Records = record
@@ -368,28 +372,28 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool) err
 		state.update(payload)
 		return payload.Rows, readAt, ""
 	}
-	details := func(key string) tui.Record {
+	details := func(ctx context.Context, key string) tui.Record {
 		record, err := client.Record(ctx, key, state.issue(key))
 		if err != nil {
 			return tui.Record{Whole: []string{"record unavailable (eland): " + err.Error()}}
 		}
 		return record
 	}
-	logs := func(key, collection string) []string {
+	logs := func(ctx context.Context, key, collection string) []string {
 		lines, err := client.Log(ctx, key, state.issue(key), collection)
 		if err != nil {
 			return []string{"log unavailable (eland): " + err.Error()}
 		}
 		return lines
 	}
-	stats := func(key, instance string) tui.HistoryStat {
+	stats := func(ctx context.Context, key, instance string) tui.HistoryStat {
 		stat, err := client.HistoryStat(ctx, key, state.issue(key), instance)
 		if err != nil {
 			return tui.HistoryStat{Err: err.Error()}
 		}
 		return stat
 	}
-	journal := func(key, instance, callID string) []string {
+	journal := func(ctx context.Context, key, instance, callID string) []string {
 		lines, err := client.JournalEntry(ctx, key, state.issue(key), instance, callID)
 		if err != nil {
 			return []string{"journal unavailable (eland): " + err.Error()}

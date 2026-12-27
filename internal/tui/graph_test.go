@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -17,17 +18,28 @@ import (
 // the job list holds the cursor, and the graphic is shown only there too.
 func TestJobListKeysSwitchRightColumnTextAndGraphic(t *testing.T) {
 	model := jobModel()
-	model.Analyse = func(string) []AnalysisLine {
+	calls := 0
+	model.Analyse = func(context.Context, string) []AnalysisLine {
+		calls++
 		return []AnalysisLine{{Text: "PROGRESS TEXT"}}
 	}
-	calls := 0
-	model.GraphFor = func(key string, width int, now time.Time) []AnalysisLine {
+	model.GraphFor = func(ctx context.Context, key string, width int, now time.Time) []AnalysisLine {
 		calls++
 		return []AnalysisLine{
 			{Text: "ROUTE GRAPH  🟩 current · 🟦 visited · ⬜ future"},
 			{Text: "🟩 " + key + " → agent-disposition, agent-pr-reviewer"},
 		}
 	}
+	model.SetAnalysis("job-1", []AnalysisLine{{Text: "PROGRESS TEXT"}})
+	_, _, right := columnWidths(160)
+	graphWidth := right - 1
+	if graphWidth < 1 {
+		graphWidth = 1
+	}
+	model.SetGraph("job-1", graphWidth, []AnalysisLine{
+		{Text: "ROUTE GRAPH  🟩 current · 🟦 visited · ⬜ future"},
+		{Text: "🟩 job-1 → agent-disposition, agent-pr-reviewer"},
+	})
 	render := func() string {
 		return model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false)
 	}
@@ -51,6 +63,9 @@ func TestJobListKeysSwitchRightColumnTextAndGraphic(t *testing.T) {
 	if strings.Contains(out, "PROGRESS TEXT") {
 		t.Fatal("graphic mode still shows the progress text")
 	}
+	if calls != 0 {
+		t.Fatalf("Render called a reader %d times; rendering must only draw cached state", calls)
+	}
 
 	// Moving to another pane puts the selection details back and ignores g/t.
 	model.key("tab")
@@ -71,17 +86,22 @@ func TestJobListKeysSwitchRightColumnTextAndGraphic(t *testing.T) {
 		t.Fatal("text mode did not restore the progress text")
 	}
 
-	// A second job recomputes the graphic for the new selection.
+	// A second job shows its own cached graphic once the runner supplies it;
+	// Render itself never calls GraphFor.
 	model.Rows = append(model.Rows, Row{Key: "job-2", Verdict: "working", Idle: "2s", Step: "implemented-1"})
 	model.key("graphic")
 	render()
 	model.key("down")
+	model.SetGraph("job-2", graphWidth, []AnalysisLine{{Text: "🟩 job-2 → agent-disposition"}})
 	out = render()
 	if !strings.Contains(out, "🟩 job-2") {
 		t.Fatalf("the graphic did not follow the selected job:\n%s", out)
 	}
-	if calls < 2 {
-		t.Fatalf("GraphFor calls = %d, want one per selected job", calls)
+	if strings.Contains(out, "🟩 job-1") {
+		t.Fatalf("the previous job's graphic was shown against job-2:\n%s", out)
+	}
+	if calls != 0 {
+		t.Fatalf("Render called a reader %d times; rendering must only draw cached state", calls)
 	}
 }
 
@@ -97,35 +117,43 @@ func TestGraphicModeWithoutReaderStatesTheAbsence(t *testing.T) {
 	}
 }
 
-// The route graphic is recomputed with the frame's clock on each second even
-// when the registry read has not changed, so an active visit's wall time ticks.
-func TestGraphicModeRedrawsActiveWallTimeOnEachSecond(t *testing.T) {
+// The route graphic is cached state, not a read per frame: a clock tick draws
+// the same cached graphic, and the runner replaces it only when a fresh read
+// lands off the event loop.
+func TestGraphicModeDoesNotCallReaderOnRedraws(t *testing.T) {
 	model := jobModel()
 	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	calls := 0
-	model.GraphFor = func(key string, width int, now time.Time) []AnalysisLine {
+	model.GraphFor = func(ctx context.Context, key string, width int, now time.Time) []AnalysisLine {
 		calls++
-		return []AnalysisLine{
-			{Text: "ROUTE GRAPH"},
-			{Text: "🟩 agent-planning x 1. " + formatTestElapsed(now.Sub(base)) + " / " + formatTestElapsed(now.Sub(base))},
-		}
+		return []AnalysisLine{{Text: "unexpected reader call"}}
 	}
 	model.Graphic = true
+	model.SetGraph("job-1", 1, []AnalysisLine{
+		{Text: "ROUTE GRAPH"},
+		{Text: "🟩 agent-planning x 1. 0s / 0s"},
+	})
 	first := model.Render(160, 30, sampleStats(), &hostSampler{}, base, false)
 	if !strings.Contains(first, "agent-planning x 1. 0s / 0s") {
-		t.Fatalf("first graphic frame lacks the zero elapsed time:\n%s", first)
+		t.Fatalf("first graphic frame lacks the cached graphic:\n%s", first)
 	}
 	second := model.Render(160, 30, sampleStats(), &hostSampler{}, base.Add(time.Second), false)
-	if !strings.Contains(second, "agent-planning x 1. 1s / 1s") {
-		t.Fatalf("second graphic frame did not tick to 1s:\n%s", second)
+	if !strings.Contains(second, "agent-planning x 1. 0s / 0s") {
+		t.Fatalf("the clock tick lost the cached graphic:\n%s", second)
 	}
-	if calls != 2 {
-		t.Fatalf("GraphFor calls = %d, want 2 redraws with distinct clocks", calls)
+	if calls != 0 {
+		t.Fatalf("GraphFor calls = %d, want Render to stay off the network", calls)
 	}
-	// Another frame inside the same second reuses the cached graphic.
-	_ = model.Render(160, 30, sampleStats(), &hostSampler{}, base.Add(time.Second+200*time.Millisecond), false)
-	if calls != 2 {
-		t.Fatalf("GraphFor calls = %d, want the same-second frame cached", calls)
+	model.SetGraph("job-1", 1, []AnalysisLine{
+		{Text: "ROUTE GRAPH"},
+		{Text: "🟩 agent-planning x 1. 1s / 1s"},
+	})
+	third := model.Render(160, 30, sampleStats(), &hostSampler{}, base.Add(2*time.Second), false)
+	if !strings.Contains(third, "agent-planning x 1. 1s / 1s") {
+		t.Fatalf("the updated graphic was not drawn:\n%s", third)
+	}
+	if calls != 0 {
+		t.Fatalf("GraphFor calls = %d, want Render to stay off the network", calls)
 	}
 }
 

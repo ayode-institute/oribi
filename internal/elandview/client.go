@@ -28,6 +28,11 @@ const SupportedContractVersion = "1"
 type Client struct {
 	mcp *elandmcp.Client
 
+	// schemaMu serialises the first schema fetch: concurrent selection reads
+	// that arrive before the contract is loaded wait for that one call instead
+	// of each issuing view_schemas.
+	schemaMu sync.Mutex
+
 	mu      sync.Mutex
 	schemas map[string]map[string]any
 	version string
@@ -46,6 +51,8 @@ func (c *Client) Endpoint() string { return c.mcp.Endpoint() }
 // EnsureSchemas fetches Eland's view schema contract and remembers it. It is
 // idempotent and safe to retry after Eland starts or recovers.
 func (c *Client) EnsureSchemas(ctx context.Context) error {
+	c.schemaMu.Lock()
+	defer c.schemaMu.Unlock()
 	c.mu.Lock()
 	ready := len(c.schemas) > 0
 	c.mu.Unlock()

@@ -805,10 +805,13 @@ cursor is.
 
 With the job list's cursor on a **job**, the selection details show a **progress
 analysis** of that job, read from its run record. No key is needed: the analysis
-is recomputed whenever the cursor lands on a job and the records have been read
-again. It is shown **only while the job list holds the cursor**; moving to the
-records, logs or selection panes puts the selection details back, and returning
-to the job list brings it back:
+is read off the event loop when the cursor lands on a job and the registry is
+read again, and a frame draws only the cached result — it never waits for the
+read. While a read for the selected job is outstanding the column states
+`Reading progress analysis…`; an analysis for another job is never shown against
+the selected one. It is shown **only while the job list holds the cursor**;
+moving to the records, logs or selection panes puts the selection details back,
+and returning to the job list brings it back:
 
 ```
 PROGRESS ANALYSIS
@@ -883,7 +886,9 @@ included: a disposition that was refused still spent a visit.
 
 A selected **history row** names the step it records, and the details column adds
 the MCP servers that step declared (`MCP SERVERS`, or `none declared`), read from
-the route that planned it — the same list the step launches.
+the route that planned it — the same list the step launches. The list is read off
+the event loop and cached for the selection; while it is outstanding the section
+says `Reading MCP servers…`.
 
 It states only what the record holds — nothing is inferred. **Adverse lines are
 red**: a step that stopped and the reason it gives, a block and its findings, and
@@ -904,8 +909,12 @@ known, the current (most recent) visit's elapsed time over the cumulative wall
 time of all visits to states that agent owns (for example
 `🟦 agent-triage x 1. 2h 3m 12s / 2h 3m 12s`, or
 `🟩 agent-disposition x 5. 1m 3s / 25m 2s`). For an actively running visit the
-current time is its live elapsed time and both values advance on each redraw
-(the total includes the active visit's elapsed time). The workflow record
+current time is its live elapsed time at the graph read and the total includes
+the active visit's elapsed time; the graph is read off the event loop when the
+cursor lands on a job, when `g` selects graphic mode, when the column width
+changes, and when the registry is read again, so a frame draws the cached graph
+without calling Eland. While that read is outstanding the column says
+`reading route graph…`. The workflow record
 supplies the active visit's start, and a missing or unparsable start or a
 `@state` row without `durationMs` is reported as unavailable with its reason
 rather than shown as zero. An agent with no visits in this run shows `x 0` and
@@ -1175,17 +1184,24 @@ keeps its previous value until a real interval has passed.
 | `y` / `n` | confirm or cancel the removal prompt |
 | `q` | quit |
 
-Navigation never waits for the registry. Both reads run off the event loop: the
-periodic refresh on its own goroutine, and the selected job's record on another,
-so an arrow key moves the cursor immediately even while a read is outstanding. The
-pane is never cleared for a read. Whatever is on screen stays until the new record
-lands, because a pane that empties for several seconds is more distracting than
-text a moment old. While a read is outstanding the heading marks it `· reading…`,
-and when the text still belongs to another job the heading names that job too
+Navigation never waits for Eland. The periodic refresh runs on its own goroutine,
+and every selection read — record, log, history metrics, journal, progress
+analysis, route graph and MCP servers — runs off the event loop through a
+per-resource coalescer: a cursor move restarts a short debounce, cancels the
+superseded in-flight read, and asks only for the row the cursor settles on, so
+holding an arrow key does not queue one request per crossed row. Results carry
+the generation of their request and a superseded result is discarded without
+being applied. The pane is never cleared for a read: whatever is on screen stays
+until the new record lands, because a pane that empties for several seconds is
+more distracting than text a moment old. While a read is outstanding the heading
+marks it `· reading…`, and when the text still belongs to another job the heading
+names that job too
 (`SELECTED DETAILS · blesbok-00000002 · reading…`) rather than attributing it to the
-wrong one. Moving to a job already read paints its own last record at once and
-refreshes behind the cursor; only a pane that has never held anything says
-`reading…`, which is startup.
+wrong one. Reads are cached per selection: returning to a job read within the
+last five seconds paints its own record and derived data immediately with no
+Eland request at all; a stale cache entry paints at once and refreshes behind the
+cursor. Only a pane that has never held anything says `reading…`, which is
+startup.
 
 Exactly one pane shows the cursor — the inverse line — and it is the one with
 focus. `Tab` moves it rather than adding a second, so the highlight always marks
