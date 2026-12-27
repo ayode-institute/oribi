@@ -462,7 +462,80 @@ func scanLive(root *registry.Root) (render.Live, map[string]*registry.Leaf, erro
 		matched[entry.Issue] = true
 	}
 	attachCurrentAttempts(document.Instances, leaves)
+	attachControls(document.Instances, leaves)
 	return document, leaves, nil
+}
+
+// attachControls reads each instance's newest Sassaby @control row. The flat
+// audit log is not read: @control is the authoritative current control state.
+func attachControls(instances []render.Instance, leaves map[string]*registry.Leaf) {
+	for index := range instances {
+		instance := &instances[index]
+		leaf := leaves[instance.Key]
+		if leaf == nil {
+			continue
+		}
+		name := controlInstance(*instance)
+		if name == "" {
+			continue
+		}
+		control, err := leaf.LatestControl(name)
+		if err != nil {
+			instance.ControlError = err.Error()
+			continue
+		}
+		instance.Control = control
+	}
+}
+
+// controlInstance names the instance whose @control row describes this row:
+// the liveness instance first, then the supervisor's process instance, then
+// the workflow record's instance.
+func controlInstance(instance render.Instance) string {
+	if instance.Instance != "" {
+		return instance.Instance
+	}
+	if instance.Process != nil && instance.Process.Instance != "" {
+		return instance.Process.Instance
+	}
+	if instance.Workflow != nil {
+		return instance.Workflow.Instance
+	}
+	return ""
+}
+
+// controlStateOf is the current Sassaby @control state, or "" when the leaf has
+// no row for this instance.
+func controlStateOf(instance render.Instance) string {
+	if instance.Control == nil {
+		return ""
+	}
+	return string(instance.Control.State)
+}
+
+// controlStateText returns the full description for an active control state
+// when it describes the running execution. Queued, suspended, terminal and
+// dead route states keep their own state phrase.
+func controlStateText(instance render.Instance) string {
+	status := workflowStatusOf(instance)
+	if status == "" {
+		status = queueStatusOf(instance)
+	}
+	switch status {
+	case "running":
+		if instance.Verdict == "dead" || instance.Verdict == "failed" {
+			return ""
+		}
+	case "":
+		switch instance.Verdict {
+		case "", "working", "stalled":
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
+	return render.ControlPhrase(controlStateOf(instance))
 }
 
 // workflowBucketInstance renders one leaf enumerated from a suspended or
@@ -981,6 +1054,7 @@ func (s liveState) rowsOf() []tui.Row {
 			Workflow:         workflowText(instance),
 			WorkflowStatus:   workflowStatusOf(instance),
 			SuspensionReason: instanceSuspensionReason(instance),
+			ControlState:     controlStateOf(instance),
 			StateKind:        stateKindOf(instance),
 			Kind:             queueKindOf(instance),
 			QueueStatus:      queueStatusOf(instance),
@@ -1801,9 +1875,16 @@ func gatewayRecord(instance render.Instance) []string {
 	if status == "" {
 		status = queueStatusOf(instance)
 	}
-	line := "state     " + render.StateText(status, queueKindOf(instance), stateKindOf(instance),
+	stateText := render.StateText(status, queueKindOf(instance), stateKindOf(instance),
 		instanceSuspensionReason(instance), instance.Verdict, outcomeOf(instance))
+	if control := controlStateText(instance); control != "" {
+		stateText = control
+	}
+	line := "state     " + stateText
 	lines := []string{line}
+	if instance.ControlError != "" {
+		lines = append(lines, "control   refused: "+instance.ControlError)
+	}
 	if instance.State != "" || instance.Idle != "" {
 		lines = append(lines, "state     "+valueOr(instance.State)+" · idle "+valueOr(instance.Idle))
 	}

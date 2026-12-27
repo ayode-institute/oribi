@@ -1437,6 +1437,17 @@ func TestWorkflowLetterPrecedence(t *testing.T) {
 		{Row{QueueStatus: "suspended", Kind: "author"}, "s"},
 		{Row{WorkflowStatus: "terminal", Outcome: "delivered"}, "t"},
 		{Row{WorkflowStatus: "terminal", Outcome: "superseded"}, "t"},
+		{Row{WorkflowStatus: "running", Verdict: "working", ControlState: "pause-requested"}, "pr"},
+		{Row{WorkflowStatus: "running", Verdict: "working", ControlState: "pause-effective"}, "p"},
+		{Row{WorkflowStatus: "running", Verdict: "stalled", ControlState: "pause-effective"}, "p"},
+		{Row{WorkflowStatus: "running", Verdict: "working", ControlState: "resume-requested"}, "rr"},
+		{Row{WorkflowStatus: "running", Verdict: "working", ControlState: "running", StateKind: "work"}, "x"},
+		{Row{Verdict: "working", ControlState: "pause-requested"}, "pr"},
+		{Row{Verdict: "working", ControlState: "pause-effective"}, "p"},
+		{Row{Verdict: "working", ControlState: "resume-requested"}, "rr"},
+		{Row{WorkflowStatus: "suspended", SuspensionReason: "question", ControlState: "pause-effective"}, "sq"},
+		{Row{WorkflowStatus: "terminal", Outcome: "delivered", ControlState: "pause-effective"}, "t"},
+		{Row{WorkflowStatus: "running", Verdict: "dead", ControlState: "pause-effective"}, "?"},
 		{Row{WorkflowStatus: "running", Verdict: "working", Kind: "author"}, "r"},
 		{Row{WorkflowStatus: "running", Verdict: "working", StateKind: "holding"}, "h"},
 		{Row{WorkflowStatus: "running", Verdict: "working", StateKind: "work"}, "x"},
@@ -1456,6 +1467,29 @@ func TestWorkflowLetterPrecedence(t *testing.T) {
 		if got, _ := workflowLetter(tc.row); got != tc.want {
 			t.Fatalf("workflowLetter(%+v) = %q, want %q", tc.row, got, tc.want)
 		}
+	}
+}
+
+// Active Sassaby @control states use the pause/resume codes in the warning
+// tone, while running or an absent row keeps the ordinary execution code.
+func TestControlLetterCodesAndTone(t *testing.T) {
+	for state, code := range map[string]string{
+		"pause-requested":  "pr",
+		"pause-effective":  "p",
+		"resume-requested": "rr",
+	} {
+		letter, tone := workflowLetter(Row{WorkflowStatus: "running", Verdict: "working", StateKind: "work", ControlState: state})
+		if letter != code || tone != yellowStyle {
+			t.Fatalf("workflowLetter(control=%s) = %q/%q, want %q/%q", state, letter, tone, code, yellowStyle)
+		}
+		author, _ := workflowLetter(Row{WorkflowStatus: "running", Verdict: "working", Kind: "author", ControlState: state})
+		if author != code {
+			t.Fatalf("authoring control=%s letter = %q, want %q", state, author, code)
+		}
+	}
+	letter, tone := workflowLetter(Row{WorkflowStatus: "running", Verdict: "working", StateKind: "work", ControlState: "running"})
+	if letter != "x" || tone == yellowStyle {
+		t.Fatalf("running control letter = %q/%q, want x without the warning tone", letter, tone)
 	}
 }
 

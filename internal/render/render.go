@@ -83,6 +83,11 @@ type Instance struct {
 	WorkflowSource string `json:"workflowSource,omitempty"`
 	// WorkflowError is a workflow snapshot that exists but cannot be read.
 	WorkflowError string `json:"workflowError,omitempty"`
+	// Control is the newest Sassaby @control row for the current instance. It is
+	// authoritative for the pause/resume control state.
+	Control *records.Control `json:"control,omitempty"`
+	// ControlError is a @control collection that exists but cannot be read.
+	ControlError string `json:"controlError,omitempty"`
 }
 
 // Process is what the process table says about one instance.
@@ -346,6 +351,38 @@ func StateText(status, kind, stateKind, suspensionReason, verdict, outcome strin
 		return "terminal"
 	default:
 		return "unknown"
+	}
+}
+
+// ControlCode is the compact ST cell for an active pause/resume control state:
+// pr for pause-requested, p for paused (pause-effective) and rr for
+// resume-requested. The running state and an absent row return "", leaving the
+// route's ordinary code unchanged.
+func ControlCode(state string) string {
+	switch state {
+	case string(records.ControlStatePauseRequested):
+		return "pr"
+	case string(records.ControlStatePauseEffective):
+		return "p"
+	case string(records.ControlStateResumeRequested):
+		return "rr"
+	default:
+		return ""
+	}
+}
+
+// ControlPhrase is the full human description shown on the selected record's
+// state line for an active control state.
+func ControlPhrase(state string) string {
+	switch state {
+	case string(records.ControlStatePauseRequested):
+		return "pause requested"
+	case string(records.ControlStatePauseEffective):
+		return "paused"
+	case string(records.ControlStateResumeRequested):
+		return "resume requested"
+	default:
+		return ""
 	}
 }
 

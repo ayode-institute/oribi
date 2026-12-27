@@ -15,6 +15,27 @@ import (
 	"github.com/ayode-institute/oribi/internal/records"
 )
 
+func TestControlCodesAndPhrases(t *testing.T) {
+	for state, want := range map[string]struct {
+		code   string
+		phrase string
+	}{
+		"pause-requested":  {"pr", "pause requested"},
+		"pause-effective":  {"p", "paused"},
+		"resume-requested": {"rr", "resume requested"},
+		"running":          {"", ""},
+		"":                 {"", ""},
+		"unknown":          {"", ""},
+	} {
+		if got := ControlCode(state); got != want.code {
+			t.Errorf("ControlCode(%q) = %q, want %q", state, got, want.code)
+		}
+		if got := ControlPhrase(state); got != want.phrase {
+			t.Errorf("ControlPhrase(%q) = %q, want %q", state, got, want.phrase)
+		}
+	}
+}
+
 // TestWriteInterventionsCitesTheNewestHelp pins that a bounded row list still
 // cites the newest help row over the whole collection, and that lifecycle action
 // rows are displayed without being called help attempts.
