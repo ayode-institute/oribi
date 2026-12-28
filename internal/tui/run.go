@@ -51,7 +51,7 @@ type Questions func() []Question
 // pane; a nil callback leaves that pane empty.
 type QuestionHistory func() []Question
 
-// Models reads the models currently in use for the Models view.
+// Models reads the models currently in use for the Agents view.
 type Models func() ([]ModelUsage, error)
 
 // Journal reads the raw journal entry for one tool call: the arguments the
@@ -79,10 +79,8 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		return fmt.Errorf("enter terminal raw mode: %w", err)
 	}
 	defer func() { _ = term.Restore(int(os.Stdin.Fd()), previous) }()
-	// Enable xterm modifyOtherKeys so Ctrl-M is reported distinctly from Enter,
-	// while Ctrl-W/E/L keep their control-key names. Restore it on exit.
-	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[>4;2m")
-	defer fmt.Print("\x1b[>4;0m\x1b[?1007l\x1b[?25h\x1b[?1049l")
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1007h")
+	defer fmt.Print("\x1b[?1007l\x1b[?25h\x1b[?1049l")
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM, syscall.SIGWINCH)
@@ -450,7 +448,7 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E, Ctrl-L and Ctrl-M switch the top-level tabs from anywhere
+	// Ctrl-W, Ctrl-E, Ctrl-L and Ctrl-A switch the top-level tabs from anywhere
 	// outside a modal editor, including from a body pane or the tab layer itself.
 	switch pressed {
 	case "ctrl-w":
@@ -468,7 +466,7 @@ func (m *Model) key(pressed string) bool {
 			m.setActiveTab(2)
 		}
 		return true
-	case "ctrl-m":
+	case "ctrl-a":
 		if m.activeTabIndex() != 3 {
 			m.setActiveTab(3)
 		}
@@ -828,28 +826,6 @@ func readKeys(input io.Reader, output chan<- string) {
 	readKeysWithText(input, output, nil)
 }
 
-// modifiedControlKey converts a modified terminal key report into the control
-// key name the handler uses. Only Ctrl (modifier 5) bindings are recognized.
-func modifiedControlKey(code, modifier int) string {
-	if modifier != 5 {
-		return ""
-	}
-	switch code {
-	case 109, 77, 13: // m / M / carriage return; the CR path is Ctrl-M only when
-		// the terminal disambiguates it from Enter via modifyOtherKeys or CSI-u.
-		return "ctrl-m"
-	case 119, 87:
-		return "ctrl-w"
-	case 101, 69:
-		return "ctrl-e"
-	case 108, 76:
-		return "ctrl-l"
-	case 99, 67:
-		return "quit"
-	}
-	return ""
-}
-
 // readKeysWithText is readKeys with an optional text mode. While text mode is
 // set every printable rune is delivered as text, so an answer can contain the
 // letters that are otherwise bindings. Enter, Backspace, Escape and Ctrl+C keep
@@ -862,7 +838,6 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 	var pending rune
 	hasPending := false
 	var mouseSequence strings.Builder
-	var keySequence strings.Builder
 	mouseBytes, mouseButton := 0, 0
 	wheel := func(button int) {
 		if button < 64 {
@@ -919,10 +894,6 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				output <- "back-tab"
 			case '1':
 				state = 5
-			case '2':
-				state = 9
-				keySequence.Reset()
-				keySequence.WriteRune('2')
 			case '5':
 				state = 3
 			case '4':
@@ -938,74 +909,18 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				mouseButton = 0
 			}
 			continue
-		case 3, 4, 6: // saw ESC [ 5 / 6 / 4
+		case 3, 4, 5, 6: // saw ESC [ 1 / 5 / 4 / 6
 			if character == '~' {
 				switch state {
 				case 3:
 					output <- "page-up"
 				case 4:
 					output <- "page-down"
+				case 5:
+					output <- "home"
 				case 6:
 					output <- "end"
 				}
-			}
-			state = 0
-			continue
-		case 5: // saw ESC [ 1
-			if character == '~' {
-				output <- "home"
-				state = 0
-				continue
-			}
-			if character == ';' || (character >= '0' && character <= '9') {
-				keySequence.Reset()
-				keySequence.WriteRune('1')
-				keySequence.WriteRune(character)
-				state = 10
-				continue
-			}
-			state = 0
-			continue
-		case 9: // saw ESC [ 2, the xterm modifyOtherKeys form 27;mod;code~
-			if character == '~' {
-				parts := strings.Split(keySequence.String(), ";")
-				if len(parts) == 3 && parts[0] == "27" {
-					if modifier, modErr := strconv.Atoi(parts[1]); modErr == nil {
-						if code, codeErr := strconv.Atoi(parts[2]); codeErr == nil {
-							if key := modifiedControlKey(code, modifier); key != "" {
-								output <- key
-							}
-						}
-					}
-				}
-				state = 0
-				continue
-			}
-			if character == ';' || (character >= '0' && character <= '9') {
-				keySequence.WriteRune(character)
-				continue
-			}
-			state = 0
-			continue
-		case 10: // saw ESC [ 1..., the CSI-u form code;modu
-			if character == 'u' {
-				parts := strings.Split(keySequence.String(), ";")
-				if len(parts) >= 2 {
-					modifierField := strings.Split(parts[1], ":")[0]
-					if modifier, modErr := strconv.Atoi(modifierField); modErr == nil {
-						if code, codeErr := strconv.Atoi(parts[0]); codeErr == nil {
-							if key := modifiedControlKey(code, modifier); key != "" {
-								output <- key
-							}
-						}
-					}
-				}
-				state = 0
-				continue
-			}
-			if character == ';' || character == ':' || (character >= '0' && character <= '9') {
-				keySequence.WriteRune(character)
-				continue
 			}
 			state = 0
 			continue
@@ -1086,6 +1001,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "text"
 		case 'g', 'G':
 			output <- "graphic"
+		case 0x01: // Ctrl-A
+			output <- "ctrl-a"
 		case 0x17: // Ctrl-W
 			output <- "ctrl-w"
 		case 0x05: // Ctrl-E

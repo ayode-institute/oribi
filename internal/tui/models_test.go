@@ -44,30 +44,30 @@ func modelUsageModel() *Model {
 	return model
 }
 
-func TestModelsViewCtrlMShowsAlphabeticalModelsAndFields(t *testing.T) {
+func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	model := modelUsageModel()
-	model.key("ctrl-m")
+	model.key("ctrl-a")
 	if !model.ModelsOpen || model.Focus != FocusModels {
-		t.Fatalf("ctrl-m: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
+		t.Fatalf("ctrl-a: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
 	}
 	if model.activeTabIndex() != 3 {
-		t.Fatalf("active tab = %d, want Models", model.activeTabIndex())
+		t.Fatalf("active tab = %d, want Agents", model.activeTabIndex())
 	}
 	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mM\x1b[24models") {
-		t.Fatalf("tab row = %q, want underlined Models accelerator", coloured[HeaderBandRows-2])
+	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mA\x1b[24mgents") {
+		t.Fatalf("tab row = %q, want underlined Agents accelerator", coloured[HeaderBandRows-2])
 	}
 	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "PROVIDER") || !strings.Contains(coloured[HeaderBandRows-1], titleBarStyle) {
 		t.Fatalf("title bar = %q, want styled column headings", coloured[HeaderBandRows-1])
 	}
-	if !strings.Contains(model.hintBar(), "models · 2 in use") {
-		t.Fatalf("models hint = %q, want count", model.hintBar())
+	if !strings.Contains(model.hintBar(), "agents · 2 in use") {
+		t.Fatalf("agents hint = %q, want count", model.hintBar())
 	}
 
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	for _, row := range plain {
 		if strings.Contains(row, "\x1b[") {
-			t.Fatalf("plain Models frame carries an escape: %q", row)
+			t.Fatalf("plain Agents frame carries an escape: %q", row)
 		}
 	}
 	headings := plain[HeaderBandRows-1]
@@ -112,20 +112,20 @@ func TestModelsViewCtrlMShowsAlphabeticalModelsAndFields(t *testing.T) {
 
 func TestModelsViewFocusNavigationAndSwitch(t *testing.T) {
 	model := modelUsageModel()
-	model.key("ctrl-m")
+	model.key("ctrl-a")
 	if !model.ModelsOpen || model.Focus != FocusModels {
-		t.Fatalf("ctrl-m: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
+		t.Fatalf("ctrl-a: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
 	}
 	model.key("tab")
 	if model.Focus != FocusTabs {
-		t.Fatalf("Tab from Models moved to focus %d, want tabs", model.Focus)
+		t.Fatalf("Tab from Agents moved to focus %d, want tabs", model.Focus)
 	}
-	if !strings.Contains(model.hintBar(), "Tab→models") {
+	if !strings.Contains(model.hintBar(), "Tab→agents") {
 		t.Fatalf("tab-layer hint = %q", model.hintBar())
 	}
 	model.key("back-tab")
 	if model.Focus != FocusModels {
-		t.Fatalf("Shift-Tab from tabs moved to focus %d, want Models", model.Focus)
+		t.Fatalf("Shift-Tab from tabs moved to focus %d, want Agents", model.Focus)
 	}
 	model.key("down")
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -144,15 +144,15 @@ func TestModelsViewFocusNavigationAndSwitch(t *testing.T) {
 	if !model.LeasesOpen || model.ModelsOpen {
 		t.Fatalf("ctrl-l: LeasesOpen=%t ModelsOpen=%t", model.LeasesOpen, model.ModelsOpen)
 	}
-	model.key("ctrl-m")
+	model.key("ctrl-a")
 	if !model.ModelsOpen || model.LeasesOpen {
-		t.Fatalf("ctrl-m from Leases: ModelsOpen=%t LeasesOpen=%t", model.ModelsOpen, model.LeasesOpen)
+		t.Fatalf("ctrl-a from Leases: ModelsOpen=%t LeasesOpen=%t", model.ModelsOpen, model.LeasesOpen)
 	}
 	model.key("escape")
 	if model.ModelsOpen || model.Focus != FocusJobs {
 		t.Fatalf("esc: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
 	}
-	model.key("ctrl-m")
+	model.key("ctrl-a")
 	model.key("ctrl-w")
 	if model.ModelsOpen || model.Focus != FocusJobs {
 		t.Fatalf("ctrl-w: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
@@ -161,17 +161,17 @@ func TestModelsViewFocusNavigationAndSwitch(t *testing.T) {
 
 func TestModelsViewKeepsRowsOnRefreshFailureAndShowsUnknownUsage(t *testing.T) {
 	model := modelUsageModel()
-	model.key("ctrl-m")
+	model.key("ctrl-a")
 	model.applyModels(nil, "eland unavailable")
 	if !strings.Contains(model.hintBar(), "eland unavailable") || len(model.Models) != 2 {
 		t.Fatalf("failed refresh lost rows or error: rows=%d hint=%q", len(model.Models), model.hintBar())
 	}
-	if !strings.Contains(model.hintBar(), "models · 2 in use · refresh failed: eland unavailable") {
+	if !strings.Contains(model.hintBar(), "agents · 2 in use · refresh failed: eland unavailable") {
 		t.Fatalf("stale hint = %q", model.hintBar())
 	}
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	if !strings.Contains(plain[HeaderBandRows], "GPT-6 Luna") {
-		t.Fatalf("stale Models frame = %q, want previous rows", plain[HeaderBandRows])
+		t.Fatalf("stale Agents frame = %q, want previous rows", plain[HeaderBandRows])
 	}
 
 	unknown := ModelUsage{Provider: "Vercel", Creator: "OpenAI", Model: "Unknown Model", Effort: "High", Instances: 1, UsageKnown: false}

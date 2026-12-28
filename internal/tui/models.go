@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// openModels switches the body to the Models view.
+// openModels switches the body to the Agents view.
 func (m *Model) openModels() {
 	m.ModelsOpen = true
 	m.clampModelSelection(len(m.orderedModels()))
@@ -23,8 +23,8 @@ func (m *Model) openModels() {
 	m.ensureModelVisible()
 }
 
-// closeModels leaves the Models view and returns the cursor to the board when
-// it was inside the Models list.
+// closeModels leaves the Agents view and returns the cursor to the board when
+// it was inside the Agents list.
 func (m *Model) closeModels() {
 	m.ModelsOpen = false
 	if m.Focus == FocusModels {
@@ -111,7 +111,7 @@ func (m *Model) ensureModelVisible() {
 	m.clampModelSelection(count)
 }
 
-// modelsKey handles keys while the Models view owns the body.
+// modelsKey handles keys while the Agents view owns the body.
 func (m *Model) modelsKey(pressed string) bool {
 	switch pressed {
 	case "quit":
@@ -170,7 +170,7 @@ func (m *Model) setModelEdge(last bool) {
 }
 
 func (m *Model) modelHintBar() string {
-	status := fmt.Sprintf("models · %d in use", len(m.orderedModels()))
+	status := fmt.Sprintf("agents · %d in use", len(m.orderedModels()))
 	if m.ModelsPending {
 		status += " · reading…"
 	}
@@ -181,7 +181,7 @@ func (m *Model) modelHintBar() string {
 }
 
 // modelColumnWidths returns the fixed column widths and the flexible model
-// column for one Models row.
+// column for one Agents row.
 func modelColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost int) {
 	provider, creator, effort = 10, 10, 7
 	inCost, outCost, cachedCost = 12, 12, 13
@@ -221,7 +221,7 @@ func modelColumns(width int, provider, creator, model, effort, inCost, outCost, 
 		line(cost, costWidth)
 }
 
-// modelColumnHeadings renders the Models column headings for the title bar.
+// modelColumnHeadings renders the Agents column headings for the title bar.
 func modelColumnHeadings(width int) string {
 	return modelColumns(width,
 		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
@@ -272,7 +272,7 @@ func modelRowLine(row ModelUsage, width int) string {
 		calls, cost)
 }
 
-// modelsBody renders the full-body Models view: one selectable column row per
+// modelsBody renders the full-body Agents view: one selectable column row per
 // model, alphabetically, with the column headings in the title bar above.
 func (m *Model) modelsBody(width, rows int, colour bool) []string {
 	if rows < 1 {
@@ -282,11 +282,11 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 	m.clampModelSelection(len(models))
 	m.modelListRows = rows
 	if len(models) == 0 {
-		message := "no models currently in use"
+		message := "no agents currently in use"
 		if m.ModelsPending {
 			message = "reading models…"
 		} else if m.ModelsErr != "" {
-			message = "models unavailable: " + m.ModelsErr
+			message = "agents unavailable: " + m.ModelsErr
 		}
 		lines := []string{line(message, width)}
 		for len(lines) < rows {
