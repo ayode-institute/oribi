@@ -12,7 +12,7 @@
 // filesystem gauges on the right; row 5 carries the process history beside the
 // disk gauge; row 6 the load history beside the disk history; row 7 the
 // byte-rate band, a fourth configured filesystem gauge and the live tally; row
-// 8 the Workflows/Escalations/Leases/Models tab layer; row 9 the pane headings beside
+// 8 the Workflows/Escalations/Leases/Agents tab layer; row 9 the pane headings beside
 // SELECTED DETAILS and SELECTION DETAILS. The last row is the control legend.
 // Host metrics are host-local, so they stay live when the registry is stale or
 // unreadable.
@@ -522,7 +522,7 @@ type Model struct {
 	leaseListRows     int
 	leaseHeldRows     int
 	leaseWaitRows     int
-	// ModelsOpen draws the full-body Models view. Models are the rows Eland
+	// ModelsOpen draws the full-body Agents view. Models are the rows Eland
 	// reports for models currently in use; ModelSelected and ModelOffset are the
 	// list cursor and scroll window, and ModelsPending/ModelsErr report a read.
 	ModelsOpen    bool
@@ -3598,15 +3598,15 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→current · ⇧Tab→detail · q quit"
 		}
 		if m.LeasesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→leases · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
 		}
 		if m.ModelsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→models · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→agents · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→jobs · ⇧Tab→selection · q quit"
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()

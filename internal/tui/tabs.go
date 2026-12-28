@@ -9,9 +9,9 @@ package tui
 import "strings"
 
 // tabNames are the four top-level screens. Workflows is the board; Escalations
-// is the questions/decisions list; Leases is the held-lease view; Models lists
+// is the questions/decisions list; Leases is the held-lease view; Agents lists
 // the models currently in use.
-var tabNames = []string{"Workflows", "Escalations", "Leases", "Models"}
+var tabNames = []string{"Workflows", "Escalations", "Leases", "Agents"}
 
 func (m *Model) activeTabIndex() int {
 	if m.QuestionsOpen {
