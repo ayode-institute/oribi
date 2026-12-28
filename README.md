@@ -826,7 +826,10 @@ legends — the no-sample mark and the selection brackets — stay wherever the
 cursor is.
 
 With the job list's cursor on a **job**, the selection details show a **progress
-analysis** of that job, read from its run record. No key is needed: the analysis
+analysis** of that job, read from its run record. When the selected issue carries
+a title, that title is shown in bold above the `PROGRESS ANALYSIS` heading; a
+recorded description follows it when present, wrapped to the pane. Nothing is
+inserted when neither is recorded. No key is needed: the analysis
 is read off the event loop when the cursor lands on a job and the registry is
 read again, and a frame draws only the cached result — it never waits for the
 read. While a read for the selected job is outstanding the column states
@@ -836,6 +839,9 @@ moving to the records, logs or selection panes puts the selection details back,
 and returning to the job list brings it back:
 
 ```
+A clear issue title
+Issue description, when one was recorded.
+
 PROGRESS ANALYSIS
 
 example-org/example-project#4117
