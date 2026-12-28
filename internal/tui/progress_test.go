@@ -59,13 +59,13 @@ func TestWorkflowProgressColumnUsesGraphColours(t *testing.T) {
 	firstLeft := strings.SplitN(rows[HeaderBandRows], " | ", 2)[0]
 	// Row 0 is selected (cursor background preserved) and has visited, visited,
 	// current-running, visited, future.
-	for _, want := range []string{"\x1b[94;47m█", "\x1b[32;47m█", "\x1b[37;47m█"} {
+	for _, want := range []string{"\x1b[34;47m█", "\x1b[32;47m█", "\x1b[37;47m█"} {
 		if !strings.Contains(firstLeft, want) {
 			t.Fatalf("selected row = %q, missing %q", firstLeft, want)
 		}
 	}
 	secondLeft := strings.SplitN(rows[HeaderBandRows+1], " | ", 2)[0]
-	for _, want := range []string{"\x1b[94m█", "\x1b[33m█", "\x1b[37m█"} {
+	for _, want := range []string{"\x1b[34m█", "\x1b[33m█", "\x1b[37m█"} {
 		if !strings.Contains(secondLeft, want) {
 			t.Fatalf("unselected row = %q, missing %q", secondLeft, want)
 		}
