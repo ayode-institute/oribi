@@ -443,7 +443,7 @@ func (m *Model) key(pressed string) bool {
 			case m.QuestionsOpen:
 				m.setQuestionFocus(FocusQuestionDetail)
 			case m.LeasesOpen:
-				m.setLeaseFocus(FocusLeaseIssues)
+				m.setLeaseFocus(FocusLeaseWait)
 			default:
 				m.setFocus(FocusSelection)
 			}
