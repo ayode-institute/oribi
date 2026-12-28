@@ -992,12 +992,36 @@ func (m *Model) issueHeaderLines(width int, colour bool) []string {
 		}
 	}
 	if description := strings.TrimSpace(row.Description); description != "" {
+		description = trimIssueDescription(description, 5, 256)
 		lines = append(lines, wrapIssueText(description, width)...)
 	}
 	if len(lines) > 0 {
 		lines = append(lines, "")
 	}
 	return lines
+}
+
+// trimIssueDescription limits the description excerpt to maxLines lines or
+// maxChars characters, whichever is reached first, and appends an ellipsis
+// when anything was cut. Trailing line breaks are not counted as content.
+func trimIssueDescription(text string, maxLines, maxChars int) string {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	lines := strings.Split(text, "\n")
+	truncated := false
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		truncated = true
+	}
+	joined := strings.Join(lines, "\n")
+	runes := []rune(joined)
+	if len(runes) > maxChars {
+		joined = string(runes[:maxChars])
+		truncated = true
+	}
+	if truncated {
+		joined += "…"
+	}
+	return joined
 }
 
 // wrapIssueText wraps issue metadata prose to the pane, keeping explicit line
