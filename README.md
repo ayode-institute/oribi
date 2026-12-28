@@ -783,19 +783,27 @@ shows a scrollbar when its lines outgrow the window. `Esc` returns to Workflows;
 `Ctrl-W`, `Ctrl-E` and `Ctrl-L` switch screens from anywhere outside a modal
 editor.
 
-The **Agents** view lists all models currently in use in alphabetical order by
-display model name as one column row per model, with the column headings
-displayed in the title bar in the same style as the Workflows left-most pane.
-The columns are `PROVIDER`, `CREATOR`, `MODEL`, `EFFORT`, per-token
-`IN $/TOK` / `OUT $/TOK` / `CACHED $/TOK`, `TOK IN`, `TOK OUT`, `TOK CACHED`,
-`REASON`, `CALLS` and `COST`; numeric columns are right justified, token counts
-are compact and an asterisk on the total cost marks an estimated total.
-Selection brackets occupy reserved cells at the line edges so selecting a row
-never shifts its columns. An unavailable usage or pricing value is shown as `-`
-rather than zero. `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move
-within the list, `Tab` moves to the tab layer, `Esc` returns to Workflows, and
-`R` refreshes the model read. A failed refresh keeps the previous rows and
-reports the error in the control legend and agents status.
+The **Agents** view is divided vertically into three panes. The **top pane**
+lists all models currently in use in alphabetical order by display model name
+as one column row per model, with the column headings displayed in the title bar
+in the same style as the Workflows left-most pane. The columns are `PROVIDER`,
+`CREATOR`, `MODEL`, `EFFORT`, per-token `IN µ¢` / `OUT µ¢` / `CACHED µ¢`
+(micro-cents per token: dollars per token × 1e8), `TOK IN`, `TOK OUT`,
+`TOK CACHED`, `REASON`, `CALLS` and `COST`; numeric columns are right justified,
+token counts are compact and an asterisk on the total cost marks an estimated
+total. Selection brackets occupy reserved cells at the line edges so selecting a
+row never shifts its columns. An unavailable usage or pricing value is shown as
+`-` rather than zero.
+
+The **middle pane** lists all issues currently handled by the selected agent in
+the top pane, and the **bottom pane** lists the alternative models considered
+for that agent with provider, creator, model, effort, `µ¢` pricing, whether it
+was selected, and why (for example `cost`, `random` or `preferred`).
+`↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move within the focused pane; `Tab` and
+`Shift-Tab` cycle the cursor through the tab layer, the top models pane, the
+middle issues pane and the bottom alternatives pane. `Esc` returns to
+Workflows, and `R` refreshes the model read. A failed refresh keeps the previous
+rows and reports the error in the control legend and agents status.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'
@@ -1236,7 +1244,7 @@ keeps its previous value until a real interval has passed.
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
 | `←` / `→` | on the `logs` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
-| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, between the tab layer, the current list, the history list and the detail pane on Escalations, or between the tab layer and the two panes on Leases, forward or back |
+| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, between the tab layer, the current list, the history list and the detail pane on Escalations, between the tab layer and the two panes on Leases, or between the tab layer and the three panes on Agents, forward or back |
 | `←` / `→` | on the tab layer, switch between Workflows, Escalations, Leases and Agents; in Escalations, switch between the current list and the history list; in Leases, switch between the lease list and the issue list |
 | `Ctrl-W` / `Ctrl-E` / `Ctrl-L` / `Ctrl-A` | switch the top-level screen to **Workflows** / **Escalations** / **Leases** / **Agents** from any non-modal pane |
 | `Esc` | close the Leases or Agents view and return to Workflows |

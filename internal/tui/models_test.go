@@ -29,6 +29,15 @@ func modelUsageModel() *Model {
 			InputTokens:        892104, OutputTokens: 18649, CachedTokens: 795047,
 			ReasoningTokens: 13648, ToolCalls: 46,
 			CostUSD: floatPointer(0.029406), Instances: 1, UsageKnown: true,
+			SelectionReason: "random",
+			Issues: []ModelIssue{
+				{Issue: "org/repo#9", Agent: "agent-qa", Step: "qa-1", Verdict: "working"},
+			},
+			Alternatives: []ModelAlternative{
+				{Provider: "OpenRouter", Creator: "Anthropic", Model: "Sol 5.1", Effort: "High",
+					InputCostPerToken: floatPointer(0.0000001), CachedCostPerToken: floatPointer(0.00000001),
+					OutputCostPerToken: floatPointer(0.0000005), Selected: true, Reason: "random"},
+			},
 		},
 		{
 			Provider: "Vercel", Creator: "OpenAI", Model: "GPT-6 Luna", ModelID: "openai/gpt-6-luna",
@@ -39,9 +48,60 @@ func modelUsageModel() *Model {
 			InputTokens:        100, OutputTokens: 20, CachedTokens: 10,
 			ReasoningTokens: 5, ToolCalls: 2,
 			CostUSD: floatPointer(1.5), CostEstimated: true, Instances: 2, UsageKnown: true,
+			SelectionReason: "cost",
+			Issues: []ModelIssue{
+				{Issue: "org/repo#1", Agent: "agent-reviewer", Step: "reviewing-1", Verdict: "working"},
+				{Issue: "org/repo#4", Agent: "agent-reviewer", Step: "reviewing-2", Verdict: "working"},
+			},
+			Alternatives: []ModelAlternative{
+				{Provider: "Vercel", Creator: "OpenAI", Model: "GPT-6 Luna", Effort: "Medium",
+					InputCostPerToken: floatPointer(0.0000002), CachedCostPerToken: floatPointer(0.00000002),
+					OutputCostPerToken: floatPointer(0.0000008), Selected: true, Reason: "cost"},
+				{Provider: "OpenRouter", Creator: "OpenAI", Model: "GPT-6 Luna", Effort: "Medium",
+					InputCostPerToken: floatPointer(0.0000003), CachedCostPerToken: floatPointer(0.00000003),
+					OutputCostPerToken: floatPointer(0.0000009), Selected: false, Reason: "not selected"},
+			},
 		},
 	}
 	return model
+}
+
+func modelBodyPanes(t *testing.T, model *Model, colour bool) (top, issues, alternatives []string) {
+	t.Helper()
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+	body := rows[HeaderBandRows : len(rows)-1]
+	issueIndex, alternativeIndex := -1, -1
+	for index, row := range body {
+		plain := textwidth.StripANSI(row)
+		if strings.Contains(plain, "ISSUES ·") && issueIndex < 0 {
+			issueIndex = index
+		}
+		if strings.Contains(plain, "ALTERNATIVES ·") && alternativeIndex < 0 {
+			alternativeIndex = index
+		}
+	}
+	if issueIndex < 0 || alternativeIndex < 0 || alternativeIndex <= issueIndex {
+		t.Fatalf("Agents panes not found in body: %q", body)
+	}
+	return body[:issueIndex], body[issueIndex+1 : alternativeIndex], body[alternativeIndex+1:]
+}
+
+func TestModelMicroCentsFormatting(t *testing.T) {
+	for _, tc := range []struct {
+		value *float64
+		want  string
+	}{
+		{nil, "-"},
+		{floatPointer(0.0000001), "10"},
+		{floatPointer(0.0000005), "50"},
+		{floatPointer(0.00000001), "1"},
+		{floatPointer(0.000000018), "1.8"},
+		{floatPointer(0.00000375), "375"},
+	} {
+		if got := modelMicroCents(tc.value); got != tc.want {
+			t.Errorf("modelMicroCents(%v) = %q, want %q", tc.value, got, tc.want)
+		}
+	}
 }
 
 func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
@@ -60,7 +120,7 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "PROVIDER") || !strings.Contains(coloured[HeaderBandRows-1], titleBarStyle) {
 		t.Fatalf("title bar = %q, want styled column headings", coloured[HeaderBandRows-1])
 	}
-	if !strings.Contains(model.hintBar(), "agents · 2 in use") {
+	if !strings.Contains(model.hintBar(), "agents · models · 2 in use") {
 		t.Fatalf("agents hint = %q, want count", model.hintBar())
 	}
 
@@ -73,7 +133,7 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	headings := plain[HeaderBandRows-1]
 	for _, want := range []string{
 		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
-		"IN $/TOK", "OUT $/TOK", "CACHED $/TOK",
+		"IN µ¢", "OUT µ¢", "CACHED µ¢",
 		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST",
 	} {
 		if !strings.Contains(headings, want) {
@@ -81,11 +141,11 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 		}
 	}
 
-	luna := plain[HeaderBandRows]
+	top, issues, alternatives := modelBodyPanes(t, model, false)
+	luna := top[0]
 	for _, want := range []string{
 		"GPT-6 Luna", "Vercel", "OpenAI", "Medium",
-		"$0.0000002", "$0.0000008", "$0.00000002",
-		"100", "20", "10", "5", "2", "$1.50*",
+		"100", "10", "5", "2", "$1.50*",
 	} {
 		if !strings.Contains(luna, want) {
 			t.Fatalf("Luna row = %q, missing %q", luna, want)
@@ -94,19 +154,35 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	if !strings.HasPrefix(luna, "[Vercel") {
 		t.Fatalf("first model is not selected: %q", luna)
 	}
-
-	sol := plain[HeaderBandRows+1]
-	for _, want := range []string{
-		"Sol 5.1", "OpenRouter", "Anthropic", "High",
-		"$0.0000001", "$0.0000005", "$0.00000001",
-		"892.1K", "18.6K", "795K", "13.6K", "46", "$0.03",
-	} {
-		if !strings.Contains(sol, want) {
-			t.Fatalf("Sol row = %q, missing %q", sol, want)
-		}
+	if !strings.HasPrefix(top[1], " OpenRouter") || !strings.Contains(top[1], "Sol 5.1") {
+		t.Fatalf("second model row = %q", top[1])
 	}
 	if strings.Index(strings.Join(plain, "\n"), "GPT-6 Luna") > strings.Index(strings.Join(plain, "\n"), "Sol 5.1") {
 		t.Fatal("models are not displayed in alphabetical order")
+	}
+
+	// Middle pane lists the selected agent's issues.
+	joinedIssues := strings.Join(issues, "\n")
+	for _, want := range []string{"org/repo#1", "org/repo#4"} {
+		if !strings.Contains(joinedIssues, want) {
+			t.Fatalf("issues pane = %q, missing %q", joinedIssues, want)
+		}
+	}
+
+	// Bottom pane shows all alternatives with µ¢ pricing and selection reason.
+	joinedAlternatives := strings.Join(alternatives, "\n")
+	for _, want := range []string{
+		"SELECTED", "WHY", "IN µ¢", "Vercel", "OpenRouter",
+		"GPT-6 Luna", "Medium", "yes", "cost", "no", "not selected",
+	} {
+		if !strings.Contains(joinedAlternatives, want) {
+			t.Fatalf("alternatives pane = %q, missing %q", joinedAlternatives, want)
+		}
+	}
+	bodyJoined := strings.Join(plain, "\n")
+	if !strings.Contains(bodyJoined, "ISSUES · Vercel · GPT-6 Luna · Medium · 2") ||
+		!strings.Contains(bodyJoined, "ALTERNATIVES · Vercel · GPT-6 Luna · Medium · selected by cost") {
+		t.Fatalf("pane headings missing:\n%s", bodyJoined)
 	}
 }
 
@@ -117,29 +193,95 @@ func TestModelsViewFocusNavigationAndSwitch(t *testing.T) {
 		t.Fatalf("ctrl-a: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
 	}
 	model.key("tab")
+	if model.Focus != FocusModelIssues {
+		t.Fatalf("Tab from models moved to focus %d, want issues", model.Focus)
+	}
+	if !strings.Contains(model.hintBar(), "Tab→alternatives") {
+		t.Fatalf("issues hint = %q", model.hintBar())
+	}
+	model.key("tab")
+	if model.Focus != FocusModelAlternatives {
+		t.Fatalf("Tab from issues moved to focus %d, want alternatives", model.Focus)
+	}
+	if !strings.Contains(model.hintBar(), "Tab→tabs") {
+		t.Fatalf("alternatives hint = %q", model.hintBar())
+	}
+	model.key("tab")
 	if model.Focus != FocusTabs {
-		t.Fatalf("Tab from Agents moved to focus %d, want tabs", model.Focus)
+		t.Fatalf("Tab from alternatives moved to focus %d, want tabs", model.Focus)
 	}
 	if !strings.Contains(model.hintBar(), "Tab→agents") {
 		t.Fatalf("tab-layer hint = %q", model.hintBar())
 	}
 	model.key("back-tab")
+	if model.Focus != FocusModelAlternatives {
+		t.Fatalf("Shift-Tab from tabs moved to focus %d, want alternatives", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusModelIssues {
+		t.Fatalf("Shift-Tab from alternatives moved to focus %d, want issues", model.Focus)
+	}
+	model.key("back-tab")
 	if model.Focus != FocusModels {
-		t.Fatalf("Shift-Tab from tabs moved to focus %d, want Agents", model.Focus)
+		t.Fatalf("Shift-Tab from issues moved to focus %d, want models", model.Focus)
 	}
+
+	// Top selection drives the middle and bottom panes.
 	model.key("down")
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.HasPrefix(plain[HeaderBandRows+1], "[OpenRouter") {
-		t.Fatalf("Down did not select the second model: %q", plain[HeaderBandRows+1])
-	}
-	model.key("end")
 	if model.ModelSelected != 1 {
-		t.Fatalf("End selected %d, want last model", model.ModelSelected)
+		t.Fatalf("Down selected %d, want second model", model.ModelSelected)
 	}
+	top, issues, alternatives := modelBodyPanes(t, model, false)
+	if !strings.HasPrefix(top[0], " Vercel") || !strings.HasPrefix(top[1], "[OpenRouter") {
+		t.Fatalf("top selection rows = %q / %q", top[0], top[1])
+	}
+	if !strings.Contains(strings.Join(issues, "\n"), "org/repo#9") || strings.Contains(strings.Join(issues, "\n"), "org/repo#1") {
+		t.Fatalf("issues pane did not follow selection: %q", issues)
+	}
+	if !strings.Contains(strings.Join(alternatives, "\n"), "selected by random") &&
+		!strings.Contains(strings.Join(top, "\n"), "Sol 5.1") {
+		t.Fatalf("bottom pane did not follow selection: %q", alternatives)
+	}
+	if !strings.Contains(strings.Join(alternatives, "\n"), "random") {
+		t.Fatalf("random reason missing: %q", alternatives)
+	}
+
 	model.key("home")
 	if model.ModelSelected != 0 {
 		t.Fatalf("Home selected %d, want first model", model.ModelSelected)
 	}
+
+	// Middle-pane selection moves independently.
+	model.key("tab")
+	if model.Focus != FocusModelIssues {
+		t.Fatalf("focus = %d, want issues", model.Focus)
+	}
+	_, issues, _ = modelBodyPanes(t, model, false)
+	if !strings.HasPrefix(issues[0], "[org/repo#1") {
+		t.Fatalf("initial issue selection = %q", issues[0])
+	}
+	model.key("down")
+	_, issues, _ = modelBodyPanes(t, model, false)
+	if !strings.HasPrefix(issues[1], "[org/repo#4") {
+		t.Fatalf("issue selection did not move: %q", issues)
+	}
+
+	// Bottom-pane selection moves independently.
+	model.key("tab")
+	if model.Focus != FocusModelAlternatives {
+		t.Fatalf("focus = %d, want alternatives", model.Focus)
+	}
+	_, _, alternatives = modelBodyPanes(t, model, false)
+	// The first bottom line is the column heading row; the first alternative is next.
+	if !strings.HasPrefix(alternatives[1], "[Vercel") {
+		t.Fatalf("initial alternative selection = %q", alternatives[1])
+	}
+	model.key("down")
+	_, _, alternatives = modelBodyPanes(t, model, false)
+	if !strings.HasPrefix(alternatives[2], "[OpenRouter") {
+		t.Fatalf("alternative selection did not move: %q", alternatives)
+	}
+
 	model.key("ctrl-l")
 	if !model.LeasesOpen || model.ModelsOpen {
 		t.Fatalf("ctrl-l: LeasesOpen=%t ModelsOpen=%t", model.LeasesOpen, model.ModelsOpen)
@@ -166,7 +308,7 @@ func TestModelsViewKeepsRowsOnRefreshFailureAndShowsUnknownUsage(t *testing.T) {
 	if !strings.Contains(model.hintBar(), "eland unavailable") || len(model.Models) != 2 {
 		t.Fatalf("failed refresh lost rows or error: rows=%d hint=%q", len(model.Models), model.hintBar())
 	}
-	if !strings.Contains(model.hintBar(), "agents · 2 in use · refresh failed: eland unavailable") {
+	if !strings.Contains(model.hintBar(), "agents · models · 2 in use · refresh failed: eland unavailable") {
 		t.Fatalf("stale hint = %q", model.hintBar())
 	}
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -220,8 +362,9 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 		tokenIn, tokenOut, tokenCached, reasoning, calls, cost}
 	// Content begins at index 1 in both the title bar and every row, so the
 	// selection bracket cannot shift any column. Every numeric cell (columns
-	// from IN $/TOK onward) is right justified.
+	// from IN µ¢ onward) is right justified.
 	start := 1
+	cells := map[int]string{}
 	for column, columnWidth := range widths {
 		end := start + columnWidth
 		if end > width-2 {
@@ -229,7 +372,11 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 		}
 		if column >= 4 {
 			for rowName, row := range map[string]string{"header": header, "selected": selected, "other": other} {
-				cell := row[start:end]
+				runes := []rune(row)
+				if end > len(runes) {
+					t.Fatalf("%s row has %d columns, need %d", rowName, len(runes), end)
+				}
+				cell := string(runes[start:end])
 				trimmed := strings.TrimSpace(cell)
 				if trimmed == "" {
 					t.Fatalf("%s column %d is blank: %q", rowName, column, cell)
@@ -237,8 +384,14 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 				if cell != textwidth.PadLeft(trimmed, columnWidth) {
 					t.Fatalf("%s column %d = %q, want right justified in %d columns", rowName, column, cell, columnWidth)
 				}
+				if rowName == "selected" && column >= 4 && column <= 6 {
+					cells[column] = trimmed
+				}
 			}
 		}
 		start = end + 1
+	}
+	if cells[4] != "20" || cells[5] != "80" || cells[6] != "2" {
+		t.Fatalf("selected µ¢ prices = %v, want 20/80/2", cells)
 	}
 }

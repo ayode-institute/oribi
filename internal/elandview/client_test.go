@@ -94,7 +94,12 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 					"provider": "Vercel", "creator": "OpenAI", "model": "GPT-6 Luna",
 					"effort": "High", "inputTokens": float64(100), "outputTokens": float64(20),
 					"cachedTokens": float64(10), "reasoningTokens": float64(5), "toolCalls": float64(2),
-					"instances": float64(1), "usageKnown": true,
+					"instances": float64(1), "usageKnown": true, "selectionReason": "cost",
+					"issues": []any{map[string]any{"issue": "org/repo#1", "agent": "agent-reviewer"}},
+					"alternatives": []any{map[string]any{
+						"provider": "Vercel", "model": "GPT-6 Luna", "selected": true, "reason": "cost",
+						"inputCostPerToken": float64(0.0000002),
+					}},
 				},
 			}
 		default:
@@ -183,7 +188,10 @@ func TestClientModelsValidatesModelRows(t *testing.T) {
 		rows[0].Model != "GPT-6 Luna" || rows[0].Effort != "High" ||
 		rows[0].InputTokens != 100 || rows[0].OutputTokens != 20 ||
 		rows[0].CachedTokens != 10 || rows[0].ReasoningTokens != 5 ||
-		rows[0].ToolCalls != 2 || rows[0].Instances != 1 || !rows[0].UsageKnown {
+		rows[0].ToolCalls != 2 || rows[0].Instances != 1 || !rows[0].UsageKnown ||
+		rows[0].SelectionReason != "cost" || len(rows[0].Issues) != 1 ||
+		rows[0].Issues[0].Issue != "org/repo#1" || len(rows[0].Alternatives) != 1 ||
+		!rows[0].Alternatives[0].Selected || rows[0].Alternatives[0].Reason != "cost" {
 		t.Fatalf("models = %+v", rows)
 	}
 }
