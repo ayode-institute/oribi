@@ -3203,7 +3203,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	} else if m.LeasesOpen {
 		titleBar = []string{line("LEASES", width)}
 	} else if m.ModelsOpen {
-		titleBar = []string{line("MODELS", width)}
+		titleBar = []string{line(modelColumnHeadings(width), width)}
 	}
 	questionTally := m.questionTallyCell(right, colour)
 	return []string{

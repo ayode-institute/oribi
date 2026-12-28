@@ -57,8 +57,11 @@ func TestModelsViewCtrlMShowsAlphabeticalModelsAndFields(t *testing.T) {
 	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mM\x1b[24models") {
 		t.Fatalf("tab row = %q, want underlined Models accelerator", coloured[HeaderBandRows-2])
 	}
-	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "MODELS") {
-		t.Fatalf("title bar = %q, want MODELS", coloured[HeaderBandRows-1])
+	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "PROVIDER") || !strings.Contains(coloured[HeaderBandRows-1], titleBarStyle) {
+		t.Fatalf("title bar = %q, want styled column headings", coloured[HeaderBandRows-1])
+	}
+	if !strings.Contains(model.hintBar(), "models · 2 in use") {
+		t.Fatalf("models hint = %q, want count", model.hintBar())
 	}
 
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
@@ -67,48 +70,39 @@ func TestModelsViewCtrlMShowsAlphabeticalModelsAndFields(t *testing.T) {
 			t.Fatalf("plain Models frame carries an escape: %q", row)
 		}
 	}
-	if !strings.Contains(plain[HeaderBandRows], "MODELS · 2 in use") {
-		t.Fatalf("models title = %q", plain[HeaderBandRows])
-	}
-	headings := plain[HeaderBandRows+1]
-	for _, want := range []string{"PROVIDER", "CREATOR", "MODEL", "EFFORT", "IN $/TOK", "OUT $/TOK", "CACHED $/TOK"} {
+	headings := plain[HeaderBandRows-1]
+	for _, want := range []string{
+		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
+		"IN $/TOK", "OUT $/TOK", "CACHED $/TOK",
+		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST",
+	} {
 		if !strings.Contains(headings, want) {
-			t.Fatalf("models headings = %q, missing %q", headings, want)
+			t.Fatalf("title bar headings = %q, missing %q", headings, want)
 		}
 	}
 
-	luna := plain[HeaderBandRows+2]
-	if !strings.Contains(luna, "GPT-6 Luna") || !strings.Contains(luna, "Vercel") || !strings.Contains(luna, "OpenAI") ||
-		!strings.Contains(luna, "Medium") || !strings.Contains(luna, "$0.0000002") ||
-		!strings.Contains(luna, "$0.0000008") || !strings.Contains(luna, "$0.00000002") {
-		t.Fatalf("Luna identity row = %q", luna)
+	luna := plain[HeaderBandRows]
+	for _, want := range []string{
+		"GPT-6 Luna", "Vercel", "OpenAI", "Medium",
+		"$0.0000002", "$0.0000008", "$0.00000002",
+		"100", "20", "10", "5", "2", "$1.50*",
+	} {
+		if !strings.Contains(luna, want) {
+			t.Fatalf("Luna row = %q, missing %q", luna, want)
+		}
 	}
 	if !strings.HasPrefix(luna, "[Vercel") {
 		t.Fatalf("first model is not selected: %q", luna)
 	}
-	lunaUsage := plain[HeaderBandRows+3]
-	for _, want := range []string{
-		"tokens in 100", "tokens out 20", "tokens cached 10",
-		"reasoning 5", "calls 2", "total $1.5000*", "instances 2",
-	} {
-		if !strings.Contains(lunaUsage, want) {
-			t.Fatalf("Luna usage row = %q, missing %q", lunaUsage, want)
-		}
-	}
 
-	sol := plain[HeaderBandRows+4]
-	if !strings.Contains(sol, "Sol 5.1") || !strings.Contains(sol, "OpenRouter") || !strings.Contains(sol, "Anthropic") ||
-		!strings.Contains(sol, "High") || !strings.Contains(sol, "$0.0000001") ||
-		!strings.Contains(sol, "$0.0000005") || !strings.Contains(sol, "$0.00000001") {
-		t.Fatalf("Sol identity row = %q", sol)
-	}
-	solUsage := plain[HeaderBandRows+5]
+	sol := plain[HeaderBandRows+1]
 	for _, want := range []string{
-		"tokens in 892,104", "tokens out 18,649", "tokens cached 795,047",
-		"reasoning 13,648", "calls 46", "total $0.0294", "instances 1",
+		"Sol 5.1", "OpenRouter", "Anthropic", "High",
+		"$0.0000001", "$0.0000005", "$0.00000001",
+		"892.1K", "18.6K", "795K", "13.6K", "46", "$0.03",
 	} {
-		if !strings.Contains(solUsage, want) {
-			t.Fatalf("Sol usage row = %q, missing %q", solUsage, want)
+		if !strings.Contains(sol, want) {
+			t.Fatalf("Sol row = %q, missing %q", sol, want)
 		}
 	}
 	if strings.Index(strings.Join(plain, "\n"), "GPT-6 Luna") > strings.Index(strings.Join(plain, "\n"), "Sol 5.1") {
@@ -135,8 +129,8 @@ func TestModelsViewFocusNavigationAndSwitch(t *testing.T) {
 	}
 	model.key("down")
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.HasPrefix(plain[HeaderBandRows+4], "[OpenRouter") {
-		t.Fatalf("Down did not select the second model: %q", plain[HeaderBandRows+4])
+	if !strings.HasPrefix(plain[HeaderBandRows+1], "[OpenRouter") {
+		t.Fatalf("Down did not select the second model: %q", plain[HeaderBandRows+1])
 	}
 	model.key("end")
 	if model.ModelSelected != 1 {
@@ -172,9 +166,12 @@ func TestModelsViewKeepsRowsOnRefreshFailureAndShowsUnknownUsage(t *testing.T) {
 	if !strings.Contains(model.hintBar(), "eland unavailable") || len(model.Models) != 2 {
 		t.Fatalf("failed refresh lost rows or error: rows=%d hint=%q", len(model.Models), model.hintBar())
 	}
+	if !strings.Contains(model.hintBar(), "models · 2 in use · refresh failed: eland unavailable") {
+		t.Fatalf("stale hint = %q", model.hintBar())
+	}
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(plain[HeaderBandRows], "refresh failed: eland unavailable") || !strings.Contains(plain[HeaderBandRows+2], "GPT-6 Luna") {
-		t.Fatalf("stale Models frame = %q / %q", plain[HeaderBandRows], plain[HeaderBandRows+2])
+	if !strings.Contains(plain[HeaderBandRows], "GPT-6 Luna") {
+		t.Fatalf("stale Models frame = %q, want previous rows", plain[HeaderBandRows])
 	}
 
 	unknown := ModelUsage{Provider: "Vercel", Creator: "OpenAI", Model: "Unknown Model", Effort: "High", Instances: 1, UsageKnown: false}
@@ -183,10 +180,17 @@ func TestModelsViewKeepsRowsOnRefreshFailureAndShowsUnknownUsage(t *testing.T) {
 		t.Fatalf("successful refresh kept error %q", model.ModelsErr)
 	}
 	plain = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	usage := plain[HeaderBandRows+3]
-	for _, want := range []string{"tokens in -", "tokens out -", "tokens cached -", "total -", "instances 1"} {
-		if !strings.Contains(usage, want) {
-			t.Fatalf("unknown usage row = %q, missing %q", usage, want)
+	row := plain[HeaderBandRows]
+	if !strings.Contains(row, "Unknown Model") {
+		t.Fatalf("unknown usage row = %q", row)
+	}
+	dashes := 0
+	for _, field := range strings.Fields(row) {
+		if field == "-" {
+			dashes++
 		}
+	}
+	if dashes < 7 {
+		t.Fatalf("unknown usage row = %q, want dashes for unavailable usage and prices", row)
 	}
 }
