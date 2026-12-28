@@ -134,7 +134,8 @@ const (
 	FocusQuestionHistory
 	FocusQuestionDetail
 	FocusLeaseList
-	FocusLeaseIssues
+	FocusLeaseHeld
+	FocusLeaseWait
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -504,16 +505,19 @@ type Model struct {
 	questionDetailKey     string
 	questionDetailOptions bool
 	// LeasesOpen draws the full-body Leases view instead of the board. The left
-	// pane lists held leases with their holder issue and the right pane lists the
-	// Workflows issues with their held leases; each pane has its own selection
-	// and scroll window.
-	LeasesOpen         bool
-	LeaseSelected      int
-	LeaseOffset        int
-	LeaseIssueSelected int
-	LeaseIssueOffset   int
-	leaseListRows      int
-	leaseIssueListRows int
+	// pane lists held leases with their holder issue; the right side is split into
+	// a top pane for HELD lease issues and a bottom pane for WAIT lease issues.
+	// Each pane has its own selection and scroll window.
+	LeasesOpen        bool
+	LeaseSelected     int
+	LeaseOffset       int
+	LeaseHeldSelected int
+	LeaseHeldOffset   int
+	LeaseWaitSelected int
+	LeaseWaitOffset   int
+	leaseListRows     int
+	leaseHeldRows     int
+	leaseWaitRows     int
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.

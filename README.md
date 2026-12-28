@@ -761,21 +761,24 @@ the current and history lists, and the selected detail line, keep bright-white
 shows which upstream item was selected. `e` still opens Escalations directly
 with the cursor on the current list.
 
-The **Leases** view presents two panes. The left pane lists the held leases
-sorted alphabetically, with the issue holding each lease indented four
-characters below it. The right pane lists the issues in the same order as the
-Workflows left-most pane. Below each issue, held leases are indented four
-characters and prefixed `HELD `, and leases the issue is waiting for are
-indented four characters and prefixed `WAIT `. Leases in the left pane must
-have a recorded state of `held`; pending and empty states are omitted there.
-In the right pane, an issue that holds any lease is shown in green text, while
-an issue waiting for any lease is shown in cyan (cyan takes precedence when an
-issue both holds and waits). `Tab`/`Shift-Tab` move the cursor across the
-tab layer and the two panes, `←`/`→` switch directly between the lease list and
-the issue list, and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move within the focused
-pane. Each pane scrolls independently and shows a scrollbar when its lines
-outgrow the window. `Esc` returns to Workflows; `Ctrl-W`, `Ctrl-E` and `Ctrl-L`
-switch screens from anywhere outside a modal editor.
+The **Leases** view presents the held leases on the left and a right side split
+into top and bottom panes. The left pane lists the held leases sorted
+alphabetically, with the issue holding each lease indented four characters below
+it. The **right top pane** lists issues holding leases in the same order as the
+Workflows left-most pane, with each held lease indented four characters below
+its issue and prefixed `HELD `. The **right bottom pane** lists issues waiting
+for leases in the same order, with each waiting lease indented four characters
+below its issue and prefixed `WAIT `. Leases in the left pane must have a
+recorded state of `held`; pending and empty states are omitted there. In the
+right panes, an issue that holds any lease is shown in green text, while an
+issue waiting for any lease is shown in cyan (cyan takes precedence when an
+issue both holds and waits). `Tab`/`Shift-Tab` move the cursor across the tab
+layer, the left lease list, the right top HELD pane and the right bottom WAIT
+pane; `←`/`→` switch to the lease list or HELD pane; and `↑`/`↓`, `PgUp`/`PgDn`,
+`Home`/`End` move within the focused pane. Each pane scrolls independently and
+shows a scrollbar when its lines outgrow the window. `Esc` returns to Workflows;
+`Ctrl-W`, `Ctrl-E` and `Ctrl-L` switch screens from anywhere outside a modal
+editor.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'

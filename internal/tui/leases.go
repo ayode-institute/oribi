@@ -18,7 +18,7 @@ type leaseEntry struct {
 	Issue string
 }
 
-// leaseIssueEntry is one Workflows issue and the leases it holds.
+// leaseIssueEntry is one Workflows issue with the leases it holds and waits for.
 type leaseIssueEntry struct {
 	Issue   string
 	Leases  []string
@@ -81,7 +81,7 @@ func (m *Model) leaseEntries() []leaseEntry {
 
 // leaseIssueEntries returns the issues in the same displayed order as the
 // Workflows left-most pane: open rows in their displayed order, then completed
-// rows. Each issue's held leases are sorted alphabetically.
+// rows. Each issue's held and waiting leases are sorted alphabetically.
 func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 	openRows, closedRows := splitWorkflowRows(m.Rows)
 	ordered := make([]Row, 0, len(openRows)+len(closedRows))
@@ -96,6 +96,30 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 		})
 	}
 	return entries
+}
+
+// leaseHeldIssueEntries keeps the issues that hold at least one lease,
+// preserving the Workflows order.
+func leaseHeldIssueEntries(entries []leaseIssueEntry) []leaseIssueEntry {
+	held := make([]leaseIssueEntry, 0, len(entries))
+	for _, entry := range entries {
+		if len(entry.Leases) > 0 {
+			held = append(held, entry)
+		}
+	}
+	return held
+}
+
+// leaseWaitIssueEntries keeps the issues waiting for at least one lease,
+// preserving the Workflows order.
+func leaseWaitIssueEntries(entries []leaseIssueEntry) []leaseIssueEntry {
+	waiting := make([]leaseIssueEntry, 0, len(entries))
+	for _, entry := range entries {
+		if len(entry.Waiting) > 0 {
+			waiting = append(waiting, entry)
+		}
+	}
+	return waiting
 }
 
 func sortedUniqueText(values []string) []string {
@@ -113,7 +137,7 @@ func sortedUniqueText(values []string) []string {
 	return out
 }
 
-// leaseListDisplayLines renders each lease with its holder indented four
+// leaseListDisplayLines renders each held lease with its holder indented four
 // characters below it.
 func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	if len(entries) == 0 {
@@ -129,12 +153,11 @@ func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	return lines
 }
 
-// leaseIssueDisplayLines renders each issue with its held leases prefixed HELD
-// and its waiting leases prefixed WAIT, indented four characters below the
-// issue.
-func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
+// leaseHeldDisplayLines renders each holding issue with its held leases prefixed
+// HELD, indented four characters below the issue.
+func leaseHeldDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 	if len(entries) == 0 {
-		return []leaseDisplayLine{{text: "no issues recorded", entry: -1}}
+		return []leaseDisplayLine{{text: "no held leases", entry: -1}}
 	}
 	lines := make([]leaseDisplayLine, 0, len(entries)*2)
 	for index, entry := range entries {
@@ -146,6 +169,23 @@ func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 		for _, lease := range entry.Leases {
 			lines = append(lines, leaseDisplayLine{text: "    HELD " + lease, entry: index})
 		}
+	}
+	return lines
+}
+
+// leaseWaitDisplayLines renders each waiting issue with its waiting leases
+// prefixed WAIT, indented four characters below the issue.
+func leaseWaitDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
+	if len(entries) == 0 {
+		return []leaseDisplayLine{{text: "no waiting leases", entry: -1}}
+	}
+	lines := make([]leaseDisplayLine, 0, len(entries)*2)
+	for index, entry := range entries {
+		lines = append(lines, leaseDisplayLine{
+			text: entry.Issue, entry: index, top: true,
+			holdsLease: len(entry.Leases) > 0,
+			waitsLease: len(entry.Waiting) > 0,
+		})
 		for _, lease := range entry.Waiting {
 			lines = append(lines, leaseDisplayLine{text: "    WAIT " + lease, entry: index})
 		}
@@ -157,7 +197,8 @@ func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 // and records untouched so returning to Workflows loses nothing.
 func (m *Model) openLeases() {
 	m.LeasesOpen = true
-	m.clampLeaseSelections(len(m.leaseEntries()), len(m.leaseIssueEntries()))
+	all := m.leaseIssueEntries()
+	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all)))
 	if m.Focus != FocusTabs {
 		m.Focus = FocusLeaseList
 	}
@@ -174,13 +215,13 @@ func (m *Model) closeLeases() {
 }
 
 func (m *Model) isLeasePaneFocus() bool {
-	return m.Focus == FocusLeaseList || m.Focus == FocusLeaseIssues
+	return m.Focus == FocusLeaseList || m.Focus == FocusLeaseHeld || m.Focus == FocusLeaseWait
 }
 
-// leaseFocusOrder is the Tab cycle in the Leases view: tab layer, lease list,
-// then issue list.
+// leaseFocusOrder is the Tab cycle in the Leases view: tab layer, left lease
+// list, right top HELD pane, right bottom WAIT pane.
 func (m *Model) leaseFocusOrder() []int {
-	return []int{FocusTabs, FocusLeaseList, FocusLeaseIssues}
+	return []int{FocusTabs, FocusLeaseList, FocusLeaseHeld, FocusLeaseWait}
 }
 
 func (m *Model) cycleLeaseFocus(delta int) {
@@ -207,7 +248,8 @@ func (m *Model) cycleLeaseFocus(delta int) {
 
 func (m *Model) setLeaseFocus(focus int) {
 	m.Focus = focus
-	m.clampLeaseSelections(len(m.leaseEntries()), len(m.leaseIssueEntries()))
+	all := m.leaseIssueEntries()
+	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all)))
 	m.ensureLeaseVisibility()
 }
 
@@ -225,7 +267,7 @@ func (m *Model) leasesKey(pressed string) bool {
 	case "left":
 		m.setLeaseFocus(FocusLeaseList)
 	case "right":
-		m.setLeaseFocus(FocusLeaseIssues)
+		m.setLeaseFocus(FocusLeaseHeld)
 	case "up":
 		m.moveLeaseSelection(-1)
 	case "down":
@@ -244,27 +286,23 @@ func (m *Model) leasesKey(pressed string) bool {
 	return true
 }
 
-func (m *Model) clampLeaseSelections(leaseCount, issueCount int) {
-	if leaseCount <= 0 {
-		m.LeaseSelected = 0
-	} else {
-		if m.LeaseSelected < 0 {
-			m.LeaseSelected = 0
-		}
-		if m.LeaseSelected >= leaseCount {
-			m.LeaseSelected = leaseCount - 1
-		}
+func (m *Model) clampLeaseSelections(leaseCount, heldCount, waitCount int) {
+	m.LeaseSelected = clampLeaseSelectionIndex(m.LeaseSelected, leaseCount)
+	m.LeaseHeldSelected = clampLeaseSelectionIndex(m.LeaseHeldSelected, heldCount)
+	m.LeaseWaitSelected = clampLeaseSelectionIndex(m.LeaseWaitSelected, waitCount)
+}
+
+func clampLeaseSelectionIndex(selected, count int) int {
+	if count <= 0 {
+		return 0
 	}
-	if issueCount <= 0 {
-		m.LeaseIssueSelected = 0
-	} else {
-		if m.LeaseIssueSelected < 0 {
-			m.LeaseIssueSelected = 0
-		}
-		if m.LeaseIssueSelected >= issueCount {
-			m.LeaseIssueSelected = issueCount - 1
-		}
+	if selected < 0 {
+		return 0
 	}
+	if selected >= count {
+		return count - 1
+	}
+	return selected
 }
 
 func clampLeaseOffset(offset *int, total, rows int) {
@@ -317,44 +355,50 @@ func ensureLeaseDisplayVisible(lines []leaseDisplayLine, selected int, offset *i
 }
 
 func (m *Model) ensureLeaseVisibility() {
+	all := m.leaseIssueEntries()
+	held := leaseHeldIssueEntries(all)
+	waiting := leaseWaitIssueEntries(all)
+	m.LeaseSelected = clampLeaseSelectionIndex(m.LeaseSelected, len(m.leaseEntries()))
+	m.LeaseHeldSelected = clampLeaseSelectionIndex(m.LeaseHeldSelected, len(held))
+	m.LeaseWaitSelected = clampLeaseSelectionIndex(m.LeaseWaitSelected, len(waiting))
+
 	leaseRows := m.leaseListRows
 	if leaseRows < 1 {
 		leaseRows = 1
 	}
 	ensureLeaseDisplayVisible(leaseListDisplayLines(m.leaseEntries()), m.LeaseSelected, &m.LeaseOffset, leaseRows)
-	issueRows := m.leaseIssueListRows
-	if issueRows < 1 {
-		issueRows = 1
+	heldRows := m.leaseHeldRows
+	if heldRows < 1 {
+		heldRows = 1
 	}
-	ensureLeaseDisplayVisible(leaseIssueDisplayLines(m.leaseIssueEntries()), m.LeaseIssueSelected, &m.LeaseIssueOffset, issueRows)
+	ensureLeaseDisplayVisible(leaseHeldDisplayLines(held), m.LeaseHeldSelected, &m.LeaseHeldOffset, heldRows)
+	waitRows := m.leaseWaitRows
+	if waitRows < 1 {
+		waitRows = 1
+	}
+	ensureLeaseDisplayVisible(leaseWaitDisplayLines(waiting), m.LeaseWaitSelected, &m.LeaseWaitOffset, waitRows)
 }
 
 func (m *Model) moveLeaseSelection(delta int) {
 	switch m.Focus {
-	case FocusLeaseIssues:
-		entries := m.leaseIssueEntries()
+	case FocusLeaseHeld:
+		entries := leaseHeldIssueEntries(m.leaseIssueEntries())
 		if len(entries) == 0 {
 			return
 		}
-		m.LeaseIssueSelected += delta
-		if m.LeaseIssueSelected < 0 {
-			m.LeaseIssueSelected = 0
+		m.LeaseHeldSelected = clampLeaseSelectionIndex(m.LeaseHeldSelected+delta, len(entries))
+	case FocusLeaseWait:
+		entries := leaseWaitIssueEntries(m.leaseIssueEntries())
+		if len(entries) == 0 {
+			return
 		}
-		if m.LeaseIssueSelected >= len(entries) {
-			m.LeaseIssueSelected = len(entries) - 1
-		}
+		m.LeaseWaitSelected = clampLeaseSelectionIndex(m.LeaseWaitSelected+delta, len(entries))
 	case FocusLeaseList:
 		entries := m.leaseEntries()
 		if len(entries) == 0 {
 			return
 		}
-		m.LeaseSelected += delta
-		if m.LeaseSelected < 0 {
-			m.LeaseSelected = 0
-		}
-		if m.LeaseSelected >= len(entries) {
-			m.LeaseSelected = len(entries) - 1
-		}
+		m.LeaseSelected = clampLeaseSelectionIndex(m.LeaseSelected+delta, len(entries))
 	default:
 		return
 	}
@@ -363,8 +407,11 @@ func (m *Model) moveLeaseSelection(delta int) {
 
 func (m *Model) moveLeasePage(delta int) {
 	rows := m.leaseListRows
-	if m.Focus == FocusLeaseIssues {
-		rows = m.leaseIssueListRows
+	switch m.Focus {
+	case FocusLeaseHeld:
+		rows = m.leaseHeldRows
+	case FocusLeaseWait:
+		rows = m.leaseWaitRows
 	}
 	if rows < 1 {
 		rows = 1
@@ -373,16 +420,27 @@ func (m *Model) moveLeasePage(delta int) {
 }
 
 func (m *Model) setLeaseEdge(last bool) {
+	all := m.leaseIssueEntries()
 	switch m.Focus {
-	case FocusLeaseIssues:
-		entries := m.leaseIssueEntries()
+	case FocusLeaseHeld:
+		entries := leaseHeldIssueEntries(all)
 		if len(entries) == 0 {
 			return
 		}
 		if last {
-			m.LeaseIssueSelected = len(entries) - 1
+			m.LeaseHeldSelected = len(entries) - 1
 		} else {
-			m.LeaseIssueSelected = 0
+			m.LeaseHeldSelected = 0
+		}
+	case FocusLeaseWait:
+		entries := leaseWaitIssueEntries(all)
+		if len(entries) == 0 {
+			return
+		}
+		if last {
+			m.LeaseWaitSelected = len(entries) - 1
+		} else {
+			m.LeaseWaitSelected = 0
 		}
 	case FocusLeaseList:
 		entries := m.leaseEntries()
@@ -438,18 +496,21 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 	return cell
 }
 
-// leasesBody renders the full-body Leases view: held leases on the left and
-// the Workflows issues on the right, each pane scrollable on its own.
+// leasesBody renders the full-body Leases view: held leases on the left, and
+// the right side split into a top pane of issues holding leases (HELD) and a
+// bottom pane of issues waiting for leases (WAIT). Each pane scrolls on its own.
 func (m *Model) leasesBody(width, rows int, colour bool) []string {
 	if rows < 1 {
 		return nil
 	}
-	entries := m.leaseEntries()
-	issues := m.leaseIssueEntries()
-	m.clampLeaseSelections(len(entries), len(issues))
+	leaseRows := m.leaseEntries()
+	allIssues := m.leaseIssueEntries()
+	heldIssues := leaseHeldIssueEntries(allIssues)
+	waitIssues := leaseWaitIssueEntries(allIssues)
+	m.clampLeaseSelections(len(leaseRows), len(heldIssues), len(waitIssues))
 	title := fmt.Sprintf("LEASES · %d held %s · %d %s",
-		len(entries), plural(len(entries), "lease"),
-		len(issues), plural(len(issues), "issue"))
+		len(leaseRows), plural(len(leaseRows), "lease"),
+		len(allIssues), plural(len(allIssues), "issue"))
 	lines := []string{bar(title, width, colour)}
 	if rows < 2 {
 		return lines
@@ -458,39 +519,92 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 	lines = append(lines,
 		style(line("LEASE", left), boldStyle, colour)+
 			paneDivider(" | ", colour)+
-			style(line("ISSUE", right), boldStyle, colour))
-	bodyRows := rows - 2
-	if bodyRows < 1 {
+			style(line("HELD LEASES", right), boldStyle, colour))
+	if rows < 3 {
 		return lines
 	}
-	m.leaseListRows = bodyRows
-	m.leaseIssueListRows = bodyRows
-	leaseLines := leaseListDisplayLines(entries)
-	issueLines := leaseIssueDisplayLines(issues)
-	ensureLeaseDisplayVisible(leaseLines, m.LeaseSelected, &m.LeaseOffset, bodyRows)
-	ensureLeaseDisplayVisible(issueLines, m.LeaseIssueSelected, &m.LeaseIssueOffset, bodyRows)
-	clampLeaseOffset(&m.LeaseOffset, len(leaseLines), bodyRows)
-	clampLeaseOffset(&m.LeaseIssueOffset, len(issueLines), bodyRows)
 
-	leftScrollbar := len(leaseLines) > bodyRows
+	// After the title, the right side is split into equal top and bottom
+	// sections, each with its own heading. The top heading shares the line
+	// below the title; the bottom heading sits at the midpoint of the body.
+	contentRows := rows - 2
+	areaRows := rows - 1
+	topSection := areaRows / 2
+	if topSection < 1 {
+		topSection = 1
+	}
+	bottomSection := areaRows - topSection
+	if bottomSection < 1 {
+		bottomSection = 1
+	}
+	topDataRows := topSection - 1
+	if topDataRows < 0 {
+		topDataRows = 0
+	}
+	bottomDataRows := bottomSection - 1
+	if bottomDataRows < 0 {
+		bottomDataRows = 0
+	}
+	m.leaseListRows = contentRows
+	m.leaseHeldRows = topDataRows
+	m.leaseWaitRows = bottomDataRows
+
+	leftLines := leaseListDisplayLines(leaseRows)
+	heldLines := leaseHeldDisplayLines(heldIssues)
+	waitLines := leaseWaitDisplayLines(waitIssues)
+	leftVisible := contentRows
+	heldVisible := topDataRows
+	if heldVisible < 1 {
+		heldVisible = 1
+	}
+	waitVisible := bottomDataRows
+	if waitVisible < 1 {
+		waitVisible = 1
+	}
+	ensureLeaseDisplayVisible(leftLines, m.LeaseSelected, &m.LeaseOffset, leftVisible)
+	ensureLeaseDisplayVisible(heldLines, m.LeaseHeldSelected, &m.LeaseHeldOffset, heldVisible)
+	ensureLeaseDisplayVisible(waitLines, m.LeaseWaitSelected, &m.LeaseWaitOffset, waitVisible)
+	clampLeaseOffset(&m.LeaseOffset, len(leftLines), leftVisible)
+	clampLeaseOffset(&m.LeaseHeldOffset, len(heldLines), heldVisible)
+	clampLeaseOffset(&m.LeaseWaitOffset, len(waitLines), waitVisible)
+
+	leftScrollbar := contentRows > 0 && len(leftLines) > contentRows
 	leftWidth := left
 	leftBarStart, leftBarSize := 0, 0
 	if leftScrollbar {
 		leftWidth = left - 1
-		leftBarStart, leftBarSize = scrollThumb(bodyRows, len(leaseLines), m.LeaseOffset)
+		leftBarStart, leftBarSize = scrollThumb(contentRows, len(leftLines), m.LeaseOffset)
 	}
-	rightScrollbar := len(issueLines) > bodyRows
-	rightWidth := right
-	rightBarStart, rightBarSize := 0, 0
-	if rightScrollbar {
-		rightWidth = right - 1
-		rightBarStart, rightBarSize = scrollThumb(bodyRows, len(issueLines), m.LeaseIssueOffset)
+	heldScrollbar := topDataRows > 0 && len(heldLines) > topDataRows
+	heldWidth := right
+	heldBarStart, heldBarSize := 0, 0
+	if heldScrollbar {
+		heldWidth = right - 1
+		heldBarStart, heldBarSize = scrollThumb(topDataRows, len(heldLines), m.LeaseHeldOffset)
 	}
-	for slot := 0; slot < bodyRows; slot++ {
-		leftCell := leasePaneCell(leaseLines, m.LeaseOffset+slot, slot, m.LeaseSelected,
+	waitScrollbar := bottomDataRows > 0 && len(waitLines) > bottomDataRows
+	waitWidth := right
+	waitBarStart, waitBarSize := 0, 0
+	if waitScrollbar {
+		waitWidth = right - 1
+		waitBarStart, waitBarSize = scrollThumb(bottomDataRows, len(waitLines), m.LeaseWaitOffset)
+	}
+
+	for slot := 0; slot < contentRows; slot++ {
+		leftCell := leasePaneCell(leftLines, m.LeaseOffset+slot, slot, m.LeaseSelected,
 			m.Focus == FocusLeaseList, leftWidth, colour, leftScrollbar, leftBarStart, leftBarSize)
-		rightCell := leasePaneCell(issueLines, m.LeaseIssueOffset+slot, slot, m.LeaseIssueSelected,
-			m.Focus == FocusLeaseIssues, rightWidth, colour, rightScrollbar, rightBarStart, rightBarSize)
+		var rightCell string
+		switch {
+		case slot < topDataRows:
+			rightCell = leasePaneCell(heldLines, m.LeaseHeldOffset+slot, slot, m.LeaseHeldSelected,
+				m.Focus == FocusLeaseHeld, heldWidth, colour, heldScrollbar, heldBarStart, heldBarSize)
+		case slot == topDataRows:
+			rightCell = style(line("WAIT LEASES", right), boldStyle, colour)
+		default:
+			waitSlot := slot - topDataRows - 1
+			rightCell = leasePaneCell(waitLines, m.LeaseWaitOffset+waitSlot, waitSlot, m.LeaseWaitSelected,
+				m.Focus == FocusLeaseWait, waitWidth, colour, waitScrollbar, waitBarStart, waitBarSize)
+		}
 		lines = append(lines, leftCell+paneDivider(" | ", colour)+rightCell)
 	}
 	for len(lines) < rows {
@@ -504,10 +618,12 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 
 // leaseHintBar says what the Leases view accepts.
 func (m *Model) leaseHintBar() string {
-	pane, next := "leases", "issues"
+	pane, next := "leases", "held"
 	switch m.Focus {
-	case FocusLeaseIssues:
-		pane, next = "issues", "tabs"
+	case FocusLeaseHeld:
+		pane, next = "held", "wait"
+	case FocusLeaseWait:
+		pane, next = "wait", "tabs"
 	case FocusTabs:
 		pane = "tabs"
 	}

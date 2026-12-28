@@ -24,18 +24,37 @@ func leaseViewModel() *Model {
 	return model
 }
 
-func leaseBodyCells(t *testing.T, model *Model) (left, right []string) {
+// leaseBodyPanes renders the Leases body and returns the left column, the
+// right top HELD pane rows, and the right bottom WAIT pane rows. The bottom
+// pane's heading row is used to locate the split and is omitted.
+func leaseBodyPanes(t *testing.T, model *Model, colour bool) (left, held, wait []string) {
 	t.Helper()
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+	var right []string
 	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
-		cells := strings.SplitN(row, " | ", 2)
+		var cells []string
+		if colour {
+			cells = splitPaneCells(row, 2)
+		} else {
+			cells = strings.SplitN(row, " | ", 2)
+		}
 		if len(cells) != 2 {
 			t.Fatalf("leases body row lacks divider: %q", row)
 		}
 		left = append(left, strings.TrimRight(cells[0], " "))
 		right = append(right, strings.TrimRight(cells[1], " "))
 	}
-	return left, right
+	heading := -1
+	for index, cell := range right {
+		if strings.TrimSpace(textwidth.StripANSI(cell)) == "WAIT LEASES" {
+			heading = index
+			break
+		}
+	}
+	if heading < 0 {
+		t.Fatalf("leases right pane lacks WAIT LEASES heading: %q", right)
+	}
+	return left, right[:heading], right[heading+1:]
 }
 
 func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
@@ -58,10 +77,14 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	if !strings.Contains(plain[HeaderBandRows], "LEASES · 2 held leases · 3 issues") {
 		t.Fatalf("leases title = %q", plain[HeaderBandRows])
 	}
+	heading := plain[HeaderBandRows+1]
+	if !strings.Contains(heading, "LEASE") || !strings.Contains(heading, "HELD LEASES") {
+		t.Fatalf("leases heading = %q, want LEASE and HELD LEASES", heading)
+	}
 
-	left, right := leaseBodyCells(t, model)
-	// The left pane sorts leases alphabetically and indents the holding issue by
-	// four characters below each.
+	left, held, wait := leaseBodyPanes(t, model, false)
+	// The left pane sorts held leases alphabetically and indents the holding
+	// issue by four characters below each.
 	wantLeft := []string{
 		"a:lease", "    org/repo#1",
 		"z:lease", "    org/repo#3",
@@ -78,26 +101,28 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 		t.Fatalf("left pane issue indentation = %q, %q", left[1], left[3])
 	}
 
-	// The right pane orders issues like the Workflows pane (open rows in their
-	// displayed order, then completed rows) and indents each issue's leases.
-	wantRight := []string{
+	// The right top pane orders holding issues like Workflows and lists only
+	// HELD leases under each; the completed issue with no held lease is absent.
+	wantHeld := []string{
 		"org/repo#3", "    HELD z:lease",
 		"org/repo#1", "    HELD a:lease",
-		"org/repo#2",
 	}
-	for index, want := range wantRight {
-		if index >= len(right) {
-			t.Fatalf("right pane has %d rows, need %d", len(right), len(wantRight))
+	for index, want := range wantHeld {
+		if index >= len(held) {
+			t.Fatalf("HELD pane has %d rows, need %d", len(held), len(wantHeld))
 		}
-		if !strings.Contains(right[index], want) {
-			t.Fatalf("right pane row %d = %q, want %q", index, right[index], want)
+		if !strings.Contains(held[index], want) {
+			t.Fatalf("HELD row %d = %q, want %q", index, held[index], want)
 		}
 	}
-	if !strings.HasPrefix(right[1], "    HELD z:lease") || !strings.HasPrefix(right[3], "    HELD a:lease") {
-		t.Fatalf("right pane lease indentation = %q, %q", right[1], right[3])
+	if !strings.HasPrefix(held[1], "    HELD z:lease") || !strings.HasPrefix(held[3], "    HELD a:lease") {
+		t.Fatalf("HELD lease indentation = %q, %q", held[1], held[3])
 	}
-	if strings.Contains(strings.Join(right[4:], " "), "lease") {
-		t.Fatalf("issue without a lease shows one: %q", right[4:])
+	if strings.Contains(strings.Join(held[4:], " "), "org/repo#2") {
+		t.Fatalf("HELD pane includes an issue with no held lease: %q", held[4:])
+	}
+	if len(wait) == 0 || !strings.Contains(wait[0], "no waiting leases") {
+		t.Fatalf("WAIT pane = %q, want empty notice", wait)
 	}
 }
 
@@ -108,30 +133,41 @@ func TestLeasesViewTabsFocusAndSwitch(t *testing.T) {
 		t.Fatalf("active tab = %d, want Leases", model.activeTabIndex())
 	}
 	model.key("tab")
-	if model.Focus != FocusLeaseIssues {
-		t.Fatalf("Tab from lease list moved to focus %d, want issues", model.Focus)
+	if model.Focus != FocusLeaseHeld {
+		t.Fatalf("Tab from lease list moved to focus %d, want HELD pane", model.Focus)
+	}
+	if !strings.Contains(model.hintBar(), "Tab→wait") {
+		t.Fatalf("HELD hint = %q", model.hintBar())
+	}
+	model.key("tab")
+	if model.Focus != FocusLeaseWait {
+		t.Fatalf("Tab from HELD moved to focus %d, want WAIT pane", model.Focus)
 	}
 	if !strings.Contains(model.hintBar(), "Tab→tabs") {
-		t.Fatalf("issues hint = %q", model.hintBar())
+		t.Fatalf("WAIT hint = %q", model.hintBar())
 	}
 	model.key("left")
 	if model.Focus != FocusLeaseList {
 		t.Fatalf("left arrow moved to focus %d, want lease list", model.Focus)
 	}
 	model.key("right")
-	if model.Focus != FocusLeaseIssues {
-		t.Fatalf("right arrow moved to focus %d, want issues", model.Focus)
+	if model.Focus != FocusLeaseHeld {
+		t.Fatalf("right arrow moved to focus %d, want HELD pane", model.Focus)
+	}
+	model.key("tab")
+	if model.Focus != FocusLeaseWait {
+		t.Fatalf("Tab from HELD moved to focus %d, want WAIT pane", model.Focus)
 	}
 	model.key("tab")
 	if model.Focus != FocusTabs {
-		t.Fatalf("Tab from issues moved to focus %d, want tabs", model.Focus)
+		t.Fatalf("Tab from WAIT moved to focus %d, want tabs", model.Focus)
 	}
 	if !strings.Contains(model.hintBar(), "Tab→leases") {
 		t.Fatalf("tab-layer hint = %q", model.hintBar())
 	}
 	model.key("back-tab")
-	if model.Focus != FocusLeaseIssues {
-		t.Fatalf("Shift-Tab from tabs moved to focus %d, want issues", model.Focus)
+	if model.Focus != FocusLeaseWait {
+		t.Fatalf("Shift-Tab from tabs moved to focus %d, want WAIT pane", model.Focus)
 	}
 
 	model.key("ctrl-e")
@@ -157,59 +193,49 @@ func TestLeasesViewCursorMovesWithinFocusedPane(t *testing.T) {
 	model := leaseViewModel()
 	model.key("ctrl-l")
 	model.key("end")
-	left, _ := leaseBodyCells(t, model)
+	left, _, _ := leaseBodyPanes(t, model, false)
 	if !strings.Contains(left[2], "[z:lease") {
 		t.Fatalf("left pane selection did not move to last lease: %q", left)
 	}
 	model.key("right")
 	model.key("down")
-	_, right := leaseBodyCells(t, model)
-	if !strings.Contains(right[2], "[org/repo#1") {
-		t.Fatalf("right pane selection did not move to second issue: %q", right)
+	_, held, _ := leaseBodyPanes(t, model, false)
+	if !strings.Contains(held[2], "[org/repo#1") {
+		t.Fatalf("HELD pane selection did not move to second issue: %q", held)
 	}
 	model.key("home")
-	_, right = leaseBodyCells(t, model)
-	if !strings.Contains(right[0], "[org/repo#3") {
-		t.Fatalf("Home did not select first issue: %q", right)
+	_, held, _ = leaseBodyPanes(t, model, false)
+	if !strings.Contains(held[0], "[org/repo#3") {
+		t.Fatalf("Home did not select first HELD issue: %q", held)
 	}
 }
 
 func TestLeasesViewHighlightsLeaseHoldingIssuesInGreen(t *testing.T) {
 	model := leaseViewModel()
-	model.Rows = append(model.Rows, Row{Key: "repo-00000004", Issue: "org/repo#4", Verdict: "working"})
+	model.Rows = append(model.Rows, Row{Key: "repo-00000004", Issue: "org/repo#4", Verdict: "working", HeldLeases: []string{"b:lease"}})
 	model.key("ctrl-l")
 	model.key("right")
 	model.key("end")
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	var right []string
-	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
-		cells := splitPaneCells(row, 2)
-		if len(cells) != 2 {
-			t.Fatalf("leases body row lacks divider: %q", row)
+	_, held, _ := leaseBodyPanes(t, model, true)
+	// #4 is selected with the cursor; #3 and #1 are unselected and green. The
+	// nested HELD lease lines stay default.
+	if !strings.Contains(held[0], greenStyle) || !strings.Contains(held[0], "org/repo#3") {
+		t.Fatalf("lease-holding issue #3 = %q, want green", held[0])
+	}
+	for _, index := range []int{1, 3} {
+		if strings.Contains(held[index], greenStyle) {
+			t.Fatalf("nested lease line %d = %q, want default colour", index, held[index])
 		}
-		right = append(right, cells[1])
 	}
-	// Open issue rows holding leases are green; the nested lease line and an
-	// issue holding no lease stay default; the selected closed issue keeps the
-	// cursor style rather than green.
-	if !strings.Contains(right[0], greenStyle) || !strings.Contains(right[0], "org/repo#3") {
-		t.Fatalf("lease-holding issue #3 = %q, want green", right[0])
+	if !strings.Contains(held[2], greenStyle) || !strings.Contains(held[2], "org/repo#1") {
+		t.Fatalf("lease-holding issue #1 = %q, want green", held[2])
 	}
-	if strings.Contains(right[1], greenStyle) {
-		t.Fatalf("nested lease line = %q, want default colour", right[1])
-	}
-	if !strings.Contains(right[2], greenStyle) || !strings.Contains(right[2], "org/repo#1") {
-		t.Fatalf("lease-holding issue #1 = %q, want green", right[2])
-	}
-	if strings.Contains(right[4], greenStyle) || !strings.Contains(right[4], "org/repo#4") {
-		t.Fatalf("issue without lease = %q, want default colour", right[4])
-	}
-	if strings.Contains(right[5], greenStyle) || !strings.Contains(right[5], selectStyle) {
-		t.Fatalf("selected issue without lease = %q, want cursor style, not green", right[5])
+	if strings.Contains(held[4], greenStyle) || !strings.Contains(held[4], selectStyle) {
+		t.Fatalf("selected issue #4 = %q, want cursor style, not green", held[4])
 	}
 }
 
-func TestLeasesViewShowsHeldAndWaitingLeasesWithCyanWaitingIssues(t *testing.T) {
+func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	model := leaseViewModel()
 	model.Rows = []Row{
 		{Key: "repo-00000005", Issue: "org/repo#5", Verdict: "lease-pending",
@@ -217,55 +243,77 @@ func TestLeasesViewShowsHeldAndWaitingLeasesWithCyanWaitingIssues(t *testing.T) 
 		{Key: "repo-00000006", Issue: "org/repo#6", Verdict: "lease-pending",
 			WaitingLeases: []string{"w:c"}},
 		{Key: "repo-00000007", Issue: "org/repo#7", Verdict: "working"},
+		{Key: "repo-00000008", Issue: "org/repo#8", Verdict: "working",
+			HeldLeases: []string{"k:lease"}},
+		{Key: "repo-00000009", Issue: "org/repo#9", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:d"}},
 	}
 	model.key("ctrl-l")
 	model.key("right")
 	model.key("end")
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
-	var right []string
-	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
-		cells := splitPaneCells(row, 2)
-		if len(cells) != 2 {
-			t.Fatalf("leases body row lacks divider: %q", row)
-		}
-		right = append(right, cells[1])
-	}
-	wantText := []string{
+	model.key("tab")
+	model.key("end")
+	_, held, wait := leaseBodyPanes(t, model, true)
+	wantHeld := []string{
 		"org/repo#5",
 		"    HELD h:lease",
+		"org/repo#8",
+		"    HELD k:lease",
+	}
+	for index, want := range wantHeld {
+		if index >= len(held) || !strings.Contains(held[index], want) {
+			t.Fatalf("HELD row %d = %q, want %q", index, held[index], want)
+		}
+	}
+	wantWait := []string{
+		"org/repo#5",
 		"    WAIT w:a",
 		"    WAIT w:z",
 		"org/repo#6",
 		"    WAIT w:c",
-		"org/repo#7",
+		"org/repo#9",
+		"    WAIT w:d",
 	}
-	for index, want := range wantText {
-		if index >= len(right) || !strings.Contains(right[index], want) {
-			t.Fatalf("right pane row %d = %q, want %q", index, right[index], want)
+	for index, want := range wantWait {
+		if index >= len(wait) || !strings.Contains(wait[index], want) {
+			t.Fatalf("WAIT row %d = %q, want %q", index, wait[index], want)
 		}
 	}
-	// Waiting takes precedence over holding, so issue #5 is cyan rather than
-	// green. Nestled lease lines stay default, and the selected non-waiting
-	// issue keeps the cursor style.
-	if !strings.Contains(right[0], cyanStyle) || strings.Contains(right[0], greenStyle) {
-		t.Fatalf("waiting issue #5 = %q, want cyan", right[0])
+	// Issue #5 both holds and waits, so it is cyan in both panes; the selected
+	// issue in each pane keeps its cursor style. Nested lease lines stay default.
+	if !strings.Contains(held[0], cyanStyle) || strings.Contains(held[0], greenStyle) {
+		t.Fatalf("dual HELD/WAIT issue #5 = %q, want cyan", held[0])
 	}
-	for _, index := range []int{1, 2, 3} {
-		if strings.Contains(right[index], cyanStyle) || strings.Contains(right[index], greenStyle) {
-			t.Fatalf("nested lease row %d = %q, want default colour", index, right[index])
+	if !strings.Contains(held[1], "HELD h:lease") || strings.Contains(held[1], cyanStyle) || strings.Contains(held[1], greenStyle) {
+		t.Fatalf("nested HELD line = %q, want default colour", held[1])
+	}
+	if !strings.Contains(held[2], selectionStyle) {
+		t.Fatalf("selected HELD issue #8 = %q, want selection style", held[2])
+	}
+	if !strings.Contains(wait[0], cyanStyle) {
+		t.Fatalf("waiting issue #5 = %q, want cyan", wait[0])
+	}
+	for _, index := range []int{1, 2, 4} {
+		if strings.Contains(wait[index], cyanStyle) {
+			t.Fatalf("nested WAIT line %d = %q, want default colour", index, wait[index])
 		}
 	}
-	if !strings.Contains(right[4], cyanStyle) {
-		t.Fatalf("waiting-only issue #6 = %q, want cyan", right[4])
+	if !strings.Contains(wait[3], cyanStyle) {
+		t.Fatalf("waiting-only issue #6 = %q, want cyan", wait[3])
 	}
-	if strings.Contains(right[6], cyanStyle) || !strings.Contains(right[6], selectStyle) {
-		t.Fatalf("selected issue #7 = %q, want cursor style, not cyan", right[6])
+	if strings.Contains(wait[5], cyanStyle) || !strings.Contains(wait[5], selectStyle) {
+		t.Fatalf("selected WAIT issue #9 = %q, want cursor style, not cyan", wait[5])
 	}
 
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	for _, row := range plain[HeaderBandRows+2 : len(rows)-1] {
-		if strings.Contains(row, "\x1b[") {
-			t.Fatalf("plain Leases row carries an escape: %q", row)
-		}
+	// Colour never leaks into plain output.
+	plainLeft, plainHeld, plainWait := leaseBodyPanes(t, model, false)
+	if strings.Contains(strings.Join(append(append(plainLeft, plainHeld...), plainWait...), " "), "\x1b[") {
+		t.Fatal("plain Leases panes carry an escape sequence")
+	}
+	if !strings.Contains(strings.Join(plainHeld, " "), "HELD h:lease") || strings.Contains(strings.Join(plainHeld, " "), "WAIT w:") {
+		t.Fatalf("plain HELD pane mixed lease kinds: %q", plainHeld)
+	}
+	if !strings.Contains(strings.Join(plainWait, " "), "WAIT w:a") || strings.Contains(strings.Join(plainWait, " "), "HELD h:lease") {
+		t.Fatalf("plain WAIT pane mixed lease kinds: %q", plainWait)
 	}
 }
