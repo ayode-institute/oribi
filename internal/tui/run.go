@@ -79,8 +79,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		return fmt.Errorf("enter terminal raw mode: %w", err)
 	}
 	defer func() { _ = term.Restore(int(os.Stdin.Fd()), previous) }()
-	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1007h")
-	defer fmt.Print("\x1b[?1007l\x1b[?25h\x1b[?1049l")
+	// Enable xterm modifyOtherKeys so Ctrl-M is reported distinctly from Enter,
+	// while Ctrl-W/E/L keep their control-key names. Restore it on exit.
+	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[>4;2m")
+	defer fmt.Print("\x1b[>4;0m\x1b[?1007l\x1b[?25h\x1b[?1049l")
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM, syscall.SIGWINCH)
