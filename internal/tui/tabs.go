@@ -8,13 +8,16 @@ package tui
 
 import "strings"
 
-// tabNames are the two top-level screens. Workflows is the board; Escalations
-// is the questions/decisions list.
-var tabNames = []string{"Workflows", "Escalations"}
+// tabNames are the three top-level screens. Workflows is the board; Escalations
+// is the questions/decisions list; Leases is the held-lease view.
+var tabNames = []string{"Workflows", "Escalations", "Leases"}
 
 func (m *Model) activeTabIndex() int {
 	if m.QuestionsOpen {
 		return 1
+	}
+	if m.LeasesOpen {
+		return 2
 	}
 	return 0
 }
@@ -22,9 +25,15 @@ func (m *Model) activeTabIndex() int {
 func (m *Model) setActiveTab(index int) {
 	switch index {
 	case 1:
+		m.closeLeases()
 		m.openQuestions()
+	case 2:
+		m.closeQuestions()
+		m.QuestionNotice = ""
+		m.openLeases()
 	default:
 		m.closeQuestions()
+		m.closeLeases()
 		m.QuestionNotice = ""
 	}
 }

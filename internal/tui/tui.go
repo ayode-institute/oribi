@@ -12,7 +12,7 @@
 // filesystem gauges on the right; row 5 carries the process history beside the
 // disk gauge; row 6 the load history beside the disk history; row 7 the
 // byte-rate band, a fourth configured filesystem gauge and the live tally; row
-// 8 the Workflows/Escalations tab layer; row 9 the pane headings beside
+// 8 the Workflows/Escalations/Leases tab layer; row 9 the pane headings beside
 // SELECTED DETAILS and SELECTION DETAILS. The last row is the control legend.
 // Host metrics are host-local, so they stay live when the registry is stale or
 // unreadable.
@@ -133,6 +133,8 @@ const (
 	FocusQuestionList
 	FocusQuestionHistory
 	FocusQuestionDetail
+	FocusLeaseList
+	FocusLeaseIssues
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -334,6 +336,11 @@ type Row struct {
 	// Escalation is the human escalation the row is suspended on, when one is
 	// recorded and answerable. Nil for every other row.
 	Escalation *Escalation
+	// HeldLeases are the resource keys of the lease this row's route holds, when
+	// the writer recorded the lease state as held. It is attached from Eland's
+	// live-view document because the row schema does not carry the lease
+	// snapshot itself.
+	HeldLeases []string
 }
 
 // Completed reports whether the row is a terminal route — the board's closed
@@ -494,6 +501,17 @@ type Model struct {
 	questionDetailCount   int
 	questionDetailKey     string
 	questionDetailOptions bool
+	// LeasesOpen draws the full-body Leases view instead of the board. The left
+	// pane lists held leases with their holder issue and the right pane lists the
+	// Workflows issues with their held leases; each pane has its own selection
+	// and scroll window.
+	LeasesOpen         bool
+	LeaseSelected      int
+	LeaseOffset        int
+	LeaseIssueSelected int
+	LeaseIssueOffset   int
+	leaseListRows      int
+	leaseIssueListRows int
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
@@ -714,6 +732,19 @@ func (e entry) selectable() bool { return !e.divider && !e.summary }
 // the columns beneath the heading stay aligned.
 const statusWidth = 4
 
+// splitWorkflowRows groups the rows the way the Workflows left-most pane draws
+// them: open rows first, then completed rows, preserving each group's order.
+func splitWorkflowRows(rows []Row) (open, closed []Row) {
+	for _, row := range rows {
+		if row.Completed() {
+			closed = append(closed, row)
+		} else {
+			open = append(open, row)
+		}
+	}
+	return open, closed
+}
+
 // flatten turns the rows into the visible lines. A job is one line: there is
 // nothing below it to open, because its record pane carries every producer.
 // Completed terminal rows sit below a horizontal divider when both groups
@@ -723,14 +754,7 @@ func (m *Model) flatten(left int, now time.Time) []entry {
 	if len(m.Rows) == 0 {
 		return nil
 	}
-	openRows, closedRows := []Row{}, []Row{}
-	for _, row := range m.Rows {
-		if row.Completed() {
-			closedRows = append(closedRows, row)
-		} else {
-			openRows = append(openRows, row)
-		}
-	}
+	openRows, closedRows := splitWorkflowRows(m.Rows)
 	out := make([]entry, 0, len(m.Rows)+3)
 	appendRows := func(rows []Row) {
 		for _, row := range rows {
@@ -3156,6 +3180,8 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		titleBar = []string{line("DECISION ACTIONS", width)}
 	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
+	} else if m.LeasesOpen {
+		titleBar = []string{line("LEASES", width)}
 	}
 	questionTally := m.questionTallyCell(right, colour)
 	return []string{
@@ -3221,6 +3247,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	if m.QuestionsOpen {
 		lines = append(lines, m.questionsBody(width, rows, now, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.LeasesOpen {
+		lines = append(lines, m.leasesBody(width, rows, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
@@ -3540,12 +3571,18 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→current · ⇧Tab→detail · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · Tab→jobs · ⇧Tab→selection · q quit"
+		if m.LeasesOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→leases · ⇧Tab→issues · q quit"
+		}
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
+	}
+	if m.LeasesOpen {
+		return m.leaseHintBar()
 	}
 	if m.AnswerPrompt != nil {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)

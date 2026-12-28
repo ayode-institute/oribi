@@ -925,6 +925,7 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"E", "E", "escalations"},
 		{"ctrl-w", "\x17", "ctrl-w"},
 		{"ctrl-e", "\x05", "ctrl-e"},
+		{"ctrl-l", "\x0c", "ctrl-l"},
 		{"t", "t", "text"},
 		{"T", "T", "text"},
 		{"g", "g", "graphic"},

@@ -401,17 +401,22 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W and Ctrl-E switch the top-level tabs from anywhere outside a modal
-	// editor, including from a body pane or the tab layer itself.
+	// Ctrl-W, Ctrl-E and Ctrl-L switch the top-level tabs from anywhere outside a
+	// modal editor, including from a body pane or the tab layer itself.
 	switch pressed {
 	case "ctrl-w":
-		if m.QuestionsOpen {
+		if m.activeTabIndex() != 0 {
 			m.setActiveTab(0)
 		}
 		return true
 	case "ctrl-e":
-		if !m.QuestionsOpen {
+		if m.activeTabIndex() != 1 {
 			m.setActiveTab(1)
+		}
+		return true
+	case "ctrl-l":
+		if m.activeTabIndex() != 2 {
+			m.setActiveTab(2)
 		}
 		return true
 	}
@@ -424,23 +429,29 @@ func (m *Model) key(pressed string) bool {
 			m.selectTab(1)
 			return true
 		case "tab":
-			if m.QuestionsOpen {
+			switch {
+			case m.QuestionsOpen:
 				m.setQuestionFocus(FocusQuestionList)
-			} else {
+			case m.LeasesOpen:
+				m.setLeaseFocus(FocusLeaseList)
+			default:
 				m.setFocus(FocusJobs)
 			}
 			return true
 		case "back-tab":
-			if m.QuestionsOpen {
+			switch {
+			case m.QuestionsOpen:
 				m.setQuestionFocus(FocusQuestionDetail)
-			} else {
+			case m.LeasesOpen:
+				m.setLeaseFocus(FocusLeaseIssues)
+			default:
 				m.setFocus(FocusSelection)
 			}
 			return true
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen {
+			if m.QuestionsOpen || m.LeasesOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -448,16 +459,19 @@ func (m *Model) key(pressed string) bool {
 			if m.QuestionsOpen {
 				m.setActiveTab(0)
 			} else {
-				m.openQuestions()
+				m.setActiveTab(1)
 			}
 			return true
 		}
-		if m.QuestionsOpen {
+		if m.QuestionsOpen || m.LeasesOpen {
 			return true
 		}
 	}
 	if m.QuestionsOpen {
 		return m.questionsKey(pressed)
+	}
+	if m.LeasesOpen {
+		return m.leasesKey(pressed)
 	}
 	if pressed == "escalations" {
 		m.toggleQuestions()
@@ -932,6 +946,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "ctrl-w"
 		case 0x05: // Ctrl-E
 			output <- "ctrl-e"
+		case 0x0c: // Ctrl-L
+			output <- "ctrl-l"
 		case 'y', 'Y':
 			output <- "yes"
 		case 'n', 'N':

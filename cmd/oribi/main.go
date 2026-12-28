@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -162,6 +163,7 @@ type viewState struct {
 func (s *viewState) update(payload elandview.LivePayload) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	attachHeldLeases(&payload)
 	s.document = payload.Document
 	s.rows = payload.Rows
 	s.questions = payload.Questions
@@ -169,6 +171,45 @@ func (s *viewState) update(payload elandview.LivePayload) {
 	s.instances = map[string]render.Instance{}
 	for _, instance := range payload.Document.Instances {
 		s.instances[instance.Key] = instance
+	}
+}
+
+// attachHeldLeases carries each live row's held lease keys from Eland's
+// live-view document onto the row the TUI draws. Only a recorded held lease
+// contributes: pending and none states are not leases held by the issue.
+func attachHeldLeases(payload *elandview.LivePayload) {
+	held := map[string][]string{}
+	for _, instance := range payload.Document.Instances {
+		if instance.Lease == nil || instance.Lease.State != records.LeaseHeld {
+			continue
+		}
+		seen := map[string]bool{}
+		keys := make([]string, 0, len(instance.Lease.Keys))
+		for _, raw := range instance.Lease.Keys {
+			key := strings.TrimSpace(raw)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			keys = append(keys, key)
+		}
+		if len(keys) == 0 {
+			if id := strings.TrimSpace(instance.Lease.LeaseID); id != "" {
+				keys = append(keys, id)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		held[instance.Key] = keys
+	}
+	for index := range payload.Rows {
+		if keys := held[payload.Rows[index].Key]; len(keys) > 0 {
+			payload.Rows[index].HeldLeases = append([]string(nil), keys...)
+		} else {
+			payload.Rows[index].HeldLeases = nil
+		}
 	}
 }
 
