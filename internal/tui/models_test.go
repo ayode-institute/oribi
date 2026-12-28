@@ -92,11 +92,11 @@ func TestModelMicroCentsFormatting(t *testing.T) {
 		want  string
 	}{
 		{nil, "-"},
-		{floatPointer(0.0000001), "10"},
-		{floatPointer(0.0000005), "50"},
-		{floatPointer(0.00000001), "1"},
-		{floatPointer(0.000000018), "1.8"},
-		{floatPointer(0.00000375), "375"},
+		{floatPointer(0.0000001), "10.00"},
+		{floatPointer(0.0000005), "50.00"},
+		{floatPointer(0.00000001), "1.00"},
+		{floatPointer(0.000000018), "1.80"},
+		{floatPointer(0.00000375), "375.00"},
 	} {
 		if got := modelMicroCents(tc.value); got != tc.want {
 			t.Errorf("modelMicroCents(%v) = %q, want %q", tc.value, got, tc.want)
@@ -391,7 +391,7 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 		}
 		start = end + 1
 	}
-	if cells[4] != "20" || cells[5] != "80" || cells[6] != "2" {
-		t.Fatalf("selected µ¢ prices = %v, want 20/80/2", cells)
+	if cells[4] != "20.00" || cells[5] != "80.00" || cells[6] != "2.00" {
+		t.Fatalf("selected µ¢ prices = %v, want 20.00/80.00/2.00", cells)
 	}
 }

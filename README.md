@@ -788,7 +788,8 @@ lists all models currently in use in alphabetical order by display model name
 as one column row per model, with the column headings displayed in the title bar
 in the same style as the Workflows left-most pane. The columns are `PROVIDER`,
 `CREATOR`, `MODEL`, `EFFORT`, per-token `IN µ¢` / `OUT µ¢` / `CACHED µ¢`
-(micro-cents per token: dollars per token × 1e8), `TOK IN`, `TOK OUT`,
+(micro-cents per token: dollars per token × 1e8, shown with two decimal places),
+`TOK IN`, `TOK OUT`,
 `TOK CACHED`, `REASON`, `CALLS` and `COST`; numeric columns are right justified,
 token counts are compact and an asterisk on the total cost marks an estimated
 total. Selection brackets occupy reserved cells at the line edges so selecting a
