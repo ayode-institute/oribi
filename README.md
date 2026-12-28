@@ -741,16 +741,17 @@ sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | 5 | process-count history | `Disk` queue depth | (blank; reserved) |
 | 6 | load history | disk queue-depth history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | fourth configured filesystem (when configured) | the live tally: `2 live · 2 working` |
-| 8 | **Tabs**: `Workflows` / `Escalations` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
+| 8 | **Tabs**: `Workflows` / `Escalations` / `Leases` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
 | 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
 | 10 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 The **Tabs** row (row 8, immediately below the stats view) switches between the
-two screens: **Workflows** (the board) and **Escalations** (the questions and
-decisions list). Each tab's first character is underlined as its accelerator:
-`Ctrl-W` switches to Workflows and `Ctrl-E` to Escalations from any non-modal
-pane; while the cursor is on the tab layer it stays there. `Tab`/`Shift-Tab`
+three screens: **Workflows** (the board), **Escalations** (the questions and
+decisions list) and **Leases** (the held-lease view). Each tab's first character
+is underlined as its accelerator: `Ctrl-W` switches to Workflows, `Ctrl-E` to
+Escalations and `Ctrl-L` to Leases from any non-modal pane; while the cursor is
+on the tab layer it stays there. `Tab`/`Shift-Tab`
 moves the cursor to the tab layer; `←`/`→` switches the active tab while the
 cursor is there; `Tab` then enters the active screen. The inverse-white cursor is
 drawn only in the pane that holds it: when the cursor is on the tab layer, only
@@ -759,6 +760,18 @@ the current and history lists, and the selected detail line, keep bright-white
 `[brackets]` when the cursor moves to another pane, so each downstream pane
 shows which upstream item was selected. `e` still opens Escalations directly
 with the cursor on the current list.
+
+The **Leases** view presents two panes. The left pane lists the held leases
+sorted alphabetically, with the issue holding each lease indented four
+characters below it. The right pane lists the issues in the same order as the
+Workflows left-most pane, with any held leases for each issue indented four
+characters below it. Only leases whose recorded state is `held` appear; pending
+and empty lease states are omitted. `Tab`/`Shift-Tab` move the cursor across the
+tab layer and the two panes, `←`/`→` switch directly between the lease list and
+the issue list, and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move within the focused
+pane. Each pane scrolls independently and shows a scrollbar when its lines
+outgrow the window. `Esc` returns to Workflows; `Ctrl-W`, `Ctrl-E` and `Ctrl-L`
+switch screens from anywhere outside a modal editor.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'
@@ -1199,9 +1212,10 @@ keeps its previous value until a real interval has passed.
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
 | `←` / `→` | on the `logs` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
-| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, or between the tab layer, the current list, the history list and the detail pane on Escalations, forward or back |
-| `←` / `→` | on the tab layer, switch between Workflows and Escalations; in Escalations, switch between the current list and the history list |
-| `Ctrl-W` / `Ctrl-E` | switch the top-level screen to **Workflows** / **Escalations** from any non-modal pane |
+| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, between the tab layer, the current list, the history list and the detail pane on Escalations, or between the tab layer and the two panes on Leases, forward or back |
+| `←` / `→` | on the tab layer, switch between Workflows, Escalations and Leases; in Escalations, switch between the current list and the history list; in Leases, switch between the lease list and the issue list |
+| `Ctrl-W` / `Ctrl-E` / `Ctrl-L` | switch the top-level screen to **Workflows** / **Escalations** / **Leases** from any non-modal pane |
+| `Esc` | close the Leases view and return to Workflows |
 | `t` / `g` | in the job list, show the selected job's **text** (progress analysis) or **graphic** (owning-agent route diagram) in the right column |
 | `p` | on an open job line in the Workflows job list whose newest Sassaby `@control` state is `running`, ask Eland to pause the instance; unavailable for `pause-effective`, `pause-requested`, `resume-requested` and absent `@control` rows |
 | `r` | on an open job line whose newest Sassaby `@control` state is `pause-effective` (paused), ask Eland to resume the instance; on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n). The two states are mutually exclusive; lowercase `r` no longer refreshes |
