@@ -3943,3 +3943,61 @@ func TestPaneDividersUseTitleBarStyle(t *testing.T) {
 		}
 	}
 }
+
+// The Workflows far-right pane leads the progress analysis with the selected
+// issue's title in bold and its description when one is recorded. A row without
+// metadata keeps the old layout.
+func TestProgressAnalysisShowsIssueTitleAndDescription(t *testing.T) {
+	model := testModel()
+	model.Rows[0].Title = "A clear issue title"
+	model.Rows[0].Description = "A description that should appear under the title."
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "analysis body"}})
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	right := func(row string) string {
+		index := strings.LastIndex(row, " | ")
+		if index < 0 {
+			return ""
+		}
+		return row[index+3:]
+	}
+	titleRow := -1
+	progressRow := -1
+	var description strings.Builder
+	for index, row := range rows[HeaderBandRows : len(rows)-1] {
+		cell := right(row)
+		if strings.Contains(cell, "A clear issue title") {
+			titleRow = index
+			if !strings.Contains(cell, boldStyle+"A clear issue title"+resetStyle) {
+				t.Fatalf("title row = %q, want bold title", cell)
+			}
+		}
+		if strings.Contains(cell, "PROGRESS ANALYSIS") {
+			progressRow = index
+			break
+		}
+		if titleRow >= 0 && index > titleRow {
+			description.WriteString(cell)
+		}
+	}
+	if titleRow < 0 || progressRow < 0 || titleRow >= progressRow {
+		t.Fatalf("title row %d, progress row %d: title must appear above PROGRESS ANALYSIS", titleRow, progressRow)
+	}
+	for _, want := range []string{"description that should appear under", "the title."} {
+		if !strings.Contains(description.String(), want) {
+			t.Fatalf("description missing %q from far-right pane: %q", want, description.String())
+		}
+	}
+
+	plain := testModel()
+	plain.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "analysis body"}})
+	plainRows := split(plain.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	found := false
+	for _, row := range plainRows[HeaderBandRows : len(plainRows)-1] {
+		if strings.Contains(right(row), "PROGRESS ANALYSIS") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("rows without title/description lost PROGRESS ANALYSIS")
+	}
+}

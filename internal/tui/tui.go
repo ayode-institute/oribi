@@ -297,10 +297,12 @@ type HistoryStat struct {
 
 // Row is one live instance: the one line the board shows for it.
 type Row struct {
-	Key      string
-	Issue    string
-	Verdict  string
-	Workflow string
+	Key         string
+	Issue       string
+	Title       string
+	Description string
+	Verdict     string
+	Workflow    string
 	// Kind is the queue row's kind (author, route, run), and QueueStatus its
 	// admission status. StateKind is the workflow state's kind.
 	Kind        string
@@ -956,9 +958,11 @@ func (m *Model) analysisShown() bool {
 
 // analysisColumn wraps the progress analysis into the details column. The
 // heading names it, because it replaces the selection's description and a reader
-// must not mistake one for the other.
+// must not mistake one for the other. The selected issue's title (in bold) and
+// optional description lead the column, above that heading.
 func (m *Model) analysisColumn(width int, colour bool) []string {
-	lines := []string{"PROGRESS ANALYSIS", ""}
+	lines := m.issueHeaderLines(width, colour)
+	lines = append(lines, "PROGRESS ANALYSIS", "")
 	if len(m.analysis) == 0 && m.analysisPending {
 		lines = append(lines, wrapWords("Reading progress analysis…", width)...)
 	}
@@ -969,6 +973,43 @@ func (m *Model) analysisColumn(width int, colour bool) []string {
 			}
 			lines = append(lines, row)
 		}
+	}
+	return lines
+}
+
+// issueHeaderLines renders the selected row's issue title in bold and its
+// description when one was recorded, wrapped to the pane. Nothing is emitted
+// when both are absent, so a row without metadata keeps the analysis layout.
+func (m *Model) issueHeaderLines(width int, colour bool) []string {
+	row, ok := m.selectedRow()
+	if !ok {
+		return nil
+	}
+	var lines []string
+	if title := strings.TrimSpace(row.Title); title != "" {
+		for _, text := range wrapIssueText(title, width) {
+			lines = append(lines, style(text, boldStyle, colour))
+		}
+	}
+	if description := strings.TrimSpace(row.Description); description != "" {
+		lines = append(lines, wrapIssueText(description, width)...)
+	}
+	if len(lines) > 0 {
+		lines = append(lines, "")
+	}
+	return lines
+}
+
+// wrapIssueText wraps issue metadata prose to the pane, keeping explicit line
+// breaks as paragraph boundaries.
+func wrapIssueText(text string, width int) []string {
+	var lines []string
+	for _, paragraph := range strings.Split(text, "\n") {
+		paragraph = strings.TrimSpace(clean(paragraph))
+		if paragraph == "" {
+			continue
+		}
+		lines = append(lines, wrapWords(paragraph, width)...)
 	}
 	return lines
 }
