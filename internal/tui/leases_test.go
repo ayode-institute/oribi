@@ -173,3 +173,38 @@ func TestLeasesViewCursorMovesWithinFocusedPane(t *testing.T) {
 		t.Fatalf("Home did not select first issue: %q", right)
 	}
 }
+
+func TestLeasesViewHighlightsLeaseHoldingIssuesInGreen(t *testing.T) {
+	model := leaseViewModel()
+	model.Rows = append(model.Rows, Row{Key: "repo-00000004", Issue: "org/repo#4", Verdict: "working"})
+	model.key("ctrl-l")
+	model.key("right")
+	model.key("end")
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	var right []string
+	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
+		cells := splitPaneCells(row, 2)
+		if len(cells) != 2 {
+			t.Fatalf("leases body row lacks divider: %q", row)
+		}
+		right = append(right, cells[1])
+	}
+	// Open issue rows holding leases are green; the nested lease line and an
+	// issue holding no lease stay default; the selected closed issue keeps the
+	// cursor style rather than green.
+	if !strings.Contains(right[0], greenStyle) || !strings.Contains(right[0], "org/repo#3") {
+		t.Fatalf("lease-holding issue #3 = %q, want green", right[0])
+	}
+	if strings.Contains(right[1], greenStyle) {
+		t.Fatalf("nested lease line = %q, want default colour", right[1])
+	}
+	if !strings.Contains(right[2], greenStyle) || !strings.Contains(right[2], "org/repo#1") {
+		t.Fatalf("lease-holding issue #1 = %q, want green", right[2])
+	}
+	if strings.Contains(right[4], greenStyle) || !strings.Contains(right[4], "org/repo#4") {
+		t.Fatalf("issue without lease = %q, want default colour", right[4])
+	}
+	if strings.Contains(right[5], greenStyle) || !strings.Contains(right[5], selectStyle) {
+		t.Fatalf("selected issue without lease = %q, want cursor style, not green", right[5])
+	}
+}

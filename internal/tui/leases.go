@@ -31,6 +31,9 @@ type leaseDisplayLine struct {
 	text  string
 	entry int
 	top   bool
+	// holdsLease marks a top-level issue line whose issue holds at least one
+	// lease. The Leases view renders it in green.
+	holdsLease bool
 }
 
 // leaseIssueLabel names the issue a row belongs to, falling back to the live
@@ -122,7 +125,10 @@ func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 	}
 	lines := make([]leaseDisplayLine, 0, len(entries)*2)
 	for index, entry := range entries {
-		lines = append(lines, leaseDisplayLine{text: entry.Issue, entry: index, top: true})
+		lines = append(lines, leaseDisplayLine{
+			text: entry.Issue, entry: index, top: true,
+			holdsLease: len(entry.Leases) > 0,
+		})
 		for _, lease := range entry.Leases {
 			lines = append(lines, leaseDisplayLine{text: "    " + lease, entry: index})
 		}
@@ -399,6 +405,8 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 			} else {
 				cell = style(text, selectionStyle, colour)
 			}
+		} else if item.top && item.holdsLease {
+			cell = style(line(item.text, width), greenStyle, colour)
 		} else {
 			cell = line(item.text, width)
 		}
