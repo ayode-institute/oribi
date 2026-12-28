@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 // openModels switches the body to the Agents view.
@@ -203,6 +205,10 @@ func modelColumnWidths(width int) (provider, creator, model, effort, inCost, out
 		tokenIn, tokenOut, tokenCached, reasoning, calls, cost
 }
 
+func modelRightCell(value string, width int) string {
+	return line(textwidth.PadLeft(value, width), width)
+}
+
 func modelColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost string) string {
 	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth,
 		tokenInWidth, tokenOutWidth, tokenCachedWidth, reasoningWidth, callsWidth, costWidth := modelColumnWidths(width)
@@ -210,15 +216,15 @@ func modelColumns(width int, provider, creator, model, effort, inCost, outCost, 
 		line(creator, creatorWidth) + " " +
 		line(model, modelWidth) + " " +
 		line(effort, effortWidth) + " " +
-		line(inCost, inCostWidth) + " " +
-		line(outCost, outCostWidth) + " " +
-		line(cachedCost, cachedCostWidth) + " " +
-		line(tokenIn, tokenInWidth) + " " +
-		line(tokenOut, tokenOutWidth) + " " +
-		line(tokenCached, tokenCachedWidth) + " " +
-		line(reasoning, reasoningWidth) + " " +
-		line(calls, callsWidth) + " " +
-		line(cost, costWidth)
+		modelRightCell(inCost, inCostWidth) + " " +
+		modelRightCell(outCost, outCostWidth) + " " +
+		modelRightCell(cachedCost, cachedCostWidth) + " " +
+		modelRightCell(tokenIn, tokenInWidth) + " " +
+		modelRightCell(tokenOut, tokenOutWidth) + " " +
+		modelRightCell(tokenCached, tokenCachedWidth) + " " +
+		modelRightCell(reasoning, reasoningWidth) + " " +
+		modelRightCell(calls, callsWidth) + " " +
+		modelRightCell(cost, costWidth)
 }
 
 // modelColumnHeadings renders the Agents column headings for the title bar.
@@ -227,6 +233,17 @@ func modelColumnHeadings(width int) string {
 		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
 		"IN $/TOK", "OUT $/TOK", "CACHED $/TOK",
 		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST")
+}
+
+// modelTitleBar renders the title-bar headings aligned with the body rows: one
+// reserved leading column holds the selection bracket, and the last column is
+// reserved for the scrollbar, so selecting a row never shifts its columns.
+func modelTitleBar(width int) string {
+	columnWidth := width - 1
+	if columnWidth < 1 {
+		columnWidth = 1
+	}
+	return line(" "+modelColumnHeadings(columnWidth), width)
 }
 
 func modelPerTokenCost(value *float64) string {
@@ -296,10 +313,12 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 	}
 	m.ensureModelVisible()
 	scrollbar := len(models) > rows
-	contentWidth := width
+	// One column is reserved at the right for the scrollbar (or a blank) and
+	// two inside the content width for the selection brackets, so the brackets
+	// occupy reserved cells and never shift a numeric column.
+	contentWidth := width - 1
 	barStart, barSize := 0, 0
 	if scrollbar {
-		contentWidth = width - 1
 		barStart, barSize = scrollThumb(rows, len(models), m.ModelOffset)
 	}
 	lines := make([]string, 0, rows)
@@ -309,23 +328,28 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 			row := line("", contentWidth)
 			if scrollbar {
 				row += scrollbarCell(slot, barStart, barSize)
+			} else {
+				row += " "
 			}
 			lines = append(lines, row)
 			continue
 		}
-		text := modelRowLine(models[index], contentWidth)
+		rowText := modelRowLine(models[index], contentWidth)
+		var text string
 		if index == m.ModelSelected {
-			text = bracketLine(text, contentWidth)
+			text = "[" + rowText + "]"
 			if m.Focus == FocusModels {
 				text = style(text, selectStyle, colour)
 			} else {
 				text = style(text, selectionStyle, colour)
 			}
 		} else {
-			text = line(text, contentWidth)
+			text = " " + rowText + " "
 		}
 		if scrollbar {
 			text += scrollbarCell(slot, barStart, barSize)
+		} else {
+			text += " "
 		}
 		lines = append(lines, text)
 	}
