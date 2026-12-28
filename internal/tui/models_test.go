@@ -22,11 +22,12 @@ func modelUsageModel() *Model {
 	model.Models = []ModelUsage{
 		{
 			Provider: "OpenRouter", Creator: "Anthropic", Model: "Sol 5.1", ModelID: "anthropic/sol-5.1",
-			Effort:             "High",
-			InputCostPerToken:  floatPointer(0.0000001),
-			CachedCostPerToken: floatPointer(0.00000001),
-			OutputCostPerToken: floatPointer(0.0000005),
-			InputTokens:        892104, OutputTokens: 18649, CachedTokens: 795047,
+			Effort:                "High",
+			InputCostPerToken:     floatPointer(0.0000001),
+			CachedCostPerToken:    floatPointer(0.00000001),
+			OutputCostPerToken:    floatPointer(0.0000005),
+			ReasoningCostPerToken: floatPointer(0.0000004),
+			InputTokens:           892104, OutputTokens: 18649, CachedTokens: 795047,
 			ReasoningTokens: 13648, ToolCalls: 46,
 			CostUSD: floatPointer(0.029406), Instances: 1, UsageKnown: true,
 			SelectionReason: "random",
@@ -36,16 +37,18 @@ func modelUsageModel() *Model {
 			Alternatives: []ModelAlternative{
 				{Provider: "OpenRouter", Creator: "Anthropic", Model: "Sol 5.1", Effort: "High",
 					InputCostPerToken: floatPointer(0.0000001), CachedCostPerToken: floatPointer(0.00000001),
-					OutputCostPerToken: floatPointer(0.0000005), Selected: true, Reason: "random"},
+					OutputCostPerToken: floatPointer(0.0000005), ReasoningCostPerToken: floatPointer(0.0000004),
+					Selected: true, Reason: "random"},
 			},
 		},
 		{
 			Provider: "Vercel", Creator: "OpenAI", Model: "GPT-6 Luna", ModelID: "openai/gpt-6-luna",
-			Effort:             "Medium",
-			InputCostPerToken:  floatPointer(0.0000002),
-			CachedCostPerToken: floatPointer(0.00000002),
-			OutputCostPerToken: floatPointer(0.0000008),
-			InputTokens:        100, OutputTokens: 20, CachedTokens: 10,
+			Effort:                "Medium",
+			InputCostPerToken:     floatPointer(0.0000002),
+			CachedCostPerToken:    floatPointer(0.00000002),
+			OutputCostPerToken:    floatPointer(0.0000008),
+			ReasoningCostPerToken: floatPointer(0.0000008),
+			InputTokens:           100, OutputTokens: 20, CachedTokens: 10,
 			ReasoningTokens: 5, ToolCalls: 2,
 			CostUSD: floatPointer(1.5), CostEstimated: true, Instances: 2, UsageKnown: true,
 			SelectionReason: "cost",
@@ -56,10 +59,12 @@ func modelUsageModel() *Model {
 			Alternatives: []ModelAlternative{
 				{Provider: "Vercel", Creator: "OpenAI", Model: "GPT-6 Luna", Effort: "Medium",
 					InputCostPerToken: floatPointer(0.0000002), CachedCostPerToken: floatPointer(0.00000002),
-					OutputCostPerToken: floatPointer(0.0000008), Selected: true, Reason: "cost"},
+					OutputCostPerToken: floatPointer(0.0000008), ReasoningCostPerToken: floatPointer(0.0000008),
+					Selected: true, Reason: "cost"},
 				{Provider: "OpenRouter", Creator: "OpenAI", Model: "GPT-6 Luna", Effort: "Medium",
 					InputCostPerToken: floatPointer(0.0000003), CachedCostPerToken: floatPointer(0.00000003),
-					OutputCostPerToken: floatPointer(0.0000009), Selected: false, Reason: "not selected"},
+					OutputCostPerToken: floatPointer(0.0000009), ReasoningCostPerToken: floatPointer(0.0000009),
+					Selected: false, Reason: "not selected"},
 			},
 		},
 	}
@@ -133,8 +138,8 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	headings := plain[HeaderBandRows-1]
 	for _, want := range []string{
 		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
-		"IN µ¢", "OUT µ¢", "CACHED µ¢",
-		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST",
+		"IN µ¢", "OUT µ¢", "CACHED µ¢", "REASON µ¢",
+		"TOK IN", "TOK OUT", "TOK CACHED", "TOK REASON", "CALLS", "COST",
 	} {
 		if !strings.Contains(headings, want) {
 			t.Fatalf("title bar headings = %q, missing %q", headings, want)
@@ -172,7 +177,7 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	// Bottom pane shows all alternatives with µ¢ pricing and selection reason.
 	joinedAlternatives := strings.Join(alternatives, "\n")
 	for _, want := range []string{
-		"SELECTED", "WHY", "IN µ¢", "Vercel", "OpenRouter",
+		"SELECTED", "WHY", "IN µ¢", "OUT µ¢", "CACHED µ¢", "REASON µ¢", "Vercel", "OpenRouter",
 		"GPT-6 Luna", "Medium", "yes", "cost", "no", "not selected",
 	} {
 		if !strings.Contains(joinedAlternatives, want) {
@@ -356,9 +361,9 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 	if other[0] != ' ' || other[width-2] != ' ' {
 		t.Fatalf("unselected row reserved cells = %q / %q, want blanks", other[0], other[width-2])
 	}
-	provider, creator, modelWidth, effort, inCost, outCost, cachedCost,
+	provider, creator, modelWidth, effort, inCost, outCost, cachedCost, reasoningCost,
 		tokenIn, tokenOut, tokenCached, reasoning, calls, cost := modelColumnWidths(width - 1)
-	widths := []int{provider, creator, modelWidth, effort, inCost, outCost, cachedCost,
+	widths := []int{provider, creator, modelWidth, effort, inCost, outCost, cachedCost, reasoningCost,
 		tokenIn, tokenOut, tokenCached, reasoning, calls, cost}
 	// Content begins at index 1 in both the title bar and every row, so the
 	// selection bracket cannot shift any column. Every numeric cell (columns
@@ -384,14 +389,14 @@ func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing
 				if cell != textwidth.PadLeft(trimmed, columnWidth) {
 					t.Fatalf("%s column %d = %q, want right justified in %d columns", rowName, column, cell, columnWidth)
 				}
-				if rowName == "selected" && column >= 4 && column <= 6 {
+				if rowName == "selected" && column >= 4 && column <= 7 {
 					cells[column] = trimmed
 				}
 			}
 		}
 		start = end + 1
 	}
-	if cells[4] != "20.00" || cells[5] != "80.00" || cells[6] != "2.00" {
-		t.Fatalf("selected µ¢ prices = %v, want 20.00/80.00/2.00", cells)
+	if cells[4] != "20.00" || cells[5] != "80.00" || cells[6] != "2.00" || cells[7] != "80.00" {
+		t.Fatalf("selected µ¢ prices = %v, want 20.00/80.00/2.00/80.00", cells)
 	}
 }
