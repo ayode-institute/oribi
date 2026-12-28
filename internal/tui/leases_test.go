@@ -46,7 +46,8 @@ func leaseBodyPanes(t *testing.T, model *Model, colour bool) (left, held, wait [
 	}
 	heading := -1
 	for index, cell := range right {
-		if strings.TrimSpace(textwidth.StripANSI(cell)) == "WAIT LEASES" {
+		stripped := strings.TrimSpace(textwidth.StripANSI(cell))
+		if strings.Contains(stripped, "WAIT LEASES") && strings.Contains(stripped, "──") {
 			heading = index
 			break
 		}
@@ -315,5 +316,62 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(plainWait, " "), "WAIT w:a") || strings.Contains(strings.Join(plainWait, " "), "HELD h:lease") {
 		t.Fatalf("plain WAIT pane mixed lease kinds: %q", plainWait)
+	}
+}
+
+func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
+	model := leaseViewModel()
+	model.key("ctrl-l")
+	width := 160
+	left, right := leasePaneWidths(width)
+
+	plain := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	found := false
+	for _, row := range plain[HeaderBandRows+2 : len(plain)-1] {
+		cells := strings.SplitN(row, " | ", 2)
+		if len(cells) != 2 {
+			t.Fatalf("leases body row lacks divider: %q", row)
+		}
+		if !strings.Contains(cells[1], "WAIT LEASES") {
+			continue
+		}
+		found = true
+		if !strings.Contains(cells[1], "── WAIT LEASES ") {
+			t.Fatalf("divider row = %q, want rule-style WAIT LEASES heading", cells[1])
+		}
+		if got := displayWidth(strings.TrimRight(cells[1], " ")); got != right {
+			t.Fatalf("divider width = %d, want right pane width %d: %q", got, right, cells[1])
+		}
+		if strings.TrimSpace(cells[1]) == "WAIT LEASES" {
+			t.Fatal("divider row lacks horizontal rule characters")
+		}
+	}
+	if !found {
+		t.Fatal("leases right pane lacks the WAIT LEASES horizontal divider")
+	}
+
+	coloured := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	found = false
+	for _, row := range coloured[HeaderBandRows+2 : len(coloured)-1] {
+		cells := splitPaneCells(row, 2)
+		if len(cells) != 2 {
+			t.Fatalf("coloured leases body row lacks divider: %q", row)
+		}
+		if !strings.Contains(textwidth.StripANSI(cells[1]), "WAIT LEASES") {
+			continue
+		}
+		found = true
+		if !strings.HasPrefix(cells[1], titleBarStyle) {
+			t.Fatalf("divider row = %q, want title-bar style like the Workflows middle pane", cells[1])
+		}
+		if got := displayWidth(textwidth.StripANSI(cells[1])); got != right {
+			t.Fatalf("coloured divider width = %d, want right pane width %d", got, right)
+		}
+	}
+	if !found {
+		t.Fatal("coloured leases right pane lacks the WAIT LEASES horizontal divider")
+	}
+	if left <= 0 {
+		t.Fatalf("left pane width = %d", left)
 	}
 }

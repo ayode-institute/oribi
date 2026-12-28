@@ -768,7 +768,9 @@ it. The **right top pane** lists issues holding leases in the same order as the
 Workflows left-most pane, with each held lease indented four characters below
 its issue and prefixed `HELD `. The **right bottom pane** lists issues waiting
 for leases in the same order, with each waiting lease indented four characters
-below its issue and prefixed `WAIT `. Leases in the left pane must have a
+below its issue and prefixed `WAIT `, separated from the top pane by a
+horizontal rule heading in the same style as the Workflows middle pane divider.
+Leases in the left pane must have a
 recorded state of `held`; pending and empty states are omitted there. In the
 right panes, an issue that holds any lease is shown in green text, while an
 issue waiting for any lease is shown in cyan (cyan takes precedence when an
