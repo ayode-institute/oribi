@@ -184,9 +184,29 @@ the last view marked with the degraded error and retries on the next poll.
 
 ## Configuration files
 
-Oribi needs no configuration file. `--eland` names the Eland MCP endpoint; every other input is a flag or an environment variable (`NO_COLOR`).
+Oribi reads one optional configuration file, selected by `--config PATH` or,
+when no flag is given, `$XDG_CONFIG_HOME/oribi/config.json` (default
+`~/.config/oribi/config.json`). An absent default file uses the defaults below;
+an explicitly named missing file or any malformed file is refused.
 
-The optional AI Assistant is configured and launched by Eland, not Oribi; see [AI Assistant](#ai-assistant-eland-owned). Oribi itself reads no assistant configuration file.
+```json
+{
+  "version": 1,
+  "filesystems": ["/", "/home", "/tmp"]
+}
+```
+
+`filesystems` names between one and four clean, absolute, distinct paths to
+monitor in the TUI header band, in display order. The first three occupy the
+centre column on rows 2-4; a fourth occupies the centre cell of row 7. An
+unconfigured filesystem row stays blank rather than showing a value. When the
+field is omitted the default paths are `/`, `/home` and `/tmp`. A path whose
+`statfs` read fails shows `Unavailable`, never `0%`.
+
+The optional AI Assistant is configured and launched by Eland, not Oribi; see
+[AI Assistant](#ai-assistant-eland-owned). Oribi itself reads no assistant
+configuration file; a top-level `assistant` object left by earlier Oribi
+releases is accepted and ignored.
 
 ## Install
 
@@ -217,6 +237,7 @@ Oribi does not install dependencies, mount anything or start anything.
 ```sh
 oribi live --eland http://127.0.0.1:18090/mcp               # --mode=console, the default
 oribi live --eland http://127.0.0.1:18090/mcp --mode=tui    # the interactive view
+oribi live --eland http://127.0.0.1:18090/mcp --mode=tui --config /etc/oribi/config.json
 oribi live --eland http://127.0.0.1:18090/mcp --json        # the same read as JSON
 oribi live --eland http://127.0.0.1:18090/mcp
 ```
@@ -641,9 +662,10 @@ context, applies its configured assistant role, model and access, and launches a
 Klipspringer **observer** session. Eland also owns the transcript under its
 storage root and records `assistant-*` rows in `@interventions`.
 
-Oribi needs no assistant configuration file and no `--config` flag. The
-assistant is configured in Eland (`~/.config/eland/assistant.json`); see Eland's
-README for the configuration and MCP tools (`assistant_start`, `assistant_send`,
+Oribi needs no assistant configuration file; `--config` selects Oribi's own
+host configuration (the monitored filesystems), not an assistant configuration.
+The assistant is configured in Eland (`~/.config/eland/assistant.json`); see
+Eland's README for the configuration and MCP tools (`assistant_start`, `assistant_send`,
 `assistant_status`, `assistant_stop`, `assistant_select`). If Eland's assistant
 is disabled or refuses the ticket, the refusal is shown in the assistant view.
 
@@ -714,11 +736,11 @@ sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | Row | Left column | Centre column | Right column |
 |---|---|---|---|
 | 1 | title, root and read state | (spans the rest) | |
-| 2 | CPU | `/` | the question tally: `0q  0e  0d  pending  0 resolved` |
-| 3-4 | Memory, Swap | `/home`, `/tmp` | (blank; reserved) |
+| 2 | CPU | first configured filesystem | the question tally: `0q  0e  0d  pending  0 resolved` |
+| 3-4 | Memory, Swap | second and third configured filesystems | (blank; reserved) |
 | 5 | process-count history | `Disk` queue depth | (blank; reserved) |
 | 6 | load history | disk queue-depth history | (blank; reserved) |
-| 7 | machine-total `Net … KB/s` band | (blank) | the live tally: `2 live · 2 working` |
+| 7 | machine-total `Net … KB/s` band | fourth configured filesystem (when configured) | the live tally: `2 live · 2 working` |
 | 8 | **Tabs**: `Workflows` / `Escalations` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
 | 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
 | 10 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
@@ -1145,10 +1167,10 @@ Host metrics are **whole local host** metrics, and they stay live when the
 registry is stale or unreadable — an unreadable registry marks the view `STALE`;
 the next successful read restores the rows. Each
 history character is one five-second interval; `·` means no sample for that
-interval, never zero. All seven percentage gauges share the 80% and 90%
-thresholds for colour and draw both as `|` scale marks; they are scale
-references, not alerts, and they survive `--no-color`. A gauge with no value
-reads `Unavailable`, never `0%`.
+interval, never zero. All percentage gauges — CPU, memory, swap and each
+configured filesystem — share the 80% and 90% thresholds for colour and draw
+both as `|` scale marks; they are scale references, not alerts, and they survive
+`--no-color`. A gauge with no value reads `Unavailable`, never `0%`.
 
 The **CPU** gauge is the share of CPU time the host spent busy, from the
 aggregate `cpu` line of `/proc/stat` over the two-second host interval: `100%`

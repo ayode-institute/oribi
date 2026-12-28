@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -157,5 +158,54 @@ func TestCPUSampleRestartsAfterTheCountersGoBackwards(t *testing.T) {
 	recovered := sampler.sample()
 	if recovered.CPU == nil || math.Abs(*recovered.CPU-50) > 1e-9 {
 		t.Fatalf("recovered CPU = %v, want 50", recovered.CPU)
+	}
+}
+
+// TestHostSamplerReadsOnlyConfiguredFilesystemPaths pins that the gauge paths
+// come from the configuration rather than a fixed list, in order, and that an
+// unconfigured slot stays absent instead of being measured.
+func TestHostSamplerReadsOnlyConfiguredFilesystemPaths(t *testing.T) {
+	root := t.TempDir()
+	now := time.Unix(1000, 0)
+	sampler := testHostSampler(root, &now)
+	wantPaths := []string{"/srv", "/mnt/data", "/var", "/boot"}
+	sampler.filesystemPaths = wantPaths
+	var measured []string
+	sampler.statfsPath = func(path string) (uint64, uint64, bool) {
+		measured = append(measured, path)
+		return 75, 25, true
+	}
+	stats := sampler.sample()
+	if !reflect.DeepEqual(measured, wantPaths) {
+		t.Fatalf("statfs measured %v, want %v", measured, wantPaths)
+	}
+	for index := range wantPaths {
+		if stats.Filesystems[index] == nil || math.Abs(*stats.Filesystems[index]-75) > 1e-9 {
+			t.Fatalf("Filesystems[%d] = %v, want 75", index, stats.Filesystems[index])
+		}
+	}
+	if sampler.paths()[0] != "/srv" || len(sampler.paths()) != len(wantPaths) {
+		t.Fatalf("paths = %v, want %v", sampler.paths(), wantPaths)
+	}
+
+	one := testHostSampler(root, &now)
+	one.filesystemPaths = []string{"/data"}
+	one.statfsPath = func(string) (uint64, uint64, bool) { return 1, 1, true }
+	oneStats := one.sample()
+	if oneStats.Filesystems[0] == nil {
+		t.Fatal("configured single path has no gauge value")
+	}
+	for _, index := range []int{1, 2, 3} {
+		if oneStats.Filesystems[index] != nil {
+			t.Fatalf("unconfigured Filesystems[%d] = %v, want absent", index, oneStats.Filesystems[index])
+		}
+	}
+}
+
+func TestHostSamplerDefaultsToThreeFilesystemPaths(t *testing.T) {
+	sampler := &hostSampler{}
+	want := []string{"/", "/home", "/tmp"}
+	if got := sampler.paths(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("default paths = %v, want %v", got, want)
 	}
 }
