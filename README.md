@@ -828,7 +828,9 @@ cursor is.
 With the job list's cursor on a **job**, the selection details show a **progress
 analysis** of that job, read from its run record. When the selected issue carries
 a title, that title is shown in bold above the `PROGRESS ANALYSIS` heading; a
-recorded description follows it when present, wrapped to the pane. Nothing is
+recorded description follows it when present, wrapped to the pane. The
+description excerpt stops at the first five lines or the first 256 characters,
+whichever comes first, and ends with an ellipsis when truncated. Nothing is
 inserted when neither is recorded. No key is needed: the analysis
 is read off the event loop when the cursor lands on a job and the registry is
 read again, and a frame draws only the cached result — it never waits for the

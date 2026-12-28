@@ -4001,3 +4001,57 @@ func TestProgressAnalysisShowsIssueTitleAndDescription(t *testing.T) {
 		t.Fatal("rows without title/description lost PROGRESS ANALYSIS")
 	}
 }
+
+// The description excerpt stops at the first five lines or the first 256
+// characters, whichever comes first, and marks truncation with an ellipsis.
+func TestIssueDescriptionIsTrimmedToFiveLinesOr256Chars(t *testing.T) {
+	short := "short description"
+	if got := trimIssueDescription(short, 5, 256); got != short {
+		t.Fatalf("short description = %q, want unchanged", got)
+	}
+
+	lines := "one\ntwo\nthree\nfour\nfive\nsix\nseven"
+	if got := trimIssueDescription(lines, 5, 256); got != "one\ntwo\nthree\nfour\nfive…" {
+		t.Fatalf("six-line description = %q", got)
+	}
+
+	exactFive := "one\ntwo\nthree\nfour\nfive\n"
+	if got := trimIssueDescription(exactFive, 5, 256); got != "one\ntwo\nthree\nfour\nfive" {
+		t.Fatalf("five-line description = %q, want no ellipsis", got)
+	}
+
+	long := strings.Repeat("x", 300)
+	got := trimIssueDescription(long, 5, 256)
+	if got != strings.Repeat("x", 256)+"…" {
+		t.Fatalf("long description length = %d, want 256 characters plus ellipsis", len([]rune(got)))
+	}
+
+	multiLong := strings.Repeat("a", 260) + "\nsecond"
+	got = trimIssueDescription(multiLong, 5, 256)
+	if got != strings.Repeat("a", 256)+"…" {
+		t.Fatalf("multi-line over 256 chars = %d runes, want 256 plus ellipsis", len([]rune(got)))
+	}
+}
+
+func TestProgressAnalysisDescriptionExcerptRendersEllipsis(t *testing.T) {
+	model := testModel()
+	model.Rows[0].Title = "Title"
+	model.Rows[0].Description = "line one\nline two\nline three\nline four\nline five\nline six must not appear"
+	model.SetAnalysis("blesbok-00000002", []AnalysisLine{{Text: "analysis body"}})
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	var right strings.Builder
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
+		index := strings.LastIndex(row, " | ")
+		if index >= 0 {
+			right.WriteString(row[index+3:])
+			right.WriteByte('\n')
+		}
+	}
+	got := right.String()
+	if !strings.Contains(got, "line five…") {
+		t.Fatalf("description excerpt lacks ellipsis: %q", got)
+	}
+	if strings.Contains(got, "line six") {
+		t.Fatalf("description excerpt includes text after five lines: %q", got)
+	}
+}
