@@ -337,10 +337,12 @@ type Row struct {
 	// recorded and answerable. Nil for every other row.
 	Escalation *Escalation
 	// HeldLeases are the resource keys of the lease this row's route holds, when
-	// the writer recorded the lease state as held. It is attached from Eland's
-	// live-view document because the row schema does not carry the lease
-	// snapshot itself.
-	HeldLeases []string
+	// the writer recorded the lease state as held. WaitingLeases are the resource
+	// keys the route is waiting for, when the writer recorded the lease state as
+	// pending. Both are attached from Eland's live-view document because the row
+	// schema does not carry the lease snapshot itself.
+	HeldLeases    []string
+	WaitingLeases []string
 }
 
 // Completed reports whether the row is a terminal route — the board's closed

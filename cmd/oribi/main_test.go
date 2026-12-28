@@ -16,7 +16,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/tui"
 )
 
-func TestViewStateAttachesOnlyHeldLeaseKeysToRows(t *testing.T) {
+func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 	state := &viewState{}
 	payload := elandview.LivePayload{
 		Document: render.Live{Instances: []render.Instance{
@@ -32,7 +32,7 @@ func TestViewStateAttachesOnlyHeldLeaseKeysToRows(t *testing.T) {
 				Lease: &records.Lease{
 					State: records.LeasePending,
 					Pending: &records.LeasePendingDetail{
-						Keys: []string{"pending:lease"},
+						Keys: []string{"pending:z", "pending:a"},
 					},
 				},
 			},
@@ -50,19 +50,30 @@ func TestViewStateAttachesOnlyHeldLeaseKeysToRows(t *testing.T) {
 		},
 	}
 	state.update(payload)
-	want := map[string][]string{
+	wantHeld := map[string][]string{
 		"repo-00000001": {"a:lease", "z:lease"},
 		"repo-00000002": nil,
 		"repo-00000003": nil,
 	}
+	wantWaiting := map[string][]string{
+		"repo-00000001": nil,
+		"repo-00000002": {"pending:a", "pending:z"},
+		"repo-00000003": nil,
+	}
 	for _, row := range state.rows {
-		if !reflect.DeepEqual(row.HeldLeases, want[row.Key]) {
-			t.Fatalf("row %s held leases = %q, want %q", row.Key, row.HeldLeases, want[row.Key])
+		if !reflect.DeepEqual(row.HeldLeases, wantHeld[row.Key]) {
+			t.Fatalf("row %s held leases = %q, want %q", row.Key, row.HeldLeases, wantHeld[row.Key])
+		}
+		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
+			t.Fatalf("row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
 		}
 	}
 	for _, row := range state.previousRows() {
-		if !reflect.DeepEqual(row.HeldLeases, want[row.Key]) {
-			t.Fatalf("previous row %s held leases = %q, want %q", row.Key, row.HeldLeases, want[row.Key])
+		if !reflect.DeepEqual(row.HeldLeases, wantHeld[row.Key]) {
+			t.Fatalf("previous row %s held leases = %q, want %q", row.Key, row.HeldLeases, wantHeld[row.Key])
+		}
+		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
+			t.Fatalf("previous row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
 		}
 	}
 }

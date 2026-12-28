@@ -20,8 +20,9 @@ type leaseEntry struct {
 
 // leaseIssueEntry is one Workflows issue and the leases it holds.
 type leaseIssueEntry struct {
-	Issue  string
-	Leases []string
+	Issue   string
+	Leases  []string
+	Waiting []string
 }
 
 // leaseDisplayLine is one rendered line in a Leases pane. A top line names the
@@ -32,8 +33,11 @@ type leaseDisplayLine struct {
 	entry int
 	top   bool
 	// holdsLease marks a top-level issue line whose issue holds at least one
-	// lease. The Leases view renders it in green.
+	// lease. The Leases view renders it in green unless it also waits for a lease.
 	holdsLease bool
+	// waitsLease marks a top-level issue line whose issue is waiting for at
+	// least one lease. The Leases view renders it in cyan.
+	waitsLease bool
 }
 
 // leaseIssueLabel names the issue a row belongs to, falling back to the live
@@ -85,20 +89,28 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 	ordered = append(ordered, closedRows...)
 	entries := make([]leaseIssueEntry, 0, len(ordered))
 	for _, row := range ordered {
-		seen := make(map[string]bool)
-		leases := make([]string, 0, len(row.HeldLeases))
-		for _, raw := range row.HeldLeases {
-			lease := strings.TrimSpace(raw)
-			if lease == "" || seen[lease] {
-				continue
-			}
-			seen[lease] = true
-			leases = append(leases, lease)
-		}
-		sort.Strings(leases)
-		entries = append(entries, leaseIssueEntry{Issue: leaseIssueLabel(row), Leases: leases})
+		entries = append(entries, leaseIssueEntry{
+			Issue:   leaseIssueLabel(row),
+			Leases:  sortedUniqueText(row.HeldLeases),
+			Waiting: sortedUniqueText(row.WaitingLeases),
+		})
 	}
 	return entries
+}
+
+func sortedUniqueText(values []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // leaseListDisplayLines renders each lease with its holder indented four
@@ -117,8 +129,9 @@ func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	return lines
 }
 
-// leaseIssueDisplayLines renders each issue with any held leases indented four
-// characters below it.
+// leaseIssueDisplayLines renders each issue with its held leases prefixed HELD
+// and its waiting leases prefixed WAIT, indented four characters below the
+// issue.
 func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no issues recorded", entry: -1}}
@@ -128,9 +141,13 @@ func leaseIssueDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 		lines = append(lines, leaseDisplayLine{
 			text: entry.Issue, entry: index, top: true,
 			holdsLease: len(entry.Leases) > 0,
+			waitsLease: len(entry.Waiting) > 0,
 		})
 		for _, lease := range entry.Leases {
-			lines = append(lines, leaseDisplayLine{text: "    " + lease, entry: index})
+			lines = append(lines, leaseDisplayLine{text: "    HELD " + lease, entry: index})
+		}
+		for _, lease := range entry.Waiting {
+			lines = append(lines, leaseDisplayLine{text: "    WAIT " + lease, entry: index})
 		}
 	}
 	return lines
@@ -405,6 +422,8 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 			} else {
 				cell = style(text, selectionStyle, colour)
 			}
+		} else if item.top && item.waitsLease {
+			cell = style(line(item.text, width), cyanStyle, colour)
 		} else if item.top && item.holdsLease {
 			cell = style(line(item.text, width), greenStyle, colour)
 		} else {

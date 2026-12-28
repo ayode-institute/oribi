@@ -163,7 +163,7 @@ type viewState struct {
 func (s *viewState) update(payload elandview.LivePayload) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	attachHeldLeases(&payload)
+	attachLeases(&payload)
 	s.document = payload.Document
 	s.rows = payload.Rows
 	s.questions = payload.Questions
@@ -174,43 +174,70 @@ func (s *viewState) update(payload elandview.LivePayload) {
 	}
 }
 
-// attachHeldLeases carries each live row's held lease keys from Eland's
-// live-view document onto the row the TUI draws. Only a recorded held lease
-// contributes: pending and none states are not leases held by the issue.
-func attachHeldLeases(payload *elandview.LivePayload) {
+// attachLeases carries each live row's held and waiting lease keys from
+// Eland's live-view document onto the row the TUI draws. Held keys come from a
+// recorded held lease; waiting keys come from a recorded pending lease. Other
+// states contribute nothing: a none state is not a lease held or waited on.
+func attachLeases(payload *elandview.LivePayload) {
 	held := map[string][]string{}
+	waiting := map[string][]string{}
 	for _, instance := range payload.Document.Instances {
-		if instance.Lease == nil || instance.Lease.State != records.LeaseHeld {
+		if instance.Lease == nil {
 			continue
 		}
-		seen := map[string]bool{}
-		keys := make([]string, 0, len(instance.Lease.Keys))
-		for _, raw := range instance.Lease.Keys {
-			key := strings.TrimSpace(raw)
-			if key == "" || seen[key] {
-				continue
+		switch instance.Lease.State {
+		case records.LeaseHeld:
+			keys := sortedLeaseKeys(instance.Lease.Keys)
+			if len(keys) == 0 {
+				if id := strings.TrimSpace(instance.Lease.LeaseID); id != "" {
+					keys = []string{id}
+				}
 			}
-			seen[key] = true
-			keys = append(keys, key)
-		}
-		if len(keys) == 0 {
-			if id := strings.TrimSpace(instance.Lease.LeaseID); id != "" {
-				keys = append(keys, id)
+			if len(keys) > 0 {
+				held[instance.Key] = keys
+			}
+		case records.LeasePending:
+			var raw []string
+			if instance.Lease.Pending != nil {
+				raw = append(raw, instance.Lease.Pending.Keys...)
+				if len(raw) == 0 {
+					for _, blocker := range instance.Lease.Pending.Blockers {
+						raw = append(raw, blocker.Resource)
+					}
+				}
+			}
+			if keys := sortedLeaseKeys(raw); len(keys) > 0 {
+				waiting[instance.Key] = keys
 			}
 		}
-		if len(keys) == 0 {
-			continue
-		}
-		sort.Strings(keys)
-		held[instance.Key] = keys
 	}
 	for index := range payload.Rows {
-		if keys := held[payload.Rows[index].Key]; len(keys) > 0 {
-			payload.Rows[index].HeldLeases = append([]string(nil), keys...)
-		} else {
-			payload.Rows[index].HeldLeases = nil
-		}
+		key := payload.Rows[index].Key
+		payload.Rows[index].HeldLeases = copyLeaseKeys(held[key])
+		payload.Rows[index].WaitingLeases = copyLeaseKeys(waiting[key])
 	}
+}
+
+func sortedLeaseKeys(values []string) []string {
+	seen := map[string]bool{}
+	keys := make([]string, 0, len(values))
+	for _, raw := range values {
+		key := strings.TrimSpace(raw)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func copyLeaseKeys(keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	return append([]string(nil), keys...)
 }
 
 func (s *viewState) issue(key string) string {
