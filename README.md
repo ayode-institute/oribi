@@ -784,15 +784,16 @@ shows a scrollbar when its lines outgrow the window. `Esc` returns to Workflows;
 editor.
 
 The **Models** view lists all models currently in use in alphabetical order by
-display model name. Each model shows its provider, creator, display model name,
-effort and per-token input/output/cached costs on its identity line, with the
-aggregated input, output, cached and reasoning tokens, tool calls, total cost
-(an asterisk marks an estimated total) and live instance count on the indented
-line below. An unavailable usage or pricing value is shown as `-` rather than
-zero. `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move within the list, `Tab` moves
-to the tab layer, `Esc` returns to Workflows, and `R` refreshes the model read.
-A failed refresh keeps the previous rows and reports the error in the heading
-and control legend.
+display model name as one column row per model, with the column headings
+displayed in the title bar in the same style as the Workflows left-most pane.
+The columns are `PROVIDER`, `CREATOR`, `MODEL`, `EFFORT`, per-token
+`IN $/TOK` / `OUT $/TOK` / `CACHED $/TOK`, `TOK IN`, `TOK OUT`, `TOK CACHED`,
+`REASON`, `CALLS` and `COST`; token counts are compact and an asterisk on the
+total cost marks an estimated total. An unavailable usage or pricing value is
+shown as `-` rather than zero. `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move
+within the list, `Tab` moves to the tab layer, `Esc` returns to Workflows, and
+`R` refreshes the model read. A failed refresh keeps the previous rows and
+reports the error in the control legend and models status.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'

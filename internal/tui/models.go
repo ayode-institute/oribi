@@ -13,14 +13,6 @@ import (
 	"strings"
 )
 
-// modelDisplayLine is one rendered line of the Models view. A top line names
-// the selectable model; the indented usage line belongs to it.
-type modelDisplayLine struct {
-	text  string
-	entry int
-	top   bool
-}
-
 // openModels switches the body to the Models view.
 func (m *Model) openModels() {
 	m.ModelsOpen = true
@@ -90,52 +82,33 @@ func (m *Model) clampModelSelection(count int) {
 	}
 }
 
-func modelDisplayLines(rows []ModelUsage) []modelDisplayLine {
-	lines := make([]modelDisplayLine, 0, len(rows)*2)
-	for index, row := range rows {
-		lines = append(lines, modelDisplayLine{text: modelIdentityLine(row), entry: index, top: true})
-		lines = append(lines, modelDisplayLine{text: modelUsageLine(row), entry: index})
-	}
-	return lines
-}
-
-func ensureModelDisplayVisible(lines []modelDisplayLine, selected int, offset *int, rows int) {
-	if rows < 1 {
-		rows = 1
-	}
-	start, end := -1, -1
-	for index, line := range lines {
-		if line.entry != selected {
-			continue
-		}
-		if start < 0 {
-			start = index
-		}
-		end = index
-	}
-	if start < 0 {
-		clampLeaseOffset(offset, len(lines), rows)
-		return
-	}
-	if end-start+1 >= rows {
-		*offset = start
-	} else {
-		if start < *offset {
-			*offset = start
-		}
-		if end >= *offset+rows {
-			*offset = end - rows + 1
-		}
-	}
-	clampLeaseOffset(offset, len(lines), rows)
-}
-
 func (m *Model) ensureModelVisible() {
+	count := len(m.orderedModels())
 	rows := m.modelListRows
 	if rows < 1 {
 		rows = 1
 	}
-	ensureModelDisplayVisible(modelDisplayLines(m.orderedModels()), m.ModelSelected, &m.ModelOffset, rows)
+	if count == 0 {
+		m.ModelOffset = 0
+		return
+	}
+	if m.ModelSelected < m.ModelOffset {
+		m.ModelOffset = m.ModelSelected
+	}
+	if m.ModelSelected >= m.ModelOffset+rows {
+		m.ModelOffset = m.ModelSelected - rows + 1
+	}
+	maxOffset := count - rows
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.ModelOffset > maxOffset {
+		m.ModelOffset = maxOffset
+	}
+	if m.ModelOffset < 0 {
+		m.ModelOffset = 0
+	}
+	m.clampModelSelection(count)
 }
 
 // modelsKey handles keys while the Models view owns the body.
@@ -176,7 +149,7 @@ func (m *Model) moveModelSelection(delta int) {
 }
 
 func (m *Model) moveModelPage(delta int) {
-	rows := m.modelListRows / 2
+	rows := m.modelListRows
 	if rows < 1 {
 		rows = 1
 	}
@@ -197,39 +170,63 @@ func (m *Model) setModelEdge(last bool) {
 }
 
 func (m *Model) modelHintBar() string {
-	notice := ""
-	if m.ModelsErr != "" {
-		notice = " · " + m.ModelsErr
+	status := fmt.Sprintf("models · %d in use", len(m.orderedModels()))
+	if m.ModelsPending {
+		status += " · reading…"
 	}
-	return "models | ↑/↓ · PgUp/Dn · Home/End · Tab→tabs · Esc close · R refresh · q quit" + notice
+	if m.ModelsErr != "" {
+		status += " · refresh failed: " + m.ModelsErr
+	}
+	return status + " | ↑/↓ · PgUp/Dn · Home/End · Tab→tabs · Esc close · R refresh · q quit"
 }
 
 // modelColumnWidths returns the fixed column widths and the flexible model
-// column for the Models identity line.
-func modelColumnWidths(width int) (provider, creator, model, effort, cost, cachedCost int) {
-	provider, creator, effort, cost, cachedCost = 10, 12, 7, 12, 13
-	const gaps = 6
-	// Leave two columns for the selection brackets so a selected identity row is
-	// never truncated to make room for them.
-	if width > 2 {
-		width -= 2
+// column for one Models row.
+func modelColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost int) {
+	provider, creator, effort = 10, 10, 7
+	inCost, outCost, cachedCost = 12, 12, 13
+	tokenIn, tokenOut, tokenCached, reasoning, calls, cost = 8, 8, 10, 8, 6, 9
+	const gaps = 12
+	// Leave two columns for the selection brackets so a selected row is never
+	// truncated to make room for them.
+	usable := width
+	if usable > 2 {
+		usable -= 2
 	}
-	model = width - (provider + creator + effort + cost + cost + cachedCost + gaps)
+	fixed := provider + creator + effort + inCost + outCost + cachedCost +
+		tokenIn + tokenOut + tokenCached + reasoning + calls + cost + gaps
+	model = usable - fixed
 	if model < 16 {
 		model = 16
 	}
-	return provider, creator, model, effort, cost, cachedCost
+	return provider, creator, model, effort, inCost, outCost, cachedCost,
+		tokenIn, tokenOut, tokenCached, reasoning, calls, cost
 }
 
-func modelIdentityColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost string) string {
-	providerWidth, creatorWidth, modelWidth, effortWidth, costWidth, cachedWidth := modelColumnWidths(width)
+func modelColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost string) string {
+	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth,
+		tokenInWidth, tokenOutWidth, tokenCachedWidth, reasoningWidth, callsWidth, costWidth := modelColumnWidths(width)
 	return line(provider, providerWidth) + " " +
 		line(creator, creatorWidth) + " " +
 		line(model, modelWidth) + " " +
 		line(effort, effortWidth) + " " +
-		line(inCost, costWidth) + " " +
-		line(outCost, costWidth) + " " +
-		line(cachedCost, cachedWidth)
+		line(inCost, inCostWidth) + " " +
+		line(outCost, outCostWidth) + " " +
+		line(cachedCost, cachedCostWidth) + " " +
+		line(tokenIn, tokenInWidth) + " " +
+		line(tokenOut, tokenOutWidth) + " " +
+		line(tokenCached, tokenCachedWidth) + " " +
+		line(reasoning, reasoningWidth) + " " +
+		line(calls, callsWidth) + " " +
+		line(cost, costWidth)
+}
+
+// modelColumnHeadings renders the Models column headings for the title bar.
+func modelColumnHeadings(width int) string {
+	return modelColumns(width,
+		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
+		"IN $/TOK", "OUT $/TOK", "CACHED $/TOK",
+		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST")
 }
 
 func modelPerTokenCost(value *float64) string {
@@ -239,71 +236,51 @@ func modelPerTokenCost(value *float64) string {
 	return "$" + strconv.FormatFloat(*value, 'f', -1, 64)
 }
 
-func modelIdentityLine(row ModelUsage) string {
-	// The width is set by the final fit; modelIdentityColumns is called again in
-	// modelsBody with the actual pane width.
-	return modelIdentityColumns(160, row.Provider, row.Creator, row.Model, row.Effort,
-		modelPerTokenCost(row.InputCostPerToken), modelPerTokenCost(row.OutputCostPerToken), modelPerTokenCost(row.CachedCostPerToken))
-}
-
-func modelIdentityLineAtWidth(row ModelUsage, width int) string {
-	return modelIdentityColumns(width, row.Provider, row.Creator, row.Model, row.Effort,
-		modelPerTokenCost(row.InputCostPerToken), modelPerTokenCost(row.OutputCostPerToken), modelPerTokenCost(row.CachedCostPerToken))
-}
-
-func modelTickCount(known bool, value int64) string {
+func modelTokenCount(known bool, value int64) string {
 	if !known {
 		return "-"
 	}
-	return commas(value)
+	return tokenCount(value)
 }
 
-func modelUsageLine(row ModelUsage) string {
+func modelRowLine(row ModelUsage, width int) string {
 	known := row.UsageKnown
+	calls := "-"
+	if known {
+		calls = strconv.FormatInt(row.ToolCalls, 10)
+	}
 	cost := "-"
 	if known && row.CostUSD != nil {
-		cost = fmt.Sprintf("$%.4f", *row.CostUSD)
+		cost = fmt.Sprintf("$%.2f", *row.CostUSD)
 		if row.CostEstimated {
 			cost += "*"
 		}
 	}
-	parts := []string{
-		"tokens in " + modelTickCount(known, row.InputTokens),
-		"tokens out " + modelTickCount(known, row.OutputTokens),
-		"tokens cached " + modelTickCount(known, row.CachedTokens),
-		"reasoning " + modelTickCount(known, row.ReasoningTokens),
-		"calls " + modelTickCount(known, row.ToolCalls),
-		"total " + cost,
-		"instances " + strconv.Itoa(row.Instances),
+	model := row.Model
+	if strings.TrimSpace(model) == "" {
+		model = row.ModelID
 	}
-	return "    " + strings.Join(parts, " · ")
+	return modelColumns(width,
+		row.Provider, row.Creator, model, row.Effort,
+		modelPerTokenCost(row.InputCostPerToken),
+		modelPerTokenCost(row.OutputCostPerToken),
+		modelPerTokenCost(row.CachedCostPerToken),
+		modelTokenCount(known, row.InputTokens),
+		modelTokenCount(known, row.OutputTokens),
+		modelTokenCount(known, row.CachedTokens),
+		modelTokenCount(known, row.ReasoningTokens),
+		calls, cost)
 }
 
-// modelsBody renders the full-body Models view: one selectable entry per model,
-// alphabetically, with its identity and per-token prices above its usage line.
+// modelsBody renders the full-body Models view: one selectable column row per
+// model, alphabetically, with the column headings in the title bar above.
 func (m *Model) modelsBody(width, rows int, colour bool) []string {
 	if rows < 1 {
 		return nil
 	}
 	models := m.orderedModels()
 	m.clampModelSelection(len(models))
-	title := fmt.Sprintf("MODELS · %d in use", len(models))
-	if m.ModelsPending {
-		title += " · reading…"
-	}
-	if m.ModelsErr != "" {
-		title += " · refresh failed: " + m.ModelsErr
-	}
-	lines := []string{bar(title, width, colour)}
-	if rows < 2 {
-		return lines
-	}
-	lines = append(lines, style(line(modelIdentityColumns(width, "PROVIDER", "CREATOR", "MODEL", "EFFORT", "IN $/TOK", "OUT $/TOK", "CACHED $/TOK"), width), boldStyle, colour))
-	if rows < 3 {
-		return lines
-	}
-	contentRows := rows - 2
-	m.modelListRows = contentRows
+	m.modelListRows = rows
 	if len(models) == 0 {
 		message := "no models currently in use"
 		if m.ModelsPending {
@@ -311,34 +288,24 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 		} else if m.ModelsErr != "" {
 			message = "models unavailable: " + m.ModelsErr
 		}
-		lines = append(lines, line(message, width))
+		lines := []string{line(message, width)}
 		for len(lines) < rows {
 			lines = append(lines, line("", width))
 		}
-		if len(lines) > rows {
-			lines = lines[:rows]
-		}
-		return lines
+		return lines[:rows]
 	}
-
-	display := make([]modelDisplayLine, 0, len(models)*2)
-	for index, model := range models {
-		display = append(display,
-			modelDisplayLine{text: modelIdentityLineAtWidth(model, width), entry: index, top: true},
-			modelDisplayLine{text: modelUsageLine(model), entry: index})
-	}
-	ensureModelDisplayVisible(display, m.ModelSelected, &m.ModelOffset, contentRows)
-	clampLeaseOffset(&m.ModelOffset, len(display), contentRows)
-	scrollbar := len(display) > contentRows
+	m.ensureModelVisible()
+	scrollbar := len(models) > rows
 	contentWidth := width
 	barStart, barSize := 0, 0
 	if scrollbar {
 		contentWidth = width - 1
-		barStart, barSize = scrollThumb(contentRows, len(display), m.ModelOffset)
+		barStart, barSize = scrollThumb(rows, len(models), m.ModelOffset)
 	}
-	for slot := 0; slot < contentRows; slot++ {
-		at := m.ModelOffset + slot
-		if at >= len(display) {
+	lines := make([]string, 0, rows)
+	for slot := 0; slot < rows; slot++ {
+		index := m.ModelOffset + slot
+		if index >= len(models) {
 			row := line("", contentWidth)
 			if scrollbar {
 				row += scrollbarCell(slot, barStart, barSize)
@@ -346,14 +313,9 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 			lines = append(lines, row)
 			continue
 		}
-		item := display[at]
-		text := item.text
-		if item.entry == m.ModelSelected {
-			if item.top {
-				text = bracketLine(text, contentWidth)
-			} else {
-				text = line(text, contentWidth)
-			}
+		text := modelRowLine(models[index], contentWidth)
+		if index == m.ModelSelected {
+			text = bracketLine(text, contentWidth)
 			if m.Focus == FocusModels {
 				text = style(text, selectStyle, colour)
 			} else {
@@ -366,12 +328,6 @@ func (m *Model) modelsBody(width, rows int, colour bool) []string {
 			text += scrollbarCell(slot, barStart, barSize)
 		}
 		lines = append(lines, text)
-	}
-	for len(lines) < rows {
-		lines = append(lines, line("", width))
-	}
-	if len(lines) > rows {
-		lines = lines[:rows]
 	}
 	return lines
 }
