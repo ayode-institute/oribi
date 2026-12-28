@@ -90,7 +90,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	if interval <= 0 {
 		interval = defaultInterval
 	}
-	sampler := &hostSampler{}
+	sampler := &hostSampler{filesystemPaths: model.FilesystemPaths}
 	stats := sampler.sample()
 	sampler.recordHistory(stats, time.Now())
 

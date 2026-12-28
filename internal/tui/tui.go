@@ -8,13 +8,14 @@
 //
 // The layout is the fleet board's, deliberately: a fixed nine-row header band
 // that never scrolls and is never used for body rows, split at the pane divider.
-// Rows 2-4 carry CPU, Memory and Swap on the left and the three filesystem
-// gauges on the right; row 5 carries the process history beside the disk gauge;
-// row 6 the load history beside a blank; row 7 the byte-rate band and the live
-// tally; row 8 the Workflows/Escalations tab layer; row 9 the pane headings
-// beside SELECTED DETAILS and SELECTION DETAILS. The last row is the control
-// legend. Host metrics are host-local, so they stay
-// live when the registry is stale or unreadable.
+// Rows 2-4 carry CPU, Memory and Swap on the left and up to three configured
+// filesystem gauges on the right; row 5 carries the process history beside the
+// disk gauge; row 6 the load history beside the disk history; row 7 the
+// byte-rate band, a fourth configured filesystem gauge and the live tally; row
+// 8 the Workflows/Escalations tab layer; row 9 the pane headings beside
+// SELECTED DETAILS and SELECTION DETAILS. The last row is the control legend.
+// Host metrics are host-local, so they stay live when the registry is stale or
+// unreadable.
 //
 // The body has three columns: one line per live instance on the left, that
 // instance's whole record over one collection of its log in the centre, and the
@@ -448,6 +449,9 @@ type AnalysisLine struct {
 type Model struct {
 	// Root is the registry the rows were read from.
 	Root string
+	// FilesystemPaths are the mountpoints monitored by the header gauges, in
+	// display order. Empty uses the default set.
+	FilesystemPaths []string
 	// ReadAt is when the rows were read. Zero means no read has completed.
 	ReadAt time.Time
 	// RecordAt is when the pane's records were read. The pane changes on its own
@@ -3053,11 +3057,10 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	}
 	// Each pane's shared label column is only as wide as that pane's longest
 	// label, so every graph starts as far left as the text allows.
+	filesystemPaths := normaliseFilesystemPaths(m.FilesystemPaths)
 	leftLabels := []string{"CPU", "Memory", "Swap", process, load, network}
 	centerLabels := []string{"Disk /" + strconv.Itoa(int(diskQueueCeiling)), disk}
-	for _, label := range filesystemLabels {
-		centerLabels = append(centerLabels, label)
-	}
+	centerLabels = append(centerLabels, filesystemPaths...)
 	leftStart := chartLabelWidthFor(left, leftLabels)
 	centerStart := chartLabelWidthFor(center, centerLabels)
 	// Row 7 is the panes' title bar: one continuous inverse bar across the whole
@@ -3066,6 +3069,17 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	// The bar is an SGR attribute, so it is gated on colour exactly as the
 	// selection marker is.
 	blank := func(width int) string { return line("", width) }
+	filesystemCell := func(index int) (string, string) {
+		if index >= len(filesystemPaths) {
+			return blank(center), ""
+		}
+		value := stats.Filesystems[index]
+		return metricAt(filesystemPaths[index], value, "", center, centerStart), usageStyle(value)
+	}
+	fs0, fs0Tone := filesystemCell(0)
+	fs1, fs1Tone := filesystemCell(1)
+	fs2, fs2Tone := filesystemCell(2)
+	fs3, fs3Tone := filesystemCell(3)
 	titleBar := []string{
 		line("ST", statusWidth) + columnHeading(left-statusWidth),
 		line(m.detailsHeading(), center),
@@ -3081,16 +3095,16 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	questionTally := m.questionTallyCell(right, colour)
 	return []string{
 		style(line(title, width), titleStyle, colour),
-		headerRow(metricAt("CPU", stats.CPU, cpu, left, leftStart), metricAt(filesystemLabels[0], stats.Filesystems[0], "", center, centerStart), questionTally, usageStyle(stats.CPU), usageStyle(stats.Filesystems[0]), "", colour),
-		headerRow(metricAt("Memory", stats.Memory, "", left, leftStart), metricAt(filesystemLabels[1], stats.Filesystems[1], "", center, centerStart), blank(right), usageStyle(stats.Memory), usageStyle(stats.Filesystems[1]), "", colour),
-		headerRow(metricAt("Swap", stats.Swap, swap, left, leftStart), metricAt(filesystemLabels[2], stats.Filesystems[2], "", center, centerStart), blank(right), usageStyle(stats.Swap), usageStyle(stats.Filesystems[2]), "", colour),
+		headerRow(metricAt("CPU", stats.CPU, cpu, left, leftStart), fs0, questionTally, usageStyle(stats.CPU), fs0Tone, "", colour),
+		headerRow(metricAt("Memory", stats.Memory, "", left, leftStart), fs1, blank(right), usageStyle(stats.Memory), fs1Tone, "", colour),
+		headerRow(metricAt("Swap", stats.Swap, swap, left, leftStart), fs2, blank(right), usageStyle(stats.Swap), fs2Tone, "", colour),
 		headerRow(historyLineAt(process, sampler.processes, now, left, leftStart, processCeiling, historyInterval), diskQueueMetricAt("Disk", stats.Disk, center, centerStart), blank(right), cyanStyle, cyanStyle, "", colour),
 		headerRow(historyLineAt(load, sampler.loads, now, left, leftStart, float64(cpuCount()), historyInterval), historyLineAt(disk, sampler.disks, now, center, centerStart, 0, historyInterval), blank(right), cyanStyle, cyanStyle, "", colour),
 		// The machine-total byte band: full left third, its own ten-second cadence
-		// and fixed scale, so a column's height is a rate. The third column carries
-		// the live tally and nothing else, so the fleet's size is read at the edge
-		// of the band rather than under the filesystem gauges.
-		headerRow(historyLineAt(network, sampler.nets, now, left, leftStart, networkCeilingKB, networkInterval), blank(center), line(m.tally(), right), cyanStyle, "", cyanStyle, colour),
+		// and fixed scale, so a column's height is a rate. The centre carries the
+		// fourth configured filesystem gauge when one is configured; the third
+		// column carries the live tally.
+		headerRow(historyLineAt(network, sampler.nets, now, left, leftStart, networkCeilingKB, networkInterval), fs3, line(m.tally(), right), cyanStyle, fs3Tone, cyanStyle, colour),
 		m.tabsRow(width, colour),
 		titleBarRow(titleBar, colour),
 	}
@@ -3101,7 +3115,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 // It exists so a caller outside an interactive session — a review, a CI check —
 // can see and diff the real layout rather than a hand-built approximation of it.
 func (m *Model) Frame(width, height int, colour bool) string {
-	sampler := &hostSampler{}
+	sampler := &hostSampler{filesystemPaths: m.FilesystemPaths}
 	now := time.Now()
 	stats := sampler.sample()
 	sampler.recordHistory(stats, now)

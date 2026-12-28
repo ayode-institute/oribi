@@ -24,7 +24,7 @@ func sampleStats() hostStats {
 	return hostStats{
 		CPU: &cpu, Memory: &memory, Swap: &swap, SwapTotal: 1024, SwapKnown: true,
 		Processes: &processes, Load: &load,
-		Filesystems: [filesystemRows]*float64{&root, &home, &tmp},
+		Filesystems: [filesystemMaxRows]*float64{&root, &home, &tmp},
 		Disk:        &disk,
 	}
 }
@@ -164,6 +164,44 @@ func TestHeaderBandLayout(t *testing.T) {
 	}
 	if !strings.Contains(rows[len(rows)-1], "q quit") {
 		t.Errorf("last row = %q, want the legend", rows[len(rows)-1])
+	}
+}
+
+// TestHeaderBandShowsConfiguredFilesystemPaths pins that one to four configured
+// paths replace the fixed gauge list: the first three occupy rows 2-4's centre
+// column and the fourth occupies row 7's centre cell; unconfigured slots stay
+// blank and never claim a value.
+func TestHeaderBandShowsConfiguredFilesystemPaths(t *testing.T) {
+	values := []float64{11, 22, 33, 44}
+	stats := sampleStats()
+	stats.Filesystems = [filesystemMaxRows]*float64{&values[0], &values[1], &values[2], &values[3]}
+	model := testModel()
+	model.FilesystemPaths = []string{"/srv", "/mnt/data", "/var", "/boot"}
+	rows := split(model.Render(160, 30, stats, &hostSampler{}, time.Now(), false))
+	for index, want := range map[int]string{1: "/srv", 2: "/mnt/data", 3: "/var", 6: "/boot"} {
+		center := splitPaneCells(rows[index], 3)[1]
+		if !strings.Contains(center, want) {
+			t.Errorf("row %d centre = %q, want %q", index+1, center, want)
+		}
+	}
+	for _, old := range []string{"/home", "/tmp"} {
+		if strings.Contains(rows[2], old) || strings.Contains(rows[3], old) {
+			t.Errorf("default path %q still rendered: row3=%q row4=%q", old, rows[2], rows[3])
+		}
+	}
+
+	single := testModel()
+	single.FilesystemPaths = []string{"/data"}
+	oneStats := sampleStats()
+	oneStats.Filesystems = [filesystemMaxRows]*float64{&values[0]}
+	rows = split(single.Render(160, 30, oneStats, &hostSampler{}, time.Now(), false))
+	if center := splitPaneCells(rows[1], 3)[1]; !strings.Contains(center, "/data") {
+		t.Errorf("row 2 centre = %q, want /data", center)
+	}
+	for _, index := range []int{2, 3, 6} {
+		if center := splitPaneCells(rows[index], 3)[1]; strings.TrimSpace(center) != "" {
+			t.Errorf("row %d centre = %q, want blank for an unconfigured slot", index+1, center)
+		}
 	}
 }
 

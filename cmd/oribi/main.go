@@ -28,6 +28,7 @@ import (
 	"github.com/ayode-institute/oribi/internal/action"
 	"github.com/ayode-institute/oribi/internal/answer"
 	"github.com/ayode-institute/oribi/internal/assistant"
+	"github.com/ayode-institute/oribi/internal/config"
 	"github.com/ayode-institute/oribi/internal/control"
 	"github.com/ayode-institute/oribi/internal/elandview"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -99,7 +100,7 @@ files directly and verifies nothing locally (use "eland verify").
 Usage:
   oribi live    --eland URL [--mode console|tui] [--json]
                                                        what is running now
-                                                       tui: [--interval 15s] [--no-color] [--eland URL]
+                                                       tui: [--interval 15s] [--no-color] [--eland URL] [--config PATH]
   oribi show    --eland URL --issue OWNER/REPO#N [--json]
                                                        one issue's leaf view
   oribi check   --eland URL --issue OWNER/REPO#N      the liveness decision
@@ -197,6 +198,7 @@ func liveCommand(args []string) error {
 	interval := flags.Duration("interval", 15*time.Second, "tui: Eland poll interval")
 	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
 	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit")
+	configPath := flags.String("config", "", "tui: Oribi configuration file (default: $XDG_CONFIG_HOME/oribi/config.json)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -216,10 +218,14 @@ func liveCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		if *printFrame {
-			return printOneFrame(client, *noColour)
+		settings, err := config.Resolve(*configPath)
+		if err != nil {
+			return err
 		}
-		return runTUI(client, *interval, *noColour)
+		if *printFrame {
+			return printOneFrame(client, *noColour, settings.Filesystems)
+		}
+		return runTUI(client, *interval, *noColour, settings.Filesystems)
 	}
 	client, err := openClient(*endpoint)
 	if err != nil {
@@ -260,9 +266,9 @@ func attachCallbacks(client *elandview.Client, model *tui.Model, state *viewStat
 	}
 }
 
-func printOneFrame(client *elandview.Client, noColour bool) error {
+func printOneFrame(client *elandview.Client, noColour bool, filesystemPaths []string) error {
 	state := &viewState{}
-	model := &tui.Model{Root: client.Endpoint()}
+	model := &tui.Model{Root: client.Endpoint(), FilesystemPaths: filesystemPaths}
 	attachCallbacks(client, model, state)
 	if err := client.EnsureSchemas(context.Background()); err != nil {
 		model.Err = "eland unavailable: " + err.Error()
@@ -297,10 +303,10 @@ func printOneFrame(client *elandview.Client, noColour bool) error {
 	return nil
 }
 
-func runTUI(client *elandview.Client, interval time.Duration, noColour bool) error {
+func runTUI(client *elandview.Client, interval time.Duration, noColour bool, filesystemPaths []string) error {
 	ctx := context.Background()
 	state := &viewState{}
-	model := &tui.Model{Root: client.Endpoint()}
+	model := &tui.Model{Root: client.Endpoint(), FilesystemPaths: filesystemPaths}
 	attachCallbacks(client, model, state)
 	assistantClient, err := assistant.NewManager(client.Endpoint())
 	if err != nil {

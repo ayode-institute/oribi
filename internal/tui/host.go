@@ -15,14 +15,26 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ayode-institute/oribi/internal/config"
 )
 
-// filesystemRows fixes the number of filesystem gauges in the header band.
-const filesystemRows = 3
+// filesystemMaxRows is the most filesystem gauges the header band can show:
+// rows 2-4 of the centre column and row 7's centre cell.
+const filesystemMaxRows = config.MaxFilesystems
 
-// filesystemLabels are the mountpoints shown on rows 2-4 of the right pane.
-// They are the contract for those rows, not a discovery result.
-var filesystemLabels = [filesystemRows]string{"/", "/home", "/tmp"}
+// normaliseFilesystemPaths returns the configured paths, or the default
+// monitored set when no configuration named any. The renderer and sampler share
+// this rule so a gauge always carries the path that produced its value.
+func normaliseFilesystemPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return config.DefaultFilesystems()
+	}
+	if len(paths) > filesystemMaxRows {
+		return paths[:filesystemMaxRows]
+	}
+	return paths
+}
 
 // historyInterval is one history column. historyRetention is twelve hours of
 // five-second observations.
@@ -114,7 +126,7 @@ type hostStats struct {
 	SwapKnown   bool
 	Processes   *int
 	Load        *[3]float64
-	Filesystems [filesystemRows]*float64
+	Filesystems [filesystemMaxRows]*float64
 	// Disk is the busiest whole disk's average I/O queue depth: the mean number
 	// of requests in flight over the sample interval, not disk space and not a
 	// saturated busy-time percentage.
@@ -126,7 +138,7 @@ type hostStats struct {
 type hostSampler struct {
 	root            string
 	sysRoot         string
-	filesystemPaths [filesystemRows]string
+	filesystemPaths []string
 	statfsPath      func(string) (uint64, uint64, bool)
 	discoverDisks   func() (string, error)
 	now             func() time.Time
@@ -169,11 +181,8 @@ func (s *hostSampler) sysRootPath() string {
 	return "/sys"
 }
 
-func (s *hostSampler) paths() [filesystemRows]string {
-	if s.filesystemPaths != ([filesystemRows]string{}) {
-		return s.filesystemPaths
-	}
-	return filesystemLabels
+func (s *hostSampler) paths() []string {
+	return normaliseFilesystemPaths(s.filesystemPaths)
 }
 
 func (s *hostSampler) measure(path string) (uint64, uint64, bool) {
