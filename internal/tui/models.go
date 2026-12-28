@@ -416,24 +416,24 @@ func (m *Model) modelHintBar() string {
 
 // modelColumnWidths returns the fixed column widths and the flexible model
 // column for one Agents row. Per-token prices are displayed in micro-cents.
-func modelColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost int) {
+func modelColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost int) {
 	provider, creator, effort = 10, 10, 7
-	inCost, outCost, cachedCost = 7, 7, 10
-	tokenIn, tokenOut, tokenCached, reasoning, calls, cost = 8, 8, 10, 8, 6, 9
-	const gaps = 12
+	inCost, outCost, cachedCost, reasoningCost = 7, 7, 10, 10
+	tokenIn, tokenOut, tokenCached, reasoning, calls, cost = 8, 8, 10, 10, 6, 9
+	const gaps = 13
 	// Leave two columns for the selection brackets so a selected row is never
 	// truncated to make room for them.
 	usable := width
 	if usable > 2 {
 		usable -= 2
 	}
-	fixed := provider + creator + effort + inCost + outCost + cachedCost +
+	fixed := provider + creator + effort + inCost + outCost + cachedCost + reasoningCost +
 		tokenIn + tokenOut + tokenCached + reasoning + calls + cost + gaps
 	model = usable - fixed
 	if model < 16 {
 		model = 16
 	}
-	return provider, creator, model, effort, inCost, outCost, cachedCost,
+	return provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost,
 		tokenIn, tokenOut, tokenCached, reasoning, calls, cost
 }
 
@@ -441,8 +441,8 @@ func modelRightCell(value string, width int) string {
 	return line(textwidth.PadLeft(value, width), width)
 }
 
-func modelColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost string) string {
-	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth,
+func modelColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost, tokenIn, tokenOut, tokenCached, reasoning, calls, cost string) string {
+	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth, reasoningCostWidth,
 		tokenInWidth, tokenOutWidth, tokenCachedWidth, reasoningWidth, callsWidth, costWidth := modelColumnWidths(width)
 	return line(provider, providerWidth) + " " +
 		line(creator, creatorWidth) + " " +
@@ -451,6 +451,7 @@ func modelColumns(width int, provider, creator, model, effort, inCost, outCost, 
 		modelRightCell(inCost, inCostWidth) + " " +
 		modelRightCell(outCost, outCostWidth) + " " +
 		modelRightCell(cachedCost, cachedCostWidth) + " " +
+		modelRightCell(reasoningCost, reasoningCostWidth) + " " +
 		modelRightCell(tokenIn, tokenInWidth) + " " +
 		modelRightCell(tokenOut, tokenOutWidth) + " " +
 		modelRightCell(tokenCached, tokenCachedWidth) + " " +
@@ -463,8 +464,8 @@ func modelColumns(width int, provider, creator, model, effort, inCost, outCost, 
 func modelColumnHeadings(width int) string {
 	return modelColumns(width,
 		"PROVIDER", "CREATOR", "MODEL", "EFFORT",
-		"IN µ¢", "OUT µ¢", "CACHED µ¢",
-		"TOK IN", "TOK OUT", "TOK CACHED", "REASON", "CALLS", "COST")
+		"IN µ¢", "OUT µ¢", "CACHED µ¢", "REASON µ¢",
+		"TOK IN", "TOK OUT", "TOK CACHED", "TOK REASON", "CALLS", "COST")
 }
 
 // modelTitleBar renders the title-bar headings aligned with the body rows: one
@@ -517,6 +518,7 @@ func modelRowLine(row ModelUsage, width int) string {
 		modelMicroCents(row.InputCostPerToken),
 		modelMicroCents(row.OutputCostPerToken),
 		modelMicroCents(row.CachedCostPerToken),
+		modelMicroCents(row.ReasoningCostPerToken),
 		modelTokenCount(known, row.InputTokens),
 		modelTokenCount(known, row.OutputTokens),
 		modelTokenCount(known, row.CachedTokens),
@@ -524,25 +526,25 @@ func modelRowLine(row ModelUsage, width int) string {
 		calls, cost)
 }
 
-func alternativeColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, selected, why int) {
+func alternativeColumnWidths(width int) (provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost, selected, why int) {
 	provider, creator, effort = 10, 10, 7
-	inCost, outCost, cachedCost = 7, 7, 10
+	inCost, outCost, cachedCost, reasoningCost = 7, 7, 10, 10
 	selected, why = 8, 14
-	const gaps = 8
+	const gaps = 9
 	usable := width
 	if usable > 2 {
 		usable -= 2
 	}
-	fixed := provider + creator + effort + inCost + outCost + cachedCost + selected + why + gaps
+	fixed := provider + creator + effort + inCost + outCost + cachedCost + reasoningCost + selected + why + gaps
 	model = usable - fixed
 	if model < 12 {
 		model = 12
 	}
-	return provider, creator, model, effort, inCost, outCost, cachedCost, selected, why
+	return provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost, selected, why
 }
 
-func alternativeColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, selected, why string) string {
-	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth, selectedWidth, whyWidth := alternativeColumnWidths(width)
+func alternativeColumns(width int, provider, creator, model, effort, inCost, outCost, cachedCost, reasoningCost, selected, why string) string {
+	providerWidth, creatorWidth, modelWidth, effortWidth, inCostWidth, outCostWidth, cachedCostWidth, reasoningCostWidth, selectedWidth, whyWidth := alternativeColumnWidths(width)
 	return line(provider, providerWidth) + " " +
 		line(creator, creatorWidth) + " " +
 		line(model, modelWidth) + " " +
@@ -550,12 +552,13 @@ func alternativeColumns(width int, provider, creator, model, effort, inCost, out
 		modelRightCell(inCost, inCostWidth) + " " +
 		modelRightCell(outCost, outCostWidth) + " " +
 		modelRightCell(cachedCost, cachedCostWidth) + " " +
+		modelRightCell(reasoningCost, reasoningCostWidth) + " " +
 		line(selected, selectedWidth) + " " +
 		line(why, whyWidth)
 }
 
 func alternativeHeadings(width int) string {
-	return alternativeColumns(width, "PROVIDER", "CREATOR", "MODEL", "EFFORT", "IN µ¢", "OUT µ¢", "CACHED µ¢", "SELECTED", "WHY")
+	return alternativeColumns(width, "PROVIDER", "CREATOR", "MODEL", "EFFORT", "IN µ¢", "OUT µ¢", "CACHED µ¢", "REASON µ¢", "SELECTED", "WHY")
 }
 
 func alternativeRowLine(alternative ModelAlternative, width int) string {
@@ -572,6 +575,7 @@ func alternativeRowLine(alternative ModelAlternative, width int) string {
 		modelMicroCents(alternative.InputCostPerToken),
 		modelMicroCents(alternative.OutputCostPerToken),
 		modelMicroCents(alternative.CachedCostPerToken),
+		modelMicroCents(alternative.ReasoningCostPerToken),
 		selected, alternative.Reason)
 }
 
