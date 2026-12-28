@@ -485,7 +485,7 @@ func modelMicroCents(value *float64) string {
 		return "-"
 	}
 	micro := math.Round(*value*1e11) / 1000
-	return strconv.FormatFloat(micro, 'f', -1, 64)
+	return strconv.FormatFloat(micro, 'f', 2, 64)
 }
 
 func modelTokenCount(known bool, value int64) string {
