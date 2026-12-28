@@ -482,7 +482,10 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool, fil
 		}
 		return rows
 	}
-	return tui.Run(model, refresh, details, logs, stats, journal, questions, questionHistory, interval, noColour)
+	models := func() ([]tui.ModelUsage, error) {
+		return client.Models(ctx)
+	}
+	return tui.Run(model, refresh, details, logs, stats, journal, questions, questionHistory, models, interval, noColour)
 }
 
 func showCommand(args []string) error {

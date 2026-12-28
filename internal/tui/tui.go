@@ -12,7 +12,7 @@
 // filesystem gauges on the right; row 5 carries the process history beside the
 // disk gauge; row 6 the load history beside the disk history; row 7 the
 // byte-rate band, a fourth configured filesystem gauge and the live tally; row
-// 8 the Workflows/Escalations/Leases tab layer; row 9 the pane headings beside
+// 8 the Workflows/Escalations/Leases/Models tab layer; row 9 the pane headings beside
 // SELECTED DETAILS and SELECTION DETAILS. The last row is the control legend.
 // Host metrics are host-local, so they stay live when the registry is stale or
 // unreadable.
@@ -136,6 +136,7 @@ const (
 	FocusLeaseList
 	FocusLeaseHeld
 	FocusLeaseWait
+	FocusModels
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -237,6 +238,9 @@ func (m *Model) moveLogChoice(delta int) {
 // question list share. Every field is a writer record; an absent field is
 // absent, never inferred.
 type Question = render.Question
+
+// ModelUsage is one model currently in use as Eland reports it.
+type ModelUsage = render.ModelUsage
 
 // Record is one job's record: every producer's lines, gateway status first.
 //
@@ -518,6 +522,16 @@ type Model struct {
 	leaseListRows     int
 	leaseHeldRows     int
 	leaseWaitRows     int
+	// ModelsOpen draws the full-body Models view. Models are the rows Eland
+	// reports for models currently in use; ModelSelected and ModelOffset are the
+	// list cursor and scroll window, and ModelsPending/ModelsErr report a read.
+	ModelsOpen    bool
+	Models        []ModelUsage
+	ModelsPending bool
+	ModelsErr     string
+	ModelSelected int
+	ModelOffset   int
+	modelListRows int
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
@@ -3188,6 +3202,8 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	} else if m.LeasesOpen {
 		titleBar = []string{line("LEASES", width)}
+	} else if m.ModelsOpen {
+		titleBar = []string{line("MODELS", width)}
 	}
 	questionTally := m.questionTallyCell(right, colour)
 	return []string{
@@ -3258,6 +3274,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	if m.LeasesOpen {
 		lines = append(lines, m.leasesBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.ModelsOpen {
+		lines = append(lines, m.modelsBody(width, rows, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
@@ -3577,18 +3598,24 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→current · ⇧Tab→detail · q quit"
 		}
 		if m.LeasesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→leases · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→leases · ⇧Tab→issues · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · Tab→jobs · ⇧Tab→selection · q quit"
+		if m.ModelsOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→models · q quit"
+		}
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^M models · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
 	}
 	if m.LeasesOpen {
 		return m.leaseHintBar()
+	}
+	if m.ModelsOpen {
+		return m.modelHintBar()
 	}
 	if m.AnswerPrompt != nil {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)
