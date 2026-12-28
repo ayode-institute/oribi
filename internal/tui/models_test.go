@@ -194,3 +194,51 @@ func TestModelsViewKeepsRowsOnRefreshFailureAndShowsUnknownUsage(t *testing.T) {
 		t.Fatalf("unknown usage row = %q, want dashes for unavailable usage and prices", row)
 	}
 }
+
+func TestModelsViewNumericColumnsRightAlignedAndSelectionDoesNotShift(t *testing.T) {
+	model := modelUsageModel()
+	model.key("ctrl-a")
+	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	header := plain[HeaderBandRows-1]
+	selected := plain[HeaderBandRows]
+	other := plain[HeaderBandRows+1]
+	const width = 160
+	for _, row := range []string{header, selected, other} {
+		if got := displayWidth(row); got != width {
+			t.Fatalf("row width = %d, want %d: %q", got, width, row)
+		}
+	}
+	if selected[0] != '[' || selected[width-2] != ']' {
+		t.Fatalf("selected row brackets = %q / %q, want reserved cells", selected[0], selected[width-2])
+	}
+	if other[0] != ' ' || other[width-2] != ' ' {
+		t.Fatalf("unselected row reserved cells = %q / %q, want blanks", other[0], other[width-2])
+	}
+	provider, creator, modelWidth, effort, inCost, outCost, cachedCost,
+		tokenIn, tokenOut, tokenCached, reasoning, calls, cost := modelColumnWidths(width - 1)
+	widths := []int{provider, creator, modelWidth, effort, inCost, outCost, cachedCost,
+		tokenIn, tokenOut, tokenCached, reasoning, calls, cost}
+	// Content begins at index 1 in both the title bar and every row, so the
+	// selection bracket cannot shift any column. Every numeric cell (columns
+	// from IN $/TOK onward) is right justified.
+	start := 1
+	for column, columnWidth := range widths {
+		end := start + columnWidth
+		if end > width-2 {
+			t.Fatalf("column %d end = %d exceeds content width", column, end)
+		}
+		if column >= 4 {
+			for rowName, row := range map[string]string{"header": header, "selected": selected, "other": other} {
+				cell := row[start:end]
+				trimmed := strings.TrimSpace(cell)
+				if trimmed == "" {
+					t.Fatalf("%s column %d is blank: %q", rowName, column, cell)
+				}
+				if cell != textwidth.PadLeft(trimmed, columnWidth) {
+					t.Fatalf("%s column %d = %q, want right justified in %d columns", rowName, column, cell, columnWidth)
+				}
+			}
+		}
+		start = end + 1
+	}
+}

@@ -788,9 +788,11 @@ display model name as one column row per model, with the column headings
 displayed in the title bar in the same style as the Workflows left-most pane.
 The columns are `PROVIDER`, `CREATOR`, `MODEL`, `EFFORT`, per-token
 `IN $/TOK` / `OUT $/TOK` / `CACHED $/TOK`, `TOK IN`, `TOK OUT`, `TOK CACHED`,
-`REASON`, `CALLS` and `COST`; token counts are compact and an asterisk on the
-total cost marks an estimated total. An unavailable usage or pricing value is
-shown as `-` rather than zero. `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move
+`REASON`, `CALLS` and `COST`; numeric columns are right justified, token counts
+are compact and an asterisk on the total cost marks an estimated total.
+Selection brackets occupy reserved cells at the line edges so selecting a row
+never shifts its columns. An unavailable usage or pricing value is shown as `-`
+rather than zero. `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` move
 within the list, `Tab` moves to the tab layer, `Esc` returns to Workflows, and
 `R` refreshes the model read. A failed refresh keeps the previous rows and
 reports the error in the control legend and agents status.
