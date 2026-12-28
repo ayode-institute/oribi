@@ -764,10 +764,13 @@ with the cursor on the current list.
 The **Leases** view presents two panes. The left pane lists the held leases
 sorted alphabetically, with the issue holding each lease indented four
 characters below it. The right pane lists the issues in the same order as the
-Workflows left-most pane, with any held leases for each issue indented four
-characters below it. An issue that holds any lease is shown in green text.
-Only leases whose recorded state is `held` appear; pending and empty lease
-states are omitted. `Tab`/`Shift-Tab` move the cursor across the
+Workflows left-most pane. Below each issue, held leases are indented four
+characters and prefixed `HELD `, and leases the issue is waiting for are
+indented four characters and prefixed `WAIT `. Leases in the left pane must
+have a recorded state of `held`; pending and empty states are omitted there.
+In the right pane, an issue that holds any lease is shown in green text, while
+an issue waiting for any lease is shown in cyan (cyan takes precedence when an
+issue both holds and waits). `Tab`/`Shift-Tab` move the cursor across the
 tab layer and the two panes, `←`/`→` switch directly between the lease list and
 the issue list, and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move within the focused
 pane. Each pane scrolls independently and shows a scrollbar when its lines
