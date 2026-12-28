@@ -86,7 +86,7 @@ const (
 	yellowStyle = "\x1b[33m"
 	redStyle    = "\x1b[31m"
 	cyanStyle   = "\x1b[36m"
-	blueStyle   = "\x1b[94m"
+	blueStyle   = "\x1b[34m"
 	whiteStyle  = "\x1b[37m"
 	boldStyle   = "\x1b[1m"
 	// selectStyle is the cursor: black on a white background, so the focused
@@ -3162,7 +3162,7 @@ func progressColorCode(status string) string {
 	case "current-not-running":
 		return "33"
 	case "visited":
-		return "94"
+		return "34"
 	default:
 		return "37"
 	}
