@@ -487,7 +487,7 @@ func (m *Model) key(pressed string) bool {
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseList)
 			case m.ModelsOpen:
-				m.setFocus(FocusModels)
+				m.setModelFocus(FocusModels)
 			default:
 				m.setFocus(FocusJobs)
 			}
@@ -499,7 +499,7 @@ func (m *Model) key(pressed string) bool {
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseWait)
 			case m.ModelsOpen:
-				m.setFocus(FocusModels)
+				m.setModelFocus(FocusModelAlternatives)
 			default:
 				m.setFocus(FocusSelection)
 			}

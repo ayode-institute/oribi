@@ -137,6 +137,8 @@ const (
 	FocusLeaseHeld
 	FocusLeaseWait
 	FocusModels
+	FocusModelIssues
+	FocusModelAlternatives
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -241,6 +243,10 @@ type Question = render.Question
 
 // ModelUsage is one model currently in use as Eland reports it.
 type ModelUsage = render.ModelUsage
+
+// ModelIssue and ModelAlternative are the Agents view's per-model detail rows.
+type ModelIssue = render.ModelIssue
+type ModelAlternative = render.ModelAlternative
 
 // Record is one job's record: every producer's lines, gateway status first.
 //
@@ -525,13 +531,19 @@ type Model struct {
 	// ModelsOpen draws the full-body Agents view. Models are the rows Eland
 	// reports for models currently in use; ModelSelected and ModelOffset are the
 	// list cursor and scroll window, and ModelsPending/ModelsErr report a read.
-	ModelsOpen    bool
-	Models        []ModelUsage
-	ModelsPending bool
-	ModelsErr     string
-	ModelSelected int
-	ModelOffset   int
-	modelListRows int
+	ModelsOpen               bool
+	Models                   []ModelUsage
+	ModelsPending            bool
+	ModelsErr                string
+	ModelSelected            int
+	ModelOffset              int
+	ModelIssueSelected       int
+	ModelIssueOffset         int
+	ModelAlternativeSelected int
+	ModelAlternativeOffset   int
+	modelListRows            int
+	modelIssueRows           int
+	modelAlternativeRows     int
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
