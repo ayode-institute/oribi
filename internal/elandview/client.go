@@ -245,6 +245,12 @@ func (c *Client) Check(ctx context.Context, issue string) (CheckResult, error) {
 	return result, err
 }
 
+func (c *Client) Models(ctx context.Context) ([]render.ModelUsage, error) {
+	var rows []render.ModelUsage
+	err := c.call(ctx, "get_models_view", map[string]any{}, &rows)
+	return rows, err
+}
+
 func (c *Client) Questions(ctx context.Context) ([]render.Question, error) {
 	var rows []render.Question
 	err := c.call(ctx, "get_questions", map[string]any{}, &rows)

@@ -53,12 +53,27 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 				"questions": map[string]any{"type": "array"},
 			},
 		}
+		modelsSchema := map[string]any{
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"type":    "array",
+			"items": map[string]any{
+				"type":     "object",
+				"required": []any{"provider", "model", "inputTokens", "outputTokens", "cachedTokens", "reasoningTokens", "toolCalls", "instances", "usageKnown"},
+				"properties": map[string]any{
+					"provider": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"},
+					"inputTokens": map[string]any{"type": "number"}, "outputTokens": map[string]any{"type": "number"},
+					"cachedTokens": map[string]any{"type": "number"}, "reasoningTokens": map[string]any{"type": "number"},
+					"toolCalls": map[string]any{"type": "number"}, "instances": map[string]any{"type": "number"},
+					"usageKnown": map[string]any{"type": "boolean"},
+				},
+			},
+		}
 		var structured any
 		switch rpc.Params.Name {
 		case "view_schemas":
 			structured = map[string]any{
 				"version": version,
-				"schemas": map[string]any{"get_live_view": schema},
+				"schemas": map[string]any{"get_live_view": schema, "get_models_view": modelsSchema},
 			}
 		case "get_live_view":
 			structured = map[string]any{
@@ -72,6 +87,15 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 					"rows":      "not-an-array",
 					"questions": []any{},
 				}
+			}
+		case "get_models_view":
+			structured = []any{
+				map[string]any{
+					"provider": "Vercel", "creator": "OpenAI", "model": "GPT-6 Luna",
+					"effort": "High", "inputTokens": float64(100), "outputTokens": float64(20),
+					"cachedTokens": float64(10), "reasoningTokens": float64(5), "toolCalls": float64(2),
+					"instances": float64(1), "usageKnown": true,
+				},
 			}
 		default:
 			structured = map[string]any{}
@@ -140,5 +164,26 @@ func TestClientRefusesUnsupportedContractVersion(t *testing.T) {
 	}
 	if _, err := client.Live(context.Background()); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("unsupported contract was accepted: %v", err)
+	}
+}
+
+func TestClientModelsValidatesModelRows(t *testing.T) {
+	var mutable, fail atomic.Bool
+	server := fakeEland(t, &mutable, &fail, "")
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := client.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Provider != "Vercel" || rows[0].Creator != "OpenAI" ||
+		rows[0].Model != "GPT-6 Luna" || rows[0].Effort != "High" ||
+		rows[0].InputTokens != 100 || rows[0].OutputTokens != 20 ||
+		rows[0].CachedTokens != 10 || rows[0].ReasoningTokens != 5 ||
+		rows[0].ToolCalls != 2 || rows[0].Instances != 1 || !rows[0].UsageKnown {
+		t.Fatalf("models = %+v", rows)
 	}
 }

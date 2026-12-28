@@ -51,6 +51,9 @@ type Questions func() []Question
 // pane; a nil callback leaves that pane empty.
 type QuestionHistory func() []Question
 
+// Models reads the models currently in use for the Models view.
+type Models func() ([]ModelUsage, error)
+
 // Journal reads the raw journal entry for one tool call: the arguments the
 // telemetry measured but does not carry.
 type Journal func(ctx context.Context, key, instance, callID string) []string
@@ -67,7 +70,7 @@ type Details func(ctx context.Context, key string) Record
 // The host is sampled every two seconds and its history every five, on the same
 // boundaries the fleet board uses, so the two views describe the same host the
 // same way.
-func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, questions Questions, questionHistory QuestionHistory, interval time.Duration, noColour bool) error {
+func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats Stats, journal Journal, questions Questions, questionHistory QuestionHistory, models Models, interval time.Duration, noColour bool) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return ErrNotATerminal
 	}
@@ -122,6 +125,27 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			historyReads <- historyMsg{rows: questionHistory()}
 		}()
 	}
+	modelReads := make(chan modelsMsg, 1)
+	modelsFetching, modelsAgain := false, false
+	requestModels := func() {
+		if models == nil {
+			return
+		}
+		if modelsFetching {
+			modelsAgain = true
+			return
+		}
+		modelsFetching = true
+		model.ModelsPending = true
+		go func() {
+			rows, err := models()
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			modelReads <- modelsMsg{rows: rows, failure: failure}
+		}()
+	}
 	var assistantEvents <-chan assistant.Event
 	if model.AssistantPort != nil {
 		assistantEvents = model.AssistantPort.Events()
@@ -173,6 +197,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	if model.QuestionsOpen {
 		requestHistory()
 	}
+	if model.ModelsOpen {
+		requestModels()
+	}
 	loader.sync(selectionForces{})
 	draw()
 
@@ -205,6 +232,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				historyAgain = false
 				requestHistory()
 			}
+		case msg := <-modelReads:
+			modelsFetching = false
+			model.applyModels(msg.rows, msg.failure)
+			if modelsAgain {
+				modelsAgain = false
+				requestModels()
+			}
 		case res := <-loader.logFetch.results:
 			loader.applyLog(res)
 		case res := <-loader.journalFetch.results:
@@ -232,6 +266,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			model.applyControl(result)
 		case <-refreshTicker.C:
 			request()
+			if model.ModelsOpen {
+				requestModels()
+			}
 		case <-cpuPrime:
 			stats = sampler.sample()
 		case <-hostTicker.C:
@@ -255,11 +292,15 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			wasQuestionsOpen := model.QuestionsOpen
+			wasModelsOpen := model.ModelsOpen
 			if !model.key(key) {
 				return nil
 			}
 			if model.QuestionsOpen && (!wasQuestionsOpen || key == "refresh") {
 				requestHistory()
+			}
+			if model.ModelsOpen && (!wasModelsOpen || key == "refresh") {
+				requestModels()
 			}
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
@@ -351,6 +392,12 @@ type historyMsg struct {
 	rows []Question
 }
 
+// modelsMsg is one completed models-in-use read.
+type modelsMsg struct {
+	rows    []ModelUsage
+	failure string
+}
+
 // pendingRecord is what a pane shows before it has ever held a record. It is not a
 // placeholder for a read: a read leaves the previous text alone.
 func pendingRecord() Record {
@@ -401,8 +448,8 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E and Ctrl-L switch the top-level tabs from anywhere outside a
-	// modal editor, including from a body pane or the tab layer itself.
+	// Ctrl-W, Ctrl-E, Ctrl-L and Ctrl-M switch the top-level tabs from anywhere
+	// outside a modal editor, including from a body pane or the tab layer itself.
 	switch pressed {
 	case "ctrl-w":
 		if m.activeTabIndex() != 0 {
@@ -417,6 +464,11 @@ func (m *Model) key(pressed string) bool {
 	case "ctrl-l":
 		if m.activeTabIndex() != 2 {
 			m.setActiveTab(2)
+		}
+		return true
+	case "ctrl-m":
+		if m.activeTabIndex() != 3 {
+			m.setActiveTab(3)
 		}
 		return true
 	}
@@ -434,6 +486,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQuestionFocus(FocusQuestionList)
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseList)
+			case m.ModelsOpen:
+				m.setFocus(FocusModels)
 			default:
 				m.setFocus(FocusJobs)
 			}
@@ -444,6 +498,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQuestionFocus(FocusQuestionDetail)
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseWait)
+			case m.ModelsOpen:
+				m.setFocus(FocusModels)
 			default:
 				m.setFocus(FocusSelection)
 			}
@@ -451,7 +507,7 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen || m.LeasesOpen {
+			if m.QuestionsOpen || m.LeasesOpen || m.ModelsOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -463,7 +519,7 @@ func (m *Model) key(pressed string) bool {
 			}
 			return true
 		}
-		if m.QuestionsOpen || m.LeasesOpen {
+		if m.QuestionsOpen || m.LeasesOpen || m.ModelsOpen {
 			return true
 		}
 	}
@@ -472,6 +528,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.LeasesOpen {
 		return m.leasesKey(pressed)
+	}
+	if m.ModelsOpen {
+		return m.modelsKey(pressed)
 	}
 	if pressed == "escalations" {
 		m.toggleQuestions()
@@ -767,6 +826,28 @@ func readKeys(input io.Reader, output chan<- string) {
 	readKeysWithText(input, output, nil)
 }
 
+// modifiedControlKey converts a modified terminal key report into the control
+// key name the handler uses. Only Ctrl (modifier 5) bindings are recognized.
+func modifiedControlKey(code, modifier int) string {
+	if modifier != 5 {
+		return ""
+	}
+	switch code {
+	case 109, 77, 13: // m / M / carriage return; the CR path is Ctrl-M only when
+		// the terminal disambiguates it from Enter via modifyOtherKeys or CSI-u.
+		return "ctrl-m"
+	case 119, 87:
+		return "ctrl-w"
+	case 101, 69:
+		return "ctrl-e"
+	case 108, 76:
+		return "ctrl-l"
+	case 99, 67:
+		return "quit"
+	}
+	return ""
+}
+
 // readKeysWithText is readKeys with an optional text mode. While text mode is
 // set every printable rune is delivered as text, so an answer can contain the
 // letters that are otherwise bindings. Enter, Backspace, Escape and Ctrl+C keep
@@ -779,6 +860,7 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 	var pending rune
 	hasPending := false
 	var mouseSequence strings.Builder
+	var keySequence strings.Builder
 	mouseBytes, mouseButton := 0, 0
 	wheel := func(button int) {
 		if button < 64 {
@@ -835,6 +917,10 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				output <- "back-tab"
 			case '1':
 				state = 5
+			case '2':
+				state = 9
+				keySequence.Reset()
+				keySequence.WriteRune('2')
 			case '5':
 				state = 3
 			case '4':
@@ -850,18 +936,74 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 				mouseButton = 0
 			}
 			continue
-		case 3, 4, 5, 6: // saw ESC [ 1 / 5 / 4 / 6
+		case 3, 4, 6: // saw ESC [ 5 / 6 / 4
 			if character == '~' {
 				switch state {
 				case 3:
 					output <- "page-up"
 				case 4:
 					output <- "page-down"
-				case 5:
-					output <- "home"
 				case 6:
 					output <- "end"
 				}
+			}
+			state = 0
+			continue
+		case 5: // saw ESC [ 1
+			if character == '~' {
+				output <- "home"
+				state = 0
+				continue
+			}
+			if character == ';' || (character >= '0' && character <= '9') {
+				keySequence.Reset()
+				keySequence.WriteRune('1')
+				keySequence.WriteRune(character)
+				state = 10
+				continue
+			}
+			state = 0
+			continue
+		case 9: // saw ESC [ 2, the xterm modifyOtherKeys form 27;mod;code~
+			if character == '~' {
+				parts := strings.Split(keySequence.String(), ";")
+				if len(parts) == 3 && parts[0] == "27" {
+					if modifier, modErr := strconv.Atoi(parts[1]); modErr == nil {
+						if code, codeErr := strconv.Atoi(parts[2]); codeErr == nil {
+							if key := modifiedControlKey(code, modifier); key != "" {
+								output <- key
+							}
+						}
+					}
+				}
+				state = 0
+				continue
+			}
+			if character == ';' || (character >= '0' && character <= '9') {
+				keySequence.WriteRune(character)
+				continue
+			}
+			state = 0
+			continue
+		case 10: // saw ESC [ 1..., the CSI-u form code;modu
+			if character == 'u' {
+				parts := strings.Split(keySequence.String(), ";")
+				if len(parts) >= 2 {
+					modifierField := strings.Split(parts[1], ":")[0]
+					if modifier, modErr := strconv.Atoi(modifierField); modErr == nil {
+						if code, codeErr := strconv.Atoi(parts[0]); codeErr == nil {
+							if key := modifiedControlKey(code, modifier); key != "" {
+								output <- key
+							}
+						}
+					}
+				}
+				state = 0
+				continue
+			}
+			if character == ';' || character == ':' || (character >= '0' && character <= '9') {
+				keySequence.WriteRune(character)
+				continue
 			}
 			state = 0
 			continue
