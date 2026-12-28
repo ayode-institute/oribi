@@ -496,6 +496,17 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 	return cell
 }
 
+// leasePaneDividerHeading renders a horizontal pane divider line matching the
+// Workflows middle pane's log divider: a rule interrupted by the section label.
+func leasePaneDividerHeading(label string, width int) string {
+	label = " " + label + " "
+	fill := width - displayWidth(label) - 2
+	if fill < 0 {
+		fill = 0
+	}
+	return "──" + label + strings.Repeat("─", fill)
+}
+
 // leasesBody renders the full-body Leases view: held leases on the left, and
 // the right side split into a top pane of issues holding leases (HELD) and a
 // bottom pane of issues waiting for leases (WAIT). Each pane scrolls on its own.
@@ -599,7 +610,7 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 			rightCell = leasePaneCell(heldLines, m.LeaseHeldOffset+slot, slot, m.LeaseHeldSelected,
 				m.Focus == FocusLeaseHeld, heldWidth, colour, heldScrollbar, heldBarStart, heldBarSize)
 		case slot == topDataRows:
-			rightCell = style(line("WAIT LEASES", right), boldStyle, colour)
+			rightCell = bar(leasePaneDividerHeading("WAIT LEASES", right), right, colour)
 		default:
 			waitSlot := slot - topDataRows - 1
 			rightCell = leasePaneCell(waitLines, m.LeaseWaitOffset+waitSlot, waitSlot, m.LeaseWaitSelected,
