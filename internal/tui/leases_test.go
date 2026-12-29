@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -124,8 +125,8 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	if strings.Contains(strings.Join(held[4:], " "), "org/repo#2") {
 		t.Fatalf("HELD pane includes an issue with no held lease: %q", held[4:])
 	}
-	if len(wait) == 0 || !strings.Contains(wait[0], "no waiting leases") {
-		t.Fatalf("WAIT pane = %q, want empty notice", wait)
+	if len(wait) < 2 || !strings.Contains(wait[0], "AHEAD  ISSUE") || !strings.Contains(wait[1], "no waiting leases") {
+		t.Fatalf("WAIT pane = %q, want table heading and empty notice", wait)
 	}
 }
 
@@ -401,5 +402,29 @@ func TestLeasesViewWaitTableShowsDashWithoutRecordedQueueTicket(t *testing.T) {
 	}
 	if !strings.Contains(wait[2], "WAIT w:e") {
 		t.Fatalf("WAIT lease row = %q, want w:e", wait[2])
+	}
+}
+
+func TestLeasesViewWaitTableHeadingStaysVisibleWhileScrolling(t *testing.T) {
+	model := testModel()
+	for index := 1; index <= 20; index++ {
+		model.Rows = append(model.Rows, Row{
+			Key:           fmt.Sprintf("repo-%08d", index),
+			Issue:         fmt.Sprintf("org/repo#%d", index),
+			Verdict:       "lease-pending",
+			WaitingLeases: []string{"w:a", "w:b"},
+			WaitersAhead:  leaseAhead(index - 1),
+		})
+	}
+	model.key("ctrl-l")
+	model.key("right")
+	model.key("tab")
+	model.key("end")
+	_, _, wait := leaseBodyPanes(t, model, false)
+	if len(wait) == 0 || !strings.Contains(wait[0], "AHEAD  ISSUE") {
+		t.Fatalf("scrolled WAIT pane = %q, heading scrolled away", wait)
+	}
+	if !strings.Contains(strings.Join(wait, "\n"), "org/repo#20") {
+		t.Fatalf("scrolled WAIT pane = %q, selected last request absent", wait)
 	}
 }
