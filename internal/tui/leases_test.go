@@ -14,6 +14,8 @@ import (
 	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
+func leaseAhead(value int) *int { return &value }
+
 func leaseViewModel() *Model {
 	model := testModel()
 	model.Rows = []Row{
@@ -240,14 +242,14 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	model := leaseViewModel()
 	model.Rows = []Row{
 		{Key: "repo-00000005", Issue: "org/repo#5", Verdict: "lease-pending",
-			HeldLeases: []string{"h:lease"}, WaitingLeases: []string{"w:z", "w:a"}},
+			HeldLeases: []string{"h:lease"}, WaitingLeases: []string{"w:z", "w:a"}, WaitersAhead: leaseAhead(0)},
 		{Key: "repo-00000006", Issue: "org/repo#6", Verdict: "lease-pending",
-			WaitingLeases: []string{"w:c"}},
+			WaitingLeases: []string{"w:c"}, WaitersAhead: leaseAhead(1)},
 		{Key: "repo-00000007", Issue: "org/repo#7", Verdict: "working"},
 		{Key: "repo-00000008", Issue: "org/repo#8", Verdict: "working",
 			HeldLeases: []string{"k:lease"}},
 		{Key: "repo-00000009", Issue: "org/repo#9", Verdict: "lease-pending",
-			WaitingLeases: []string{"w:d"}},
+			WaitingLeases: []string{"w:d"}, WaitersAhead: leaseAhead(2)},
 	}
 	model.key("ctrl-l")
 	model.key("right")
@@ -267,13 +269,14 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 		}
 	}
 	wantWait := []string{
-		"org/repo#5",
-		"    WAIT w:a",
-		"    WAIT w:z",
-		"org/repo#6",
-		"    WAIT w:c",
-		"org/repo#9",
-		"    WAIT w:d",
+		"AHEAD  ISSUE",
+		"    0  org/repo#5",
+		"       WAIT w:a",
+		"       WAIT w:z",
+		"    1  org/repo#6",
+		"       WAIT w:c",
+		"    2  org/repo#9",
+		"       WAIT w:d",
 	}
 	for index, want := range wantWait {
 		if index >= len(wait) || !strings.Contains(wait[index], want) {
@@ -291,19 +294,22 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	if !strings.Contains(held[2], selectionStyle) {
 		t.Fatalf("selected HELD issue #8 = %q, want selection style", held[2])
 	}
-	if !strings.Contains(wait[0], cyanStyle) {
-		t.Fatalf("waiting issue #5 = %q, want cyan", wait[0])
+	if !strings.Contains(wait[0], boldStyle) {
+		t.Fatalf("WAIT heading = %q, want bold table heading", wait[0])
 	}
-	for _, index := range []int{1, 2, 4} {
+	if !strings.Contains(wait[1], cyanStyle) {
+		t.Fatalf("waiting issue #5 = %q, want cyan", wait[1])
+	}
+	for _, index := range []int{2, 3, 5} {
 		if strings.Contains(wait[index], cyanStyle) {
 			t.Fatalf("nested WAIT line %d = %q, want default colour", index, wait[index])
 		}
 	}
-	if !strings.Contains(wait[3], cyanStyle) {
-		t.Fatalf("waiting-only issue #6 = %q, want cyan", wait[3])
+	if !strings.Contains(wait[4], cyanStyle) {
+		t.Fatalf("waiting-only issue #6 = %q, want cyan", wait[4])
 	}
-	if strings.Contains(wait[5], cyanStyle) || !strings.Contains(wait[5], selectStyle) {
-		t.Fatalf("selected WAIT issue #9 = %q, want cursor style, not cyan", wait[5])
+	if strings.Contains(wait[6], cyanStyle) || !strings.Contains(wait[6], selectStyle) {
+		t.Fatalf("selected WAIT issue #9 = %q, want cursor style, not cyan", wait[6])
 	}
 
 	// Colour never leaks into plain output.
@@ -373,5 +379,27 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 	}
 	if left <= 0 {
 		t.Fatalf("left pane width = %d", left)
+	}
+}
+
+func TestLeasesViewWaitTableShowsDashWithoutRecordedQueueTicket(t *testing.T) {
+	model := leaseViewModel()
+	model.Rows = []Row{
+		{Key: "repo-00000010", Issue: "org/repo#10", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:e"}},
+	}
+	model.key("ctrl-l")
+	_, _, wait := leaseBodyPanes(t, model, false)
+	if len(wait) < 3 {
+		t.Fatalf("WAIT pane = %q, want heading, request and lease", wait)
+	}
+	if !strings.Contains(wait[0], "AHEAD  ISSUE") {
+		t.Fatalf("WAIT heading = %q, want AHEAD and ISSUE", wait[0])
+	}
+	if !strings.Contains(wait[1], "    -  org/repo#10") {
+		t.Fatalf("WAIT request row = %q, want dash ahead count", wait[1])
+	}
+	if !strings.Contains(wait[2], "WAIT w:e") {
+		t.Fatalf("WAIT lease row = %q, want w:e", wait[2])
 	}
 }

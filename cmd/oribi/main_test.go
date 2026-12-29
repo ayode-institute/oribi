@@ -76,4 +76,86 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 			t.Fatalf("previous row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
 		}
 	}
+	if warned := state.rows[1].WaitersAhead; warned != nil {
+		t.Fatalf("pending lease without a queue ticket waiters ahead = %d, want nil", *warned)
+	}
+}
+
+func TestViewStateAttachesRecordedFIFOWaitersAheadToRows(t *testing.T) {
+	state := &viewState{}
+	payload := elandview.LivePayload{
+		Document: render.Live{Instances: []render.Instance{
+			{
+				Key: "repo-00000001",
+				Lease: &records.Lease{
+					State: records.LeasePending,
+					Pending: &records.LeasePendingDetail{
+						Keys:         []string{"build:global"},
+						TicketID:     "tkt_1",
+						WaitersAhead: 2,
+					},
+				},
+			},
+			{
+				Key: "repo-00000002",
+				Lease: &records.Lease{
+					State: records.LeasePending,
+					Pending: &records.LeasePendingDetail{
+						Keys: []string{"build:global"},
+						Tickets: []records.LeaseQueueTicket{{
+							Keys: []string{"build:global"}, TicketID: "tkt_2", WaitersAhead: 1,
+						}},
+					},
+				},
+			},
+			{
+				Key: "repo-00000003",
+				Lease: &records.Lease{
+					State: records.LeasePending,
+					Pending: &records.LeasePendingDetail{
+						Keys:     []string{"build:global"},
+						TicketID: "tkt_3",
+					},
+				},
+			},
+			{
+				Key:   "repo-00000004",
+				Lease: &records.Lease{State: records.LeaseNone},
+				Workflow: &records.Workflow{
+					Status: records.StatusSuspended,
+					Suspension: &records.Suspension{
+						Reason: records.ReasonLease,
+						Lease: &records.LeaseSuspension{
+							Pending: []string{"build:global"}, TicketID: "tkt_4", WaitersAhead: 3,
+						},
+					},
+				},
+			},
+		}},
+		Rows: []tui.Row{
+			{Key: "repo-00000001"}, {Key: "repo-00000002"},
+			{Key: "repo-00000003"}, {Key: "repo-00000004"},
+		},
+	}
+	state.update(payload)
+	want := map[string]*int{
+		"repo-00000001": intPointer(2),
+		"repo-00000002": intPointer(1),
+		"repo-00000003": intPointer(0),
+		"repo-00000004": nil,
+	}
+	for _, row := range state.rows {
+		if !reflect.DeepEqual(row.WaitersAhead, want[row.Key]) {
+			t.Fatalf("row %s waiters ahead = %v, want %v", row.Key, derefInt(row.WaitersAhead), derefInt(want[row.Key]))
+		}
+	}
+}
+
+func intPointer(value int) *int { return &value }
+
+func derefInt(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
