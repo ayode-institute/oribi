@@ -81,9 +81,9 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	if !strings.Contains(plain[HeaderBandRows], "LEASES · 2 held leases · 3 issues") {
 		t.Fatalf("leases title = %q", plain[HeaderBandRows])
 	}
-	heading := plain[HeaderBandRows+1]
-	if !strings.Contains(heading, "LEASE") || !strings.Contains(heading, "HELD LEASES") {
-		t.Fatalf("leases heading = %q, want LEASE and HELD LEASES", heading)
+	headingCells := strings.SplitN(plain[HeaderBandRows+1], " | ", 2)
+	if len(headingCells) != 2 || strings.TrimSpace(headingCells[0]) != "" || !strings.Contains(headingCells[1], "HELD LEASES") {
+		t.Fatalf("leases heading = %q, want blank left pane and HELD LEASES", plain[HeaderBandRows+1])
 	}
 
 	left, held, wait := leaseBodyPanes(t, model, false)
