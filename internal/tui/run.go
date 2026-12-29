@@ -448,8 +448,9 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E, Ctrl-L and Ctrl-A switch the top-level tabs from anywhere
-	// outside a modal editor, including from a body pane or the tab layer itself.
+	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D and Ctrl-A switch the top-level tabs from
+	// anywhere outside a modal editor, including from a body pane or the tab layer
+	// itself.
 	switch pressed {
 	case "ctrl-w":
 		if m.activeTabIndex() != 0 {
@@ -466,9 +467,14 @@ func (m *Model) key(pressed string) bool {
 			m.setActiveTab(2)
 		}
 		return true
-	case "ctrl-a":
+	case "ctrl-d":
 		if m.activeTabIndex() != 3 {
 			m.setActiveTab(3)
+		}
+		return true
+	case "ctrl-a":
+		if m.activeTabIndex() != 4 {
+			m.setActiveTab(4)
 		}
 		return true
 	}
@@ -486,6 +492,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQuestionFocus(FocusQuestionList)
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseList)
+			case m.DependenciesOpen:
+				m.setDependencyFocus(FocusDependencyList)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModels)
 			default:
@@ -498,6 +506,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQuestionFocus(FocusQuestionDetail)
 			case m.LeasesOpen:
 				m.setLeaseFocus(FocusLeaseWait)
+			case m.DependenciesOpen:
+				m.setDependencyFocus(FocusDependencyIssues)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModelAlternatives)
 			default:
@@ -507,7 +517,7 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen || m.LeasesOpen || m.ModelsOpen {
+			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.ModelsOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -519,7 +529,7 @@ func (m *Model) key(pressed string) bool {
 			}
 			return true
 		}
-		if m.QuestionsOpen || m.LeasesOpen || m.ModelsOpen {
+		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.ModelsOpen {
 			return true
 		}
 	}
@@ -528,6 +538,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.LeasesOpen {
 		return m.leasesKey(pressed)
+	}
+	if m.DependenciesOpen {
+		return m.dependenciesKey(pressed)
 	}
 	if m.ModelsOpen {
 		return m.modelsKey(pressed)
@@ -1009,6 +1022,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "ctrl-e"
 		case 0x0c: // Ctrl-L
 			output <- "ctrl-l"
+		case 0x04: // Ctrl-D
+			output <- "ctrl-d"
 		case 'y', 'Y':
 			output <- "yes"
 		case 'n', 'N':
