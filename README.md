@@ -768,13 +768,12 @@ alphabetically, with the issue holding each lease indented four characters below
 it. The **right top pane** lists issues holding leases in the same order as the
 Workflows left-most pane, with each held lease indented four characters below
 its issue and prefixed `HELD `. The **right bottom pane** is the WAIT LEASES
-table, listing issues waiting for leases as `AHEAD  ISSUE` rows with each
-waiting lease indented below its issue and prefixed `WAIT `. The `AHEAD` column
-shows the writer-recorded FIFO `waitersAhead` count for the issue's pending
-request: `0` for the first in line, `1` for the second, and so on; `-` appears
-when the writer recorded no queue ticket. The WAIT pane is separated from the
-top pane by a horizontal rule heading in the same style as the Workflows middle
-pane divider.
+table, separated from the top pane by a horizontal divider heading whose title
+also carries the `AHEAD` and `ISSUE` column titles. Waiting issues are listed
+with each waiting lease indented below its issue and prefixed `WAIT `. The
+`AHEAD` column shows the writer-recorded FIFO `waitersAhead` count for the
+issue's pending request: `0` for the first in line, `1` for the second, and so
+on; `-` appears when the writer recorded no queue ticket.
 Leases in the left pane must have a
 recorded state of `held`; pending and empty states are omitted there. In the
 right panes, an issue that holds any lease is shown in green text, while an

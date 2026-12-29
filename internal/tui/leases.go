@@ -184,12 +184,6 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 // leaseAheadWidth is the width of the AHEAD column in the WAIT LEASES table.
 const leaseAheadWidth = 5
 
-// leaseWaitTableHeading is the fixed column-heading line for the WAIT LEASES
-// table. It stays above the scrollable request rows.
-func leaseWaitTableHeading() string {
-	return line("AHEAD", leaseAheadWidth) + "  ISSUE"
-}
-
 // leaseWaitDisplayLines renders each waiting request with its recorded FIFO
 // waiters-ahead count and its waiting leases nested below the issue.
 func leaseWaitDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
@@ -581,11 +575,7 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 	if bottomDataRows < 0 {
 		bottomDataRows = 0
 	}
-	waitHeaderRows := 0
-	if bottomDataRows > 1 {
-		waitHeaderRows = 1
-	}
-	waitDataRows := bottomDataRows - waitHeaderRows
+	waitDataRows := bottomDataRows
 	m.leaseListRows = contentRows
 	m.leaseHeldRows = topDataRows
 	m.leaseWaitRows = waitDataRows
@@ -640,11 +630,9 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 			rightCell = leasePaneCell(heldLines, m.LeaseHeldOffset+slot, slot, m.LeaseHeldSelected,
 				m.Focus == FocusLeaseHeld, heldWidth, colour, heldScrollbar, heldBarStart, heldBarSize)
 		case slot == topDataRows:
-			rightCell = bar(leasePaneDividerHeading("WAIT LEASES", right), right, colour)
-		case waitHeaderRows == 1 && slot == topDataRows+1:
-			rightCell = style(line(leaseWaitTableHeading(), right), boldStyle, colour)
+			rightCell = bar(leasePaneDividerHeading("WAIT LEASES  AHEAD  ISSUE", right), right, colour)
 		default:
-			waitSlot := slot - topDataRows - 1 - waitHeaderRows
+			waitSlot := slot - topDataRows - 1
 			rightCell = leasePaneCell(waitLines, m.LeaseWaitOffset+waitSlot, waitSlot, m.LeaseWaitSelected,
 				m.Focus == FocusLeaseWait, waitWidth, colour, waitScrollbar, waitBarStart, waitBarSize)
 		}
