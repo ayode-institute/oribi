@@ -206,7 +206,11 @@ field is omitted the default paths are `/`, `/home` and `/tmp`. A path whose
 The optional AI Assistant is configured and launched by Eland, not Oribi; see
 [AI Assistant](#ai-assistant-eland-owned). Oribi itself reads no assistant
 configuration file; a top-level `assistant` object left by earlier Oribi
-releases is accepted and ignored.
+releases is accepted and ignored. Oribi's own user configuration follows the
+Antelope convention: `$XDG_CONFIG_HOME/oribi/` (default `~/.config/oribi/`),
+with `config.json` as the primary file. The legacy `~/.config/oribi/assistant/`
+directory is obsolete and unused; assistant configuration belongs to Eland at
+`~/.config/eland/assistant.json`.
 
 ## Install
 
