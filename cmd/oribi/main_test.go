@@ -159,3 +159,60 @@ func derefInt(value *int) any {
 	}
 	return *value
 }
+
+func TestViewStateAttachesRecordedDependenciesToRows(t *testing.T) {
+	state := &viewState{}
+	payload := elandview.LivePayload{
+		Document: render.Live{Instances: []render.Instance{
+			{
+				Key: "repo-00000001",
+				Workflow: &records.Workflow{
+					Status: records.StatusSuspended,
+					Suspension: &records.Suspension{
+						Reason: records.ReasonDependency,
+						Dependency: &records.DependencySuspension{
+							DependsOn: "org/repo#100", WakeWhen: "terminal",
+						},
+					},
+				},
+			},
+			{
+				Key: "repo-00000002",
+				Queue: &records.PendingLease{
+					Status: records.StatusSuspended,
+					Suspension: &records.Suspension{
+						Reason: records.ReasonDependency,
+						Dependency: &records.DependencySuspension{
+							DependsOn: "org/repo#200", WakeWhen: "delivered",
+						},
+					},
+				},
+			},
+			{
+				Key: "repo-00000003",
+				Workflow: &records.Workflow{
+					Status: records.StatusRunning,
+				},
+			},
+		}},
+		Rows: []tui.Row{
+			{Key: "repo-00000001"}, {Key: "repo-00000002"}, {Key: "repo-00000003"},
+		},
+	}
+	state.update(payload)
+	want := map[string]*tui.DependencyWait{
+		"repo-00000001": {DependsOn: "org/repo#100", WakeWhen: "terminal"},
+		"repo-00000002": {DependsOn: "org/repo#200", WakeWhen: "delivered"},
+		"repo-00000003": nil,
+	}
+	for _, row := range state.rows {
+		if !reflect.DeepEqual(row.Dependency, want[row.Key]) {
+			t.Fatalf("row %s dependency = %+v, want %+v", row.Key, row.Dependency, want[row.Key])
+		}
+	}
+	for _, row := range state.previousRows() {
+		if !reflect.DeepEqual(row.Dependency, want[row.Key]) {
+			t.Fatalf("previous row %s dependency = %+v, want %+v", row.Key, row.Dependency, want[row.Key])
+		}
+	}
+}

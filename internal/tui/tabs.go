@@ -8,10 +8,10 @@ package tui
 
 import "strings"
 
-// tabNames are the four top-level screens. Workflows is the board; Escalations
-// is the questions/decisions list; Leases is the held-lease view; Agents lists
-// the models currently in use.
-var tabNames = []string{"Workflows", "Escalations", "Leases", "Agents"}
+// tabNames are the five top-level screens. Workflows is the board; Escalations
+// is the questions/decisions list; Leases is the held-lease view; Dependencies
+// is the external-dependency view; Agents lists the models currently in use.
+var tabNames = []string{"Workflows", "Escalations", "Leases", "Dependencies", "Agents"}
 
 func (m *Model) activeTabIndex() int {
 	if m.QuestionsOpen {
@@ -20,8 +20,11 @@ func (m *Model) activeTabIndex() int {
 	if m.LeasesOpen {
 		return 2
 	}
-	if m.ModelsOpen {
+	if m.DependenciesOpen {
 		return 3
+	}
+	if m.ModelsOpen {
+		return 4
 	}
 	return 0
 }
@@ -30,20 +33,31 @@ func (m *Model) setActiveTab(index int) {
 	switch index {
 	case 1:
 		m.closeLeases()
+		m.closeDependencies()
+		m.closeModels()
 		m.openQuestions()
 	case 2:
 		m.closeQuestions()
+		m.closeDependencies()
 		m.closeModels()
 		m.QuestionNotice = ""
 		m.openLeases()
 	case 3:
 		m.closeQuestions()
 		m.closeLeases()
+		m.closeModels()
+		m.QuestionNotice = ""
+		m.openDependencies()
+	case 4:
+		m.closeQuestions()
+		m.closeLeases()
+		m.closeDependencies()
 		m.QuestionNotice = ""
 		m.openModels()
 	default:
 		m.closeQuestions()
 		m.closeLeases()
+		m.closeDependencies()
 		m.closeModels()
 		m.QuestionNotice = ""
 	}
@@ -64,7 +78,7 @@ func (m *Model) selectTab(delta int) {
 // tabsRow renders the tab layer immediately below the stats view. The active
 // tab carries the title-bar colour, or the inverse cursor while FocusTabs holds
 // the cursor. The first character of each tab name is underlined to mark its
-// Ctrl-W / Ctrl-E accelerator.
+// Ctrl-W / Ctrl-E / Ctrl-L / Ctrl-D / Ctrl-A accelerator.
 func (m *Model) tabsRow(width int, colour bool) string {
 	if width < 1 {
 		return ""

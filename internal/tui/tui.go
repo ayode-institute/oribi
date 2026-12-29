@@ -138,6 +138,8 @@ const (
 	FocusLeaseList
 	FocusLeaseHeld
 	FocusLeaseWait
+	FocusDependencyList
+	FocusDependencyIssues
 	FocusModels
 	FocusModelIssues
 	FocusModelAlternatives
@@ -363,6 +365,17 @@ type Row struct {
 	HeldLeases    []string
 	WaitingLeases []string
 	WaitersAhead  *int
+	// Dependency is the writer-recorded external dependency wait when the
+	// route is suspended with reason dependency. It is attached from Eland's
+	// live-view document because the row schema does not carry the workflow
+	// suspension itself.
+	Dependency *DependencyWait
+}
+
+// DependencyWait is the recorded external dependency a route is parked on.
+type DependencyWait struct {
+	DependsOn string
+	WakeWhen  string
 }
 
 // Completed reports whether the row is a terminal route — the board's closed
@@ -537,6 +550,17 @@ type Model struct {
 	leaseListRows     int
 	leaseHeldRows     int
 	leaseWaitRows     int
+	// DependenciesOpen draws the full-body Dependencies view instead of the
+	// board. The left pane lists dependency targets with parked issues indented
+	// below; the right pane lists parked issues with their dependency and wake
+	// condition. Each pane has its own selection and scroll window.
+	DependenciesOpen        bool
+	DependencySelected      int
+	DependencyOffset        int
+	DependencyIssueSelected int
+	DependencyIssueOffset   int
+	dependencyListRows      int
+	dependencyIssueRows     int
 	// ModelsOpen draws the full-body Agents view. Models are the rows Eland
 	// reports for models currently in use; ModelSelected and ModelOffset are the
 	// list cursor and scroll window, and ModelsPending/ModelsErr report a read.
@@ -3386,6 +3410,8 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	} else if m.LeasesOpen {
 		titleBar = []string{line("LEASES", width)}
+	} else if m.DependenciesOpen {
+		titleBar = []string{line("DEPENDENCIES", width)}
 	} else if m.ModelsOpen {
 		titleBar = []string{modelTitleBar(width)}
 	}
@@ -3458,6 +3484,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	if m.LeasesOpen {
 		lines = append(lines, m.leasesBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.DependenciesOpen {
+		lines = append(lines, m.dependenciesBody(width, rows, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
@@ -3789,21 +3820,27 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^A agents · Tab→current · ⇧Tab→detail · q quit"
 		}
 		if m.LeasesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
+		}
+		if m.DependenciesOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^A agents · Tab→dependencies · ⇧Tab→issues · q quit"
 		}
 		if m.ModelsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→agents · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^A agents · Tab→agents · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
 	}
 	if m.LeasesOpen {
 		return m.leaseHintBar()
+	}
+	if m.DependenciesOpen {
+		return m.dependencyHintBar()
 	}
 	if m.ModelsOpen {
 		return m.modelHintBar()

@@ -164,6 +164,7 @@ func (s *viewState) update(payload elandview.LivePayload) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	attachLeases(&payload)
+	attachDependencies(&payload)
 	s.document = payload.Document
 	s.rows = payload.Rows
 	s.questions = payload.Questions
@@ -172,6 +173,43 @@ func (s *viewState) update(payload elandview.LivePayload) {
 	for _, instance := range payload.Document.Instances {
 		s.instances[instance.Key] = instance
 	}
+}
+
+// attachDependencies carries each live row's recorded external dependency wait
+// from Eland's live-view document onto the row the TUI draws. The writer's
+// workflow suspension is authoritative; a queue suspension is the fallback for
+// a row that has not yet published a workflow snapshot.
+func attachDependencies(payload *elandview.LivePayload) {
+	dependencies := map[string]tui.DependencyWait{}
+	for _, instance := range payload.Document.Instances {
+		if dependency := instanceDependency(instance); dependency != nil {
+			dependencies[instance.Key] = *dependency
+		}
+	}
+	for index := range payload.Rows {
+		if dependency, ok := dependencies[payload.Rows[index].Key]; ok {
+			copy := dependency
+			payload.Rows[index].Dependency = &copy
+		} else {
+			payload.Rows[index].Dependency = nil
+		}
+	}
+}
+
+func instanceDependency(instance render.Instance) *tui.DependencyWait {
+	if instance.Workflow != nil && instance.Workflow.Suspension != nil &&
+		instance.Workflow.Suspension.Reason == records.ReasonDependency &&
+		instance.Workflow.Suspension.Dependency != nil {
+		dependency := instance.Workflow.Suspension.Dependency
+		return &tui.DependencyWait{DependsOn: dependency.DependsOn, WakeWhen: dependency.WakeWhen}
+	}
+	if instance.Queue != nil && instance.Queue.Suspension != nil &&
+		instance.Queue.Suspension.Reason == records.ReasonDependency &&
+		instance.Queue.Suspension.Dependency != nil {
+		dependency := instance.Queue.Suspension.Dependency
+		return &tui.DependencyWait{DependsOn: dependency.DependsOn, WakeWhen: dependency.WakeWhen}
+	}
+	return nil
 }
 
 // attachLeases carries each live row's held and waiting lease keys from
