@@ -547,7 +547,7 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 	}
 	left, right := leasePaneWidths(width)
 	lines = append(lines,
-		style(line("LEASE", left), boldStyle, colour)+
+		line("", left)+
 			paneDivider(" | ", colour)+
 			style(line("HELD LEASES", right), boldStyle, colour))
 	if rows < 3 {
