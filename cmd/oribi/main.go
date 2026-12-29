@@ -181,6 +181,7 @@ func (s *viewState) update(payload elandview.LivePayload) {
 func attachLeases(payload *elandview.LivePayload) {
 	held := map[string][]string{}
 	waiting := map[string][]string{}
+	ahead := map[string]int{}
 	for _, instance := range payload.Document.Instances {
 		if instance.Lease == nil {
 			continue
@@ -209,13 +210,50 @@ func attachLeases(payload *elandview.LivePayload) {
 			if keys := sortedLeaseKeys(raw); len(keys) > 0 {
 				waiting[instance.Key] = keys
 			}
+			if recorded := instanceWaitersAhead(instance); recorded != nil {
+				ahead[instance.Key] = *recorded
+			}
 		}
 	}
 	for index := range payload.Rows {
 		key := payload.Rows[index].Key
 		payload.Rows[index].HeldLeases = copyLeaseKeys(held[key])
 		payload.Rows[index].WaitingLeases = copyLeaseKeys(waiting[key])
+		if recorded, ok := ahead[key]; ok {
+			value := recorded
+			payload.Rows[index].WaitersAhead = &value
+		} else {
+			payload.Rows[index].WaitersAhead = nil
+		}
 	}
+}
+
+// instanceWaitersAhead returns the writer-recorded FIFO waiters-ahead count for
+// the pending lease request. It reads the same fields Eland carries: the
+// pending lease snapshot first, then the workflow's lease suspension. A pending
+// request with no recorded queue ticket returns nil rather than inventing 0.
+func instanceWaitersAhead(instance render.Instance) *int {
+	if instance.Lease != nil && instance.Lease.Pending != nil {
+		pending := instance.Lease.Pending
+		hasQueue := pending.TicketID != "" || pending.Position > 0 || pending.WaitersAhead > 0 ||
+			pending.TicketExpiresAt != "" || len(pending.Tickets) > 0
+		if hasQueue {
+			ahead := pending.WaitersAhead
+			if pending.TicketID == "" && len(pending.Tickets) > 0 {
+				ahead = pending.Tickets[0].WaitersAhead
+			}
+			return &ahead
+		}
+	}
+	if instance.Workflow != nil && instance.Workflow.Suspension != nil && instance.Workflow.Suspension.Lease != nil {
+		lease := instance.Workflow.Suspension.Lease
+		hasQueue := lease.TicketID != "" || lease.Position > 0 || lease.WaitersAhead > 0 || lease.TicketExpiresAt != ""
+		if hasQueue {
+			ahead := lease.WaitersAhead
+			return &ahead
+		}
+	}
+	return nil
 }
 
 func sortedLeaseKeys(values []string) []string {

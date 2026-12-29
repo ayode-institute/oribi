@@ -356,10 +356,13 @@ type Row struct {
 	// HeldLeases are the resource keys of the lease this row's route holds, when
 	// the writer recorded the lease state as held. WaitingLeases are the resource
 	// keys the route is waiting for, when the writer recorded the lease state as
-	// pending. Both are attached from Eland's live-view document because the row
-	// schema does not carry the lease snapshot itself.
+	// pending. WaitersAhead is the recorded number of overlapping FIFO waiters
+	// ahead of this row's pending request, or nil when no queue ticket was
+	// recorded. All three are attached from Eland's live-view document because
+	// the row schema does not carry the lease snapshot itself.
 	HeldLeases    []string
 	WaitingLeases []string
+	WaitersAhead  *int
 }
 
 // Completed reports whether the row is a terminal route — the board's closed

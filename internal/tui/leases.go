@@ -9,7 +9,10 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/ayode-institute/oribi/internal/textwidth"
 )
 
 // leaseEntry is one held lease and the issue holding it.
@@ -23,6 +26,8 @@ type leaseIssueEntry struct {
 	Issue   string
 	Leases  []string
 	Waiting []string
+	// Ahead is the recorded FIFO waiters-ahead count for the pending request.
+	Ahead *int
 }
 
 // leaseDisplayLine is one rendered line in a Leases pane. A top line names the
@@ -38,6 +43,8 @@ type leaseDisplayLine struct {
 	// waitsLease marks a top-level issue line whose issue is waiting for at
 	// least one lease. The Leases view renders it in cyan.
 	waitsLease bool
+	// heading marks a table column-heading line inside a Leases pane.
+	heading bool
 }
 
 // leaseIssueLabel names the issue a row belongs to, falling back to the live
@@ -93,6 +100,7 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 			Issue:   leaseIssueLabel(row),
 			Leases:  sortedUniqueText(row.HeldLeases),
 			Waiting: sortedUniqueText(row.WaitingLeases),
+			Ahead:   row.WaitersAhead,
 		})
 	}
 	return entries
@@ -173,21 +181,34 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 	return lines
 }
 
-// leaseWaitDisplayLines renders each waiting issue with its waiting leases
-// prefixed WAIT, indented four characters below the issue.
+// leaseAheadWidth is the width of the AHEAD column in the WAIT LEASES table.
+const leaseAheadWidth = 5
+
+// leaseWaitDisplayLines renders the WAIT LEASES table: an AHEAD/ISSUE heading
+// followed by each waiting request with its recorded FIFO waiters-ahead count
+// and its waiting leases nested below the issue.
 func leaseWaitDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no waiting leases", entry: -1}}
 	}
-	lines := make([]leaseDisplayLine, 0, len(entries)*2)
+	lines := make([]leaseDisplayLine, 0, len(entries)*3+1)
+	lines = append(lines, leaseDisplayLine{
+		text: line("AHEAD", leaseAheadWidth) + "  ISSUE", entry: -1, heading: true,
+	})
+	indent := strings.Repeat(" ", leaseAheadWidth+2)
 	for index, entry := range entries {
+		ahead := "-"
+		if entry.Ahead != nil {
+			ahead = strconv.Itoa(*entry.Ahead)
+		}
 		lines = append(lines, leaseDisplayLine{
-			text: entry.Issue, entry: index, top: true,
+			text:  textwidth.PadLeft(ahead, leaseAheadWidth) + "  " + entry.Issue,
+			entry: index, top: true,
 			holdsLease: len(entry.Leases) > 0,
 			waitsLease: len(entry.Waiting) > 0,
 		})
 		for _, lease := range entry.Waiting {
-			lines = append(lines, leaseDisplayLine{text: "    WAIT " + lease, entry: index})
+			lines = append(lines, leaseDisplayLine{text: indent + "WAIT " + lease, entry: index})
 		}
 	}
 	return lines
@@ -480,6 +501,8 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 			} else {
 				cell = style(text, selectionStyle, colour)
 			}
+		} else if item.heading {
+			cell = style(line(item.text, width), boldStyle, colour)
 		} else if item.top && item.waitsLease {
 			cell = style(line(item.text, width), cyanStyle, colour)
 		} else if item.top && item.holdsLease {
