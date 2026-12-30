@@ -20,7 +20,7 @@ func jobTestModel() *Model {
 	model := testModel()
 	model.Jobs = []render.ScheduledJob{
 		{
-			ID: "job-a", Index: 0, Name: "nightly backup", Schedule: "*/5 * * * *", Executable: "/usr/local/bin/backup.sh",
+			ID: "job-a", Index: 0, Name: "backup job", Schedule: "*/5 * * * *", Executable: "/usr/local/bin/backup.sh",
 			MostRecentRun: &render.JobExecution{
 				ID: "exec-a2", JobID: "job-a", StartedAt: "2027-01-01T10:05:00.000000Z", Running: true,
 			},
@@ -28,7 +28,7 @@ func jobTestModel() *Model {
 			MostRecentExitCode: jobTestInt(0),
 		},
 		{
-			ID: "job-b", Index: 1, Name: "database cleanup", Schedule: "0 3 * * *", Executable: "/usr/local/bin/cleanup.sh",
+			ID: "job-b", Index: 1, Name: "cleanup job", Schedule: "0 3 * * *", Executable: "/usr/local/bin/cleanup.sh",
 			MostRecentRun: &render.JobExecution{
 				ID: "exec-b1", JobID: "job-b", StartedAt: "2027-01-01T03:00:00.000000Z",
 				CompletedAt: "2027-01-01T03:00:02.000000Z", ExitCode: jobTestInt(3),
@@ -55,7 +55,7 @@ func jobTestModel() *Model {
 
 func jobBodyPanes(t *testing.T, model *Model, colour bool) (left, middle, right []string) {
 	t.Helper()
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+	rows := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
 	for _, row := range rows[HeaderBandRows : len(rows)-1] {
 		var cells []string
 		if colour {
@@ -82,30 +82,30 @@ func TestJobsViewCtrlJOpensThreePanes(t *testing.T) {
 	if model.activeTabIndex() != 4 {
 		t.Fatalf("active tab = %d, want Jobs", model.activeTabIndex())
 	}
-	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	coloured := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mJ\x1b[24mobs") {
 		t.Fatalf("tab row = %q, want underlined Jobs accelerator", coloured[HeaderBandRows-2])
 	}
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	plain := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	heading := plain[HeaderBandRows-1]
 	for _, want := range []string{"NAME", "CRON", "LAST RUN", "RESULT", "NEXT RUN", "EXECUTIONS", "STDOUT"} {
 		if !strings.Contains(heading, want) {
 			t.Fatalf("pane row headings = %q, missing %q", heading, want)
 		}
 	}
-	if got := displayWidth(heading); got != 160 {
-		t.Fatalf("heading width = %d, want 160", got)
+	if got := displayWidth(heading); got != 240 {
+		t.Fatalf("heading width = %d, want 240", got)
 	}
 	if strings.Contains(plain[HeaderBandRows], "NAME") || strings.Contains(plain[HeaderBandRows], "EXECUTIONS") {
 		t.Fatalf("column headings leaked below the pane row: %q", plain[HeaderBandRows])
 	}
 	left, middle, right := jobBodyPanes(t, model, false)
-	for _, want := range []string{"nightly backup", "*/5 * * * *", "2027-01-01 10:05:00", "running", "2027-01-01 10:10:00"} {
+	for _, want := range []string{"backup job", "*/5 * * * *", "2027-01-01 10:05:00", "running", "2027-01-01 10:10:00"} {
 		if !strings.Contains(left[0], want) {
 			t.Fatalf("job row 0 = %q, missing %q", left[0], want)
 		}
 	}
-	if !strings.Contains(left[1], "database cleanup") || !strings.Contains(left[1], "exit 3") {
+	if !strings.Contains(left[1], "cleanup job") || !strings.Contains(left[1], "exit 3") {
 		t.Fatalf("job row 1 = %q", left[1])
 	}
 	if !strings.Contains(middle[0], "2027-01-01 10:05:00") || !strings.Contains(middle[0], "running") {
@@ -138,7 +138,7 @@ func TestJobsViewNavigationSelectsExecutionsAndLogs(t *testing.T) {
 		t.Fatalf("job selection = %d, want 1", model.JobSelected)
 	}
 	left, middle, right := jobBodyPanes(t, model, false)
-	if !strings.Contains(left[0], "[database cleanup") {
+	if !strings.Contains(left[0], "[cleanup job") {
 		t.Fatalf("selected job row = %q", left[0])
 	}
 	if !strings.Contains(middle[0], "2027-01-01 03:00:00") || strings.Contains(strings.Join(middle, " "), "10:05:00") {
@@ -215,7 +215,7 @@ func TestJobsViewExecutionSelectionAndLogScrolling(t *testing.T) {
 func TestJobsViewEmptyAndErrorStates(t *testing.T) {
 	model := testModel()
 	model.key("ctrl-j")
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	plain := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	joined := strings.Join(plain[HeaderBandRows:], "\n")
 	if !strings.Contains(joined, "no scheduled jobs") || !strings.Contains(joined, "no execution selected") {
 		t.Fatalf("empty jobs view:\n%s", joined)
@@ -242,7 +242,7 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 		{ID: "e-bad", JobID: "job-bad", StartedAt: "2027-01-01T09:59:00.000000Z", ExitCode: jobTestInt(2)},
 	}
 	model.key("ctrl-j")
-	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	coloured := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	// Job rows: selected job-ok uses cursor style, unselected job-bad is red.
 	leftCell0 := strings.SplitN(coloured[HeaderBandRows], " | ", 3)[0]
 	leftCell1 := strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[0]
@@ -254,7 +254,7 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 	}
 	// Move to the failed job: successful job row becomes green.
 	model.key("down")
-	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	coloured = split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	leftCell0 = strings.SplitN(coloured[HeaderBandRows], " | ", 3)[0]
 	if !strings.Contains(leftCell0, greenStyle) {
 		t.Fatalf("successful job row = %q, want green", leftCell0)
@@ -263,7 +263,7 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 	// successful execution row is green and the failed unselected row is red.
 	model.key("up")
 	model.key("tab")
-	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	coloured = split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	mid0 := strings.SplitN(coloured[HeaderBandRows], " | ", 3)[1]
 	mid1 := strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[1]
 	if !strings.Contains(mid0, selectStyle) {
@@ -273,7 +273,7 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 		t.Fatalf("failed execution row = %q, want red", mid1)
 	}
 	model.key("down")
-	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	coloured = split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	mid0 = strings.SplitN(coloured[HeaderBandRows], " | ", 3)[1]
 	mid1 = strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[1]
 	if !strings.Contains(mid0, greenStyle) {
@@ -283,7 +283,7 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 		t.Fatalf("selected failed execution = %q, want cursor style", mid1)
 	}
 	// Plain output carries no colour escapes.
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	plain := split(model.Render(240, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	for _, row := range plain {
 		if strings.Contains(row, "\x1b[") {
 			t.Fatalf("plain Jobs frame carries an escape: %q", row)
@@ -299,7 +299,7 @@ func TestJobsViewUsesConfiguredNameInsteadOfExecutable(t *testing.T) {
 		{ID: "job-2", Schedule: "* * * * *", Executable: "/usr/local/bin/fallback.sh"},
 	}
 	model.key("ctrl-j")
-	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	plain := split(model.Render(360, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	if !strings.Contains(plain[HeaderBandRows], "api-check refill identity pool") {
 		t.Fatalf("job row = %q, want configured name", plain[HeaderBandRows])
 	}
@@ -309,4 +309,39 @@ func TestJobsViewUsesConfiguredNameInsteadOfExecutable(t *testing.T) {
 	if !strings.Contains(plain[HeaderBandRows+1], "fallback.sh") {
 		t.Fatalf("nameless job row = %q, want executable basename fallback", plain[HeaderBandRows+1])
 	}
+}
+
+func TestJobsViewPanesAreEvenHorizontalThirds(t *testing.T) {
+	for _, width := range []int{143, 160, 240} {
+		left, middle, right := jobPaneWidths(width)
+		maximum, minimum := maxInt(left, maxInt(middle, right)), minInt(left, minInt(middle, right))
+		if maximum-minimum > 1 {
+			t.Fatalf("width %d: panes = %d/%d/%d, want even thirds", width, left, middle, right)
+		}
+		model := jobTestModel()
+		model.key("ctrl-j")
+		rows := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+		for index, row := range rows {
+			if got := displayWidth(row); got != width {
+				t.Fatalf("width %d row %d = %d columns, want %d: %q", width, index, got, width, row)
+			}
+		}
+		headingCells := strings.SplitN(rows[HeaderBandRows-1], " | ", 3)
+		if len(headingCells) != 3 || displayWidth(headingCells[0]) != left ||
+			displayWidth(headingCells[1]) != middle || displayWidth(headingCells[2]) != right {
+			t.Fatalf("width %d heading pane widths = %v, want %d/%d/%d", width, headingCells, left, middle, right)
+		}
+		bodyCells := strings.SplitN(rows[HeaderBandRows], " | ", 3)
+		if len(bodyCells) != 3 || displayWidth(bodyCells[0]) != left ||
+			displayWidth(bodyCells[1]) != middle || displayWidth(bodyCells[2]) != right {
+			t.Fatalf("width %d body pane widths = %v, want %d/%d/%d", width, bodyCells, left, middle, right)
+		}
+	}
+}
+
+func minInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
 }

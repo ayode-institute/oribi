@@ -593,24 +593,22 @@ func jobPaneDividerHeading(label string, width int) string {
 	return leasePaneDividerHeading(label, width)
 }
 
-// jobPaneWidths splits the Jobs body into the scheduled-jobs table, execution
-// list and log column around the two three-column pane dividers.
+// jobPaneWidths splits the Jobs body into three equal pane widths around the
+// two three-column pane dividers. Leftover columns from a width not divisible
+// by three are distributed one each to the right and middle panes.
 func jobPaneWidths(width int) (left, middle, right int) {
 	usable := width - 6
 	if usable < 6 {
 		return width, 0, 0
 	}
-	left = usable * 62 / 100
-	if left < 76 {
-		left = 76
-	}
-	middle = usable * 19 / 100
-	if middle < 30 {
-		middle = 30
-	}
-	right = usable - left - middle
-	if right < 1 {
-		right = 1
+	base := usable / 3
+	left, middle, right = base, base, base
+	switch usable % 3 {
+	case 1:
+		right++
+	case 2:
+		middle++
+		right++
 	}
 	return left, middle, right
 }

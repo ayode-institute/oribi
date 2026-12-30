@@ -806,7 +806,8 @@ panes; and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move within the focused pane
 Each pane scrolls independently and shows a scrollbar when its lines outgrow the
 window. `Esc` returns to Workflows.
 
-The **Jobs** view shows Eland's operator-scheduled jobs in three columns. The
+The **Jobs** view shows Eland's operator-scheduled jobs in three equal-width
+columns. The
 **left-most pane** is a table of all scheduled jobs with `NAME` (the job's
 configured name), `CRON`, `LAST RUN`, `RESULT` and `NEXT RUN` columns; the
 cursor selects a job. The
