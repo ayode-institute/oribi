@@ -807,8 +807,9 @@ Each pane scrolls independently and shows a scrollbar when its lines outgrow the
 window. `Esc` returns to Workflows.
 
 The **Jobs** view shows Eland's operator-scheduled jobs in three columns. The
-**left-most pane** is a table of all scheduled jobs with `NAME`, `CRON`,
-`LAST RUN`, `RESULT` and `NEXT RUN` columns; the cursor selects a job. The
+**left-most pane** is a table of all scheduled jobs with `NAME` (the job's
+configured name), `CRON`, `LAST RUN`, `RESULT` and `NEXT RUN` columns; the
+cursor selects a job. The
 **middle pane** lists the selected job's executions newest first, with the
 execution start time and result; the cursor selects an execution. All Jobs
 timestamps use `YYYY-MM-DD HH:MM:SS`. Job rows and execution rows are shown in

@@ -378,6 +378,9 @@ func (m *Model) setJobFocusedEdge(last bool) {
 }
 
 func jobName(job render.ScheduledJob) string {
+	if name := strings.TrimSpace(job.Name); name != "" {
+		return name
+	}
 	if executable := strings.TrimSpace(job.Executable); executable != "" {
 		return filepath.Base(executable)
 	}
@@ -597,7 +600,7 @@ func jobPaneWidths(width int) (left, middle, right int) {
 	if usable < 6 {
 		return width, 0, 0
 	}
-	left = usable * 52 / 100
+	left = usable * 62 / 100
 	if left < 76 {
 		left = 76
 	}
