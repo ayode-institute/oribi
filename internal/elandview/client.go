@@ -251,6 +251,31 @@ func (c *Client) Models(ctx context.Context) ([]render.ModelUsage, error) {
 	return rows, err
 }
 
+// ScheduledJobs queries Eland's operator-scheduled jobs and executions.
+func (c *Client) ScheduledJobs(ctx context.Context, job string, limit, offset int) (render.ScheduledJobsView, error) {
+	arguments := map[string]any{}
+	if strings.TrimSpace(job) != "" {
+		arguments["job"] = job
+	}
+	if limit > 0 {
+		arguments["limit"] = limit
+	}
+	if offset > 0 {
+		arguments["offset"] = offset
+	}
+	var view render.ScheduledJobsView
+	err := c.call(ctx, "get_scheduled_jobs", arguments, &view)
+	return view, err
+}
+
+// ScheduledJobLogs returns the stdout and stderr logs for one execution of one
+// scheduled job.
+func (c *Client) ScheduledJobLogs(ctx context.Context, job, execution string) (render.JobExecutionLogs, error) {
+	var logs render.JobExecutionLogs
+	err := c.call(ctx, "get_scheduled_job_logs", map[string]any{"job": job, "execution": execution}, &logs)
+	return logs, err
+}
+
 func (c *Client) Questions(ctx context.Context) ([]render.Question, error) {
 	var rows []render.Question
 	err := c.call(ctx, "get_questions", map[string]any{}, &rows)

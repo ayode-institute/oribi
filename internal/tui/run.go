@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ayode-institute/oribi/internal/assistant"
+	"github.com/ayode-institute/oribi/internal/render"
 	"golang.org/x/term"
 )
 
@@ -146,6 +147,59 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			modelReads <- modelsMsg{rows: rows, failure: failure}
 		}()
 	}
+	jobsReads := make(chan jobsMsg, 1)
+	jobsFetching, jobsAgain := false, false
+	requestJobs := func() {
+		if model.JobsFetch == nil {
+			return
+		}
+		if jobsFetching {
+			jobsAgain = true
+			return
+		}
+		jobsFetching = true
+		model.JobsPending = true
+		go func() {
+			view, err := model.JobsFetch()
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			jobsReads <- jobsMsg{view: view, failure: failure}
+		}()
+	}
+	jobLogReads := make(chan jobLogsMsg, 1)
+	jobLogFetching, jobLogAgain := false, false
+	jobLogInFlight := ""
+	requestJobLogs := func(force bool) {
+		if !model.JobsOpen || model.JobLogsFetch == nil {
+			return
+		}
+		jobID, executionID, key, ok := model.selectedJobExecutionKey()
+		if !ok {
+			return
+		}
+		if !force && model.JobLogsKey == key && !model.JobLogsPending {
+			return
+		}
+		if jobLogFetching {
+			if jobLogInFlight != key {
+				jobLogAgain = true
+			}
+			return
+		}
+		jobLogFetching = true
+		jobLogInFlight = key
+		model.JobLogsPending = true
+		go func() {
+			logs, err := model.JobLogsFetch(context.Background(), jobID, executionID)
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			jobLogReads <- jobLogsMsg{jobID: jobID, executionID: executionID, key: key, logs: logs, failure: failure}
+		}()
+	}
 	var assistantEvents <-chan assistant.Event
 	if model.AssistantPort != nil {
 		assistantEvents = model.AssistantPort.Events()
@@ -200,6 +254,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 	if model.ModelsOpen {
 		requestModels()
 	}
+	if model.JobsOpen {
+		requestJobs()
+		requestJobLogs(false)
+	}
 	loader.sync(selectionForces{})
 	draw()
 
@@ -239,6 +297,23 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				modelsAgain = false
 				requestModels()
 			}
+		case msg := <-jobsReads:
+			jobsFetching = false
+			model.applyJobs(msg.view, msg.failure)
+			if jobsAgain {
+				jobsAgain = false
+				requestJobs()
+			}
+			requestJobLogs(false)
+		case msg := <-jobLogReads:
+			jobLogFetching = false
+			model.applyJobLogs(msg.logs, msg.jobID, msg.executionID, msg.failure)
+			if jobLogAgain {
+				jobLogAgain = false
+				requestJobLogs(true)
+			} else {
+				requestJobLogs(false)
+			}
 		case res := <-loader.logFetch.results:
 			loader.applyLog(res)
 		case res := <-loader.journalFetch.results:
@@ -269,6 +344,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if model.ModelsOpen {
 				requestModels()
 			}
+			if model.JobsOpen {
+				requestJobs()
+			}
 		case <-cpuPrime:
 			stats = sampler.sample()
 		case <-hostTicker.C:
@@ -293,6 +371,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			wasKey, wasLog := model.SelectedKey(), model.LogName
 			wasQuestionsOpen := model.QuestionsOpen
 			wasModelsOpen := model.ModelsOpen
+			wasJobsOpen := model.JobsOpen
 			if !model.key(key) {
 				return nil
 			}
@@ -301,6 +380,15 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 			if model.ModelsOpen && (!wasModelsOpen || key == "refresh") {
 				requestModels()
+			}
+			if model.JobsOpen && (!wasJobsOpen || key == "refresh") {
+				if key == "refresh" {
+					model.JobLogsKey = ""
+				}
+				requestJobs()
+			}
+			if model.JobsOpen {
+				requestJobLogs(key == "refresh")
 			}
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
@@ -398,6 +486,21 @@ type modelsMsg struct {
 	failure string
 }
 
+// jobsMsg is one completed scheduled-jobs read.
+type jobsMsg struct {
+	view    render.ScheduledJobsView
+	failure string
+}
+
+// jobLogsMsg is one completed execution-log read.
+type jobLogsMsg struct {
+	jobID       string
+	executionID string
+	key         string
+	logs        render.JobExecutionLogs
+	failure     string
+}
+
 // pendingRecord is what a pane shows before it has ever held a record. It is not a
 // placeholder for a read: a read leaves the previous text alone.
 func pendingRecord() Record {
@@ -448,9 +551,9 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D and Ctrl-A switch the top-level tabs from
-	// anywhere outside a modal editor, including from a body pane or the tab layer
-	// itself.
+	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D, Ctrl-J and Ctrl-A switch the top-level tabs
+	// from anywhere outside a modal editor, including from a body pane or the tab
+	// layer itself.
 	switch pressed {
 	case "ctrl-w":
 		if m.activeTabIndex() != 0 {
@@ -472,9 +575,14 @@ func (m *Model) key(pressed string) bool {
 			m.setActiveTab(3)
 		}
 		return true
-	case "ctrl-a":
+	case "ctrl-j":
 		if m.activeTabIndex() != 4 {
 			m.setActiveTab(4)
+		}
+		return true
+	case "ctrl-a":
+		if m.activeTabIndex() != 5 {
+			m.setActiveTab(5)
 		}
 		return true
 	}
@@ -494,6 +602,8 @@ func (m *Model) key(pressed string) bool {
 				m.setLeaseFocus(FocusLeaseList)
 			case m.DependenciesOpen:
 				m.setDependencyFocus(FocusDependencyList)
+			case m.JobsOpen:
+				m.setJobFocus(FocusJobList)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModels)
 			default:
@@ -508,6 +618,8 @@ func (m *Model) key(pressed string) bool {
 				m.setLeaseFocus(FocusLeaseWait)
 			case m.DependenciesOpen:
 				m.setDependencyFocus(FocusDependencyIssues)
+			case m.JobsOpen:
+				m.setJobFocus(FocusJobStderr)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModelAlternatives)
 			default:
@@ -517,7 +629,7 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.ModelsOpen {
+			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.ModelsOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -529,7 +641,7 @@ func (m *Model) key(pressed string) bool {
 			}
 			return true
 		}
-		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.ModelsOpen {
+		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.ModelsOpen {
 			return true
 		}
 	}
@@ -541,6 +653,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.DependenciesOpen {
 		return m.dependenciesKey(pressed)
+	}
+	if m.JobsOpen {
+		return m.jobsKey(pressed)
 	}
 	if m.ModelsOpen {
 		return m.modelsKey(pressed)
@@ -988,8 +1103,10 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			} else {
 				state = 1
 			}
-		case '\r', '\n':
+		case '\r':
 			output <- "enter"
+		case 0x0a: // Ctrl-J
+			output <- "ctrl-j"
 		case 'q', 'Q':
 			output <- "quit"
 		case 'k':
