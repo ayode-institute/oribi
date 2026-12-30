@@ -68,12 +68,56 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 				},
 			},
 		}
+		queuesSchema := map[string]any{
+			"$schema":  "https://json-schema.org/draft/2020-12/schema",
+			"type":     "object",
+			"required": []any{"enabled", "readAt", "queues"},
+			"properties": map[string]any{
+				"enabled": map[string]any{"type": "boolean"}, "readAt": map[string]any{"type": "string"},
+				"storeRoot": map[string]any{"type": "string"}, "error": map[string]any{"type": "string"},
+				"queues": map[string]any{"type": "array"},
+			},
+		}
+		queueMessagesSchema := map[string]any{
+			"$schema":  "https://json-schema.org/draft/2020-12/schema",
+			"type":     "object",
+			"required": []any{"queue", "readAt", "messages"},
+			"properties": map[string]any{
+				"queue": map[string]any{"type": "object"}, "readAt": map[string]any{"type": "string"},
+				"messages": map[string]any{"type": "array"},
+			},
+		}
 		var structured any
 		switch rpc.Params.Name {
 		case "view_schemas":
 			structured = map[string]any{
 				"version": version,
-				"schemas": map[string]any{"get_live_view": schema, "get_models_view": modelsSchema},
+				"schemas": map[string]any{
+					"get_live_view": schema, "get_models_view": modelsSchema,
+					"list_queues": queuesSchema, "get_queue_messages": queueMessagesSchema,
+				},
+			}
+		case "list_queues":
+			if mutable.Load() {
+				structured = map[string]any{"enabled": true, "readAt": "now", "queues": "not-an-array"}
+				break
+			}
+			structured = map[string]any{
+				"enabled": true, "storeRoot": "/queue", "readAt": "2026-12-30T12:00:00Z",
+				"queues": []any{map[string]any{
+					"id": "queue:board", "kind": "work", "name": "board", "depth": float64(2),
+					"inflight": float64(1), "deadLetter": float64(1),
+				}},
+			}
+		case "get_queue_messages":
+			structured = map[string]any{
+				"queue":  map[string]any{"id": "queue:board", "kind": "work", "name": "board"},
+				"readAt": "2026-12-30T12:00:00Z",
+				"messages": []any{map[string]any{
+					"index": float64(0), "seq": float64(1), "id": "board#1",
+					"kind": "board-transition", "state": "queued",
+					"message": map[string]any{"z": float64(1), "a": "hello"},
+				}},
 			}
 		case "get_live_view":
 			structured = map[string]any{
@@ -193,5 +237,33 @@ func TestClientModelsValidatesModelRows(t *testing.T) {
 		rows[0].Issues[0].Issue != "org/repo#1" || len(rows[0].Alternatives) != 1 ||
 		!rows[0].Alternatives[0].Selected || rows[0].Alternatives[0].Reason != "cost" {
 		t.Fatalf("models = %+v", rows)
+	}
+}
+
+func TestClientQueuesAndMessages(t *testing.T) {
+	var mutable, fail atomic.Bool
+	server := fakeEland(t, &mutable, &fail, "")
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queues, err := client.Queues(context.Background())
+	if err != nil {
+		t.Fatalf("Queues: %v", err)
+	}
+	if !queues.Enabled || len(queues.Queues) != 1 || queues.Queues[0].ID != "queue:board" || queues.Queues[0].DeadLetter != 1 {
+		t.Fatalf("queues = %+v", queues)
+	}
+	messages, err := client.QueueMessages(context.Background(), "queue:board")
+	if err != nil {
+		t.Fatalf("QueueMessages: %v", err)
+	}
+	if len(messages.Messages) != 1 || messages.Messages[0].ID != "board#1" || !strings.Contains(string(messages.Messages[0].Message), `"z"`) {
+		t.Fatalf("messages = %+v", messages)
+	}
+	mutable.Store(true)
+	if _, err := client.Queues(context.Background()); err == nil || !strings.Contains(err.Error(), "violates Eland schema") {
+		t.Fatalf("queue schema violation was accepted: %v", err)
 	}
 }

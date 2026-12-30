@@ -597,20 +597,11 @@ func jobPaneDividerHeading(label string, width int) string {
 // two three-column pane dividers. Leftover columns from a width not divisible
 // by three are distributed one each to the right and middle panes.
 func jobPaneWidths(width int) (left, middle, right int) {
-	usable := width - 6
-	if usable < 6 {
+	if width < 12 {
 		return width, 0, 0
 	}
-	base := usable / 3
-	left, middle, right = base, base, base
-	switch usable % 3 {
-	case 1:
-		right++
-	case 2:
-		middle++
-		right++
-	}
-	return left, middle, right
+	widths := equalPaneWidths(width, 3)
+	return widths[0], widths[1], widths[2]
 }
 
 // jobTitleBar renders the Jobs pane-row headings: scheduled-jobs columns,

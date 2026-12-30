@@ -144,6 +144,9 @@ const (
 	FocusJobExecutions
 	FocusJobStdout
 	FocusJobStderr
+	FocusQueueList
+	FocusQueueMessages
+	FocusQueueMessage
 	FocusModels
 	FocusModelIssues
 	FocusModelAlternatives
@@ -591,6 +594,31 @@ type Model struct {
 	jobStderrCount       int
 	jobStdoutWidth       int
 	jobStderrWidth       int
+	// QueuesOpen draws the full-body Queue view: queues on the left, messages of
+	// the selected queue in the middle, and the selected message metadata and
+	// jq-formatted JSON on the right.
+	QueuesOpen           bool
+	Queues               []render.QueueInfo
+	QueuesPending        bool
+	QueuesErr            string
+	QueueSelected        int
+	QueueOffset          int
+	QueueMessages        []render.QueueMessage
+	QueueMessagesView    render.QueueInfo
+	QueueMessagesKey     string
+	QueueMessagesPending bool
+	QueueMessagesErr     string
+	QueueMessageSelected int
+	QueueMessageOffset   int
+	QueueJSONOffset      int
+	queueListRows        int
+	queueMessageRows     int
+	queueJSONRows        int
+	queueJSONCount       int
+	// QueuesFetch fetches the queue list, and QueueMessagesFetch fetches one
+	// queue's messages. They are called by the TUI runner, never by Render.
+	QueuesFetch        func() (render.QueueListView, error)
+	QueueMessagesFetch func(ctx context.Context, queueID string) (render.QueueMessagesView, error)
 	// JobsFetch fetches the scheduled-jobs view, and JobLogsFetch fetches one
 	// execution's stdout and stderr. They are called by the TUI runner, never by
 	// Render.
@@ -3449,6 +3477,8 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		titleBar = []string{line("DEPENDENCIES", width)}
 	} else if m.JobsOpen {
 		titleBar = jobTitleBar(width)
+	} else if m.QueuesOpen {
+		titleBar = queueTitleBar(width)
 	} else if m.ModelsOpen {
 		titleBar = []string{modelTitleBar(width)}
 	}
@@ -3531,6 +3561,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	if m.JobsOpen {
 		lines = append(lines, m.jobsBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.QueuesOpen {
+		lines = append(lines, m.queueBody(width, rows, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
@@ -3862,21 +3897,24 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→current · ⇧Tab→detail · q quit"
 		}
 		if m.LeasesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
 		}
 		if m.DependenciesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→dependencies · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→dependencies · ⇧Tab→issues · q quit"
 		}
 		if m.JobsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→jobs · ⇧Tab→logs · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→jobs · ⇧Tab→logs · q quit"
+		}
+		if m.QueuesOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→queues · ⇧Tab→message · q quit"
 		}
 		if m.ModelsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→agents · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→agents · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
@@ -3889,6 +3927,9 @@ func (m *Model) hintBar() string {
 	}
 	if m.JobsOpen {
 		return m.jobHintBar()
+	}
+	if m.QueuesOpen {
+		return m.queueHintBar()
 	}
 	if m.ModelsOpen {
 		return m.modelHintBar()

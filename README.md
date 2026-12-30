@@ -745,20 +745,21 @@ sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | 5 | process-count history | `Disk` queue depth | (blank; reserved) |
 | 6 | load history | disk queue-depth history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | fourth configured filesystem (when configured) | the live tally: `2 live · 2 working` |
-| 8 | **Tabs**: `Workflows` / `Escalations` / `Leases` / `Dependencies` / `Jobs` / `Agents` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
+| 8 | **Tabs**: `Workflows` / `Escalations` / `Leases` / `Dependencies` / `Jobs` / `Queue` / `Agents` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
 | 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
 | 10 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 The **Tabs** row (row 8, immediately below the stats view) switches between the
-six screens: **Workflows** (the board), **Escalations** (the questions and
+seven screens: **Workflows** (the board), **Escalations** (the questions and
 decisions list), **Leases** (the held-lease view), **Dependencies** (routes
 parked on external dependencies), **Jobs** (operator-scheduled jobs and their
-executions and logs) and **Agents** (the models currently in use).
+executions and logs), **Queue** (Eland and Nyala queues, their messages and the
+selected message) and **Agents** (the models currently in use).
 Each tab's first character
 is underlined as its accelerator: `Ctrl-W` switches to Workflows, `Ctrl-E` to
-Escalations, `Ctrl-L` to Leases, `Ctrl-D` to Dependencies, `Ctrl-J` to Jobs and
-`Ctrl-A` to Agents from any non-modal pane;
+Escalations, `Ctrl-L` to Leases, `Ctrl-D` to Dependencies, `Ctrl-J` to Jobs,
+`Ctrl-Q` to Queue and `Ctrl-A` to Agents from any non-modal pane;
 while the cursor is on the tab layer it stays there. `Tab`/`Shift-Tab`
 moves the cursor to the tab layer; `←`/`→` switches the active tab while the
 cursor is there; `Tab` then enters the active screen. The inverse-white cursor is
@@ -790,7 +791,7 @@ layer, the left lease list, the right top HELD pane and the right bottom WAIT
 pane; `←`/`→` switch to the lease list or HELD pane; and `↑`/`↓`, `PgUp`/`PgDn`,
 `Home`/`End` move within the focused pane. Each pane scrolls independently and
 shows a scrollbar when its lines outgrow the window. `Esc` returns to Workflows;
-`Ctrl-W`, `Ctrl-E`, `Ctrl-L`, `Ctrl-D` and `Ctrl-A` switch screens from anywhere
+`Ctrl-W`, `Ctrl-E`, `Ctrl-L`, `Ctrl-D`, `Ctrl-J`, `Ctrl-Q` and `Ctrl-A` switch screens from anywhere
 outside a modal editor.
 
 The **Dependencies** view presents routes parked on external dependencies. The
@@ -821,6 +822,21 @@ move across the tab layer, job table, executions, stdout and stderr;
 `←`/`→` move between panes; and `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move the
 cursor or scroll the focused log pane. Each pane scrolls independently and shows
 a scrollbar when its lines outgrow the window. `Esc` returns to Workflows.
+
+The **Queue** view shows Eland's queues in three equal-width panes: the
+**left pane** lists every queue in use by the Eland instance — the launch queue,
+Nyala work queues and Nyala dead-letter queues — with queue depth, inflight,
+expiring-lease and dead-letter counts; the **middle pane** lists every message
+in the selected queue in queue order (head first for work queues, stored order
+for dead-letter queues, ticket order for launch); the **right pane** shows the
+selected message's queue, lease and dead-letter metadata followed by the entire
+stored message JSON pretty-printed with jq's key-order preservation and colour
+palette. `Ctrl-Q` opens the view, `Tab`/`Shift-Tab` cycle the tab layer, queue
+list, message list and message pane, `←`/`→` move between adjacent panes, and
+`↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` move or scroll the focused pane. Each pane
+scrolls independently and shows a scrollbar when its lines outgrow the window.
+`Esc` returns to Workflows and `R` refreshes. Reads are read-only: no queue is
+claimed, mutated, requeued or written.
 
 The **Agents** view is divided vertically into three panes. The **top pane**
 lists all models currently in use in alphabetical order by display model name

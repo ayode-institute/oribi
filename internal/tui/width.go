@@ -384,3 +384,27 @@ func wrapHard(text string, width int) []string {
 	}
 	return out
 }
+
+// equalPaneWidths splits width into count panes around count-1 three-column
+// dividers. Remainder columns go to the later panes so every pane differs by at
+// most one column.
+func equalPaneWidths(width, count int) []int {
+	if count < 1 {
+		return nil
+	}
+	usable := width - 3*(count-1)
+	if usable < count {
+		usable = count
+	}
+	base := usable / count
+	remainder := usable % count
+	widths := make([]int, count)
+	for index := range widths {
+		widths[index] = base
+	}
+	for index := count - 1; remainder > 0 && index >= 0; index-- {
+		widths[index]++
+		remainder--
+	}
+	return widths
+}

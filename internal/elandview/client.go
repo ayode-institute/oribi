@@ -251,6 +251,20 @@ func (c *Client) Models(ctx context.Context) ([]render.ModelUsage, error) {
 	return rows, err
 }
 
+// Queues lists every queue in use by the Eland instance.
+func (c *Client) Queues(ctx context.Context) (render.QueueListView, error) {
+	var view render.QueueListView
+	err := c.call(ctx, "list_queues", map[string]any{}, &view)
+	return view, err
+}
+
+// QueueMessages returns every message in one queue in queue order.
+func (c *Client) QueueMessages(ctx context.Context, queue string) (render.QueueMessagesView, error) {
+	var view render.QueueMessagesView
+	err := c.call(ctx, "get_queue_messages", map[string]any{"queue": queue}, &view)
+	return view, err
+}
+
 // ScheduledJobs queries Eland's operator-scheduled jobs and executions.
 func (c *Client) ScheduledJobs(ctx context.Context, job string, limit, offset int) (render.ScheduledJobsView, error) {
 	arguments := map[string]any{}

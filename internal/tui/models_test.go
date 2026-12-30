@@ -115,7 +115,7 @@ func TestModelsViewCtrlAShowsAlphabeticalModelsAndFields(t *testing.T) {
 	if !model.ModelsOpen || model.Focus != FocusModels {
 		t.Fatalf("ctrl-a: ModelsOpen=%t focus=%d", model.ModelsOpen, model.Focus)
 	}
-	if model.activeTabIndex() != 5 {
+	if model.activeTabIndex() != 6 {
 		t.Fatalf("active tab = %d, want Agents", model.activeTabIndex())
 	}
 	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
