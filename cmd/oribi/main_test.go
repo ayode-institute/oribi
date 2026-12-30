@@ -24,8 +24,9 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 			{
 				Key: "repo-00000001",
 				Lease: &records.Lease{
-					State: records.LeaseHeld,
-					Keys:  []string{"z:lease", "a:lease"},
+					State:      records.LeaseHeld,
+					Keys:       []string{"z:lease", "a:lease"},
+					AcquiredAt: "2026-12-30T10:00:00Z",
 				},
 			},
 			{
@@ -61,9 +62,17 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 		"repo-00000002": {"pending:a", "pending:z"},
 		"repo-00000003": nil,
 	}
+	wantAcquiredAt := map[string]string{
+		"repo-00000001": "2026-12-30T10:00:00Z",
+		"repo-00000002": "",
+		"repo-00000003": "",
+	}
 	for _, row := range state.rows {
 		if !reflect.DeepEqual(row.HeldLeases, wantHeld[row.Key]) {
 			t.Fatalf("row %s held leases = %q, want %q", row.Key, row.HeldLeases, wantHeld[row.Key])
+		}
+		if row.HeldLeaseAcquiredAt != wantAcquiredAt[row.Key] {
+			t.Fatalf("row %s held lease acquiredAt = %q, want %q", row.Key, row.HeldLeaseAcquiredAt, wantAcquiredAt[row.Key])
 		}
 		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
 			t.Fatalf("row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
@@ -72,6 +81,9 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 	for _, row := range state.previousRows() {
 		if !reflect.DeepEqual(row.HeldLeases, wantHeld[row.Key]) {
 			t.Fatalf("previous row %s held leases = %q, want %q", row.Key, row.HeldLeases, wantHeld[row.Key])
+		}
+		if row.HeldLeaseAcquiredAt != wantAcquiredAt[row.Key] {
+			t.Fatalf("previous row %s held lease acquiredAt = %q, want %q", row.Key, row.HeldLeaseAcquiredAt, wantAcquiredAt[row.Key])
 		}
 		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
 			t.Fatalf("previous row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])

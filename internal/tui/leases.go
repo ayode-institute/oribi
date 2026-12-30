@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/textwidth"
 )
@@ -26,6 +27,9 @@ type leaseIssueEntry struct {
 	Issue   string
 	Leases  []string
 	Waiting []string
+	// HeldAcquiredAt is the writer-recorded acquisition instant of the issue's
+	// held lease snapshot.
+	HeldAcquiredAt string
 	// Ahead is the recorded FIFO waiters-ahead count for the pending request.
 	Ahead *int
 }
@@ -97,10 +101,11 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 	entries := make([]leaseIssueEntry, 0, len(ordered))
 	for _, row := range ordered {
 		entries = append(entries, leaseIssueEntry{
-			Issue:   leaseIssueLabel(row),
-			Leases:  sortedUniqueText(row.HeldLeases),
-			Waiting: sortedUniqueText(row.WaitingLeases),
-			Ahead:   row.WaitersAhead,
+			Issue:          leaseIssueLabel(row),
+			Leases:         sortedUniqueText(row.HeldLeases),
+			Waiting:        sortedUniqueText(row.WaitingLeases),
+			HeldAcquiredAt: strings.TrimSpace(row.HeldLeaseAcquiredAt),
+			Ahead:          row.WaitersAhead,
 		})
 	}
 	return entries
@@ -161,9 +166,25 @@ func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	return lines
 }
 
+// leaseHeldDuration renders how long a lease has been held. An absent or
+// unreadable acquisition instant has no duration to show, and a stamp after the
+// frame instant is omitted rather than displayed as a negative age.
+func leaseHeldDuration(acquiredAt string, now time.Time) string {
+	stamp := strings.TrimSpace(acquiredAt)
+	if stamp == "" {
+		return ""
+	}
+	acquired, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || now.Before(acquired) {
+		return ""
+	}
+	return historyWall(now.Sub(acquired))
+}
+
 // leaseHeldDisplayLines renders each holding issue with its held leases prefixed
-// HELD, indented four characters below the issue.
-func leaseHeldDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
+// HELD, indented four characters below the issue. Each held lease carries how
+// long it has been held when the writer recorded its acquisition instant.
+func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no held leases", entry: -1}}
 	}
@@ -174,8 +195,13 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
 			holdsLease: len(entry.Leases) > 0,
 			waitsLease: len(entry.Waiting) > 0,
 		})
+		duration := leaseHeldDuration(entry.HeldAcquiredAt, now)
 		for _, lease := range entry.Leases {
-			lines = append(lines, leaseDisplayLine{text: "    HELD " + lease, entry: index})
+			text := "    HELD " + lease
+			if duration != "" {
+				text += "  " + duration
+			}
+			lines = append(lines, leaseDisplayLine{text: text, entry: index})
 		}
 	}
 	return lines
@@ -388,7 +414,7 @@ func (m *Model) ensureLeaseVisibility() {
 	if heldRows < 1 {
 		heldRows = 1
 	}
-	ensureLeaseDisplayVisible(leaseHeldDisplayLines(held), m.LeaseHeldSelected, &m.LeaseHeldOffset, heldRows)
+	ensureLeaseDisplayVisible(leaseHeldDisplayLines(held, m.ReadAt), m.LeaseHeldSelected, &m.LeaseHeldOffset, heldRows)
 	waitRows := m.leaseWaitRows
 	if waitRows < 1 {
 		waitRows = 1
@@ -529,7 +555,7 @@ func leasePaneDividerHeading(label string, width int) string {
 // leasesBody renders the full-body Leases view: held leases on the left, and
 // the right side split into a top pane of issues holding leases (HELD) and a
 // bottom pane of issues waiting for leases (WAIT). Each pane scrolls on its own.
-func (m *Model) leasesBody(width, rows int, colour bool) []string {
+func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string {
 	if rows < 1 {
 		return nil
 	}
@@ -581,7 +607,7 @@ func (m *Model) leasesBody(width, rows int, colour bool) []string {
 	m.leaseWaitRows = waitDataRows
 
 	leftLines := leaseListDisplayLines(leaseRows)
-	heldLines := leaseHeldDisplayLines(heldIssues)
+	heldLines := leaseHeldDisplayLines(heldIssues, now)
 	waitLines := leaseWaitDisplayLines(waitIssues)
 	leftVisible := contentRows
 	heldVisible := topDataRows
