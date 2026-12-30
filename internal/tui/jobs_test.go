@@ -108,11 +108,11 @@ func TestJobsViewCtrlJOpensThreePanes(t *testing.T) {
 	if !strings.Contains(left[1], "cleanup.sh") || !strings.Contains(left[1], "exit 3") {
 		t.Fatalf("job row 1 = %q", left[1])
 	}
-	if !strings.Contains(middle[0], "01-01 10:05:00") || !strings.Contains(middle[0], "running") {
-		t.Fatalf("execution row 0 = %q", middle[0])
+	if !strings.Contains(middle[0], "2027-01-01 10:05:00") || !strings.Contains(middle[0], "running") {
+		t.Fatalf("execution row 0 = %q, want full timestamp", middle[0])
 	}
-	if !strings.Contains(middle[1], "01-01 10:00:00") || !strings.Contains(middle[1], "exit 0") {
-		t.Fatalf("execution row 1 = %q", middle[1])
+	if !strings.Contains(middle[1], "2027-01-01 10:00:00") || !strings.Contains(middle[1], "exit 0") {
+		t.Fatalf("execution row 1 = %q, want full timestamp", middle[1])
 	}
 	if !strings.Contains(right[0], "stdout first") {
 		t.Fatalf("stdout top row = %q", right[0])
@@ -141,7 +141,7 @@ func TestJobsViewNavigationSelectsExecutionsAndLogs(t *testing.T) {
 	if !strings.Contains(left[0], "[cleanup.sh") {
 		t.Fatalf("selected job row = %q", left[0])
 	}
-	if !strings.Contains(middle[0], "01-01 03:00:00") || strings.Contains(strings.Join(middle, " "), "10:05:00") {
+	if !strings.Contains(middle[0], "2027-01-01 03:00:00") || strings.Contains(strings.Join(middle, " "), "10:05:00") {
 		t.Fatalf("middle pane did not follow job selection: %q", middle)
 	}
 	if strings.Contains(strings.Join(right, " "), "stdout first") {
@@ -223,5 +223,70 @@ func TestJobsViewEmptyAndErrorStates(t *testing.T) {
 	model.applyJobs(render.ScheduledJobsView{}, "eland unavailable")
 	if model.JobsErr != "eland unavailable" || !strings.Contains(model.hintBar(), "refresh failed: eland unavailable") {
 		t.Fatalf("jobs error = %q hint=%q", model.JobsErr, model.hintBar())
+	}
+}
+
+func TestJobsViewColoursRowsByExitCode(t *testing.T) {
+	model := testModel()
+	model.Jobs = []render.ScheduledJob{
+		{ID: "job-ok", Index: 0, Schedule: "* * * * *", Executable: "/bin/ok",
+			MostRecentRun:    &render.JobExecution{ID: "e-ok", JobID: "job-ok", StartedAt: "2027-01-01T10:00:00.000000Z", ExitCode: jobTestInt(0)},
+			NextScheduledRun: "2027-01-01T10:01:00.000000Z"},
+		{ID: "job-bad", Index: 1, Schedule: "* * * * *", Executable: "/bin/bad",
+			MostRecentRun:    &render.JobExecution{ID: "e-bad", JobID: "job-bad", StartedAt: "2027-01-01T09:59:00.000000Z", ExitCode: jobTestInt(2)},
+			NextScheduledRun: "2027-01-01T10:01:00.000000Z"},
+	}
+	model.JobExecutions = []render.JobExecution{
+		{ID: "e-ok", JobID: "job-ok", StartedAt: "2027-01-01T10:00:00.000000Z", ExitCode: jobTestInt(0)},
+		{ID: "e-ok-fail", JobID: "job-ok", StartedAt: "2027-01-01T09:50:00.000000Z", ExitCode: jobTestInt(1)},
+		{ID: "e-bad", JobID: "job-bad", StartedAt: "2027-01-01T09:59:00.000000Z", ExitCode: jobTestInt(2)},
+	}
+	model.key("ctrl-j")
+	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	// Job rows: selected job-ok uses cursor style, unselected job-bad is red.
+	leftCell0 := strings.SplitN(coloured[HeaderBandRows], " | ", 3)[0]
+	leftCell1 := strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[0]
+	if !strings.Contains(leftCell0, selectStyle) {
+		t.Fatalf("selected successful job row = %q, want cursor style", leftCell0)
+	}
+	if !strings.Contains(leftCell1, redStyle) {
+		t.Fatalf("failed job row = %q, want red", leftCell1)
+	}
+	// Move to the failed job: successful job row becomes green.
+	model.key("down")
+	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	leftCell0 = strings.SplitN(coloured[HeaderBandRows], " | ", 3)[0]
+	if !strings.Contains(leftCell0, greenStyle) {
+		t.Fatalf("successful job row = %q, want green", leftCell0)
+	}
+	// Move to the executions pane and select the failed execution; the
+	// successful execution row is green and the failed unselected row is red.
+	model.key("up")
+	model.key("tab")
+	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	mid0 := strings.SplitN(coloured[HeaderBandRows], " | ", 3)[1]
+	mid1 := strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[1]
+	if !strings.Contains(mid0, selectStyle) {
+		t.Fatalf("selected successful execution = %q, want cursor style", mid0)
+	}
+	if !strings.Contains(mid1, redStyle) {
+		t.Fatalf("failed execution row = %q, want red", mid1)
+	}
+	model.key("down")
+	coloured = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	mid0 = strings.SplitN(coloured[HeaderBandRows], " | ", 3)[1]
+	mid1 = strings.SplitN(coloured[HeaderBandRows+1], " | ", 3)[1]
+	if !strings.Contains(mid0, greenStyle) {
+		t.Fatalf("successful execution row = %q, want green", mid0)
+	}
+	if !strings.Contains(mid1, selectStyle) {
+		t.Fatalf("selected failed execution = %q, want cursor style", mid1)
+	}
+	// Plain output carries no colour escapes.
+	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	for _, row := range plain {
+		if strings.Contains(row, "\x1b[") {
+			t.Fatalf("plain Jobs frame carries an escape: %q", row)
+		}
 	}
 }
