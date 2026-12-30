@@ -76,9 +76,14 @@ type Instance struct {
 	// Workflow is the writer-read canonical workflow state, separate from the
 	// liveness verdict.
 	Workflow *records.Workflow `json:"workflow,omitempty"`
-	// WorkflowSource names which writer record supplied it: snapshot, lease,
-	// route, queue, attempt or completed. The newest writer record wins.
+	// WorkflowSource names which writer record supplied the canonical current
+	// state: snapshot, queue or attempt. The newest writer record wins.
 	WorkflowSource string `json:"workflowSource,omitempty"`
+	// PreviousWorkflow is the superseded leaf snapshot when a newer queue or
+	// attempt record is current. It is display history only.
+	PreviousWorkflow *records.Workflow `json:"previousWorkflow,omitempty"`
+	// PreviousWorkflowSource names the superseded record's source.
+	PreviousWorkflowSource string `json:"previousWorkflowSource,omitempty"`
 	// WorkflowError is a workflow snapshot that exists but cannot be read.
 	WorkflowError string `json:"workflowError,omitempty"`
 	// Control is the newest Sassaby @control row for the current instance. It is
@@ -210,9 +215,14 @@ type Show struct {
 	EscalationError string `json:"escalationError,omitempty"`
 	// Arbiter is the selected step's recorded arbiter decisions, newest first.
 	Arbiter []string `json:"arbiter,omitempty"`
-	// WorkflowSource names which writer record supplied it: snapshot, lease or
-	// attempt.
+	// WorkflowSource names which writer record supplied the canonical current
+	// state: snapshot, queue or attempt.
 	WorkflowSource string `json:"workflowSource,omitempty"`
+	// PreviousWorkflow is the superseded leaf snapshot when a newer queue or
+	// attempt record is current.
+	PreviousWorkflow *records.Workflow `json:"previousWorkflow,omitempty"`
+	// PreviousWorkflowSource names the superseded record's source.
+	PreviousWorkflowSource string `json:"previousWorkflowSource,omitempty"`
 	// WorkflowError is a workflow snapshot that exists but cannot be read.
 	WorkflowError string `json:"workflowError,omitempty"`
 	// LivenessSource and SupervisionSource say whether each current record came
@@ -256,6 +266,8 @@ type Question struct {
 	Error          string   `json:"error,omitempty"`
 	Open           bool     `json:"open"`
 	Answerable     bool     `json:"answerable"`
+	// Actionable is true only for a decision on the current canonical ticket.
+	Actionable bool `json:"actionable,omitempty"`
 }
 
 // Questions is the document `oribi questions` prints.
@@ -550,6 +562,18 @@ func WorkflowLines(workflow *records.Workflow, at time.Time) []string {
 			lines = append(lines, "           decided at "+terminal.DecidedAt)
 		}
 	}
+	return lines
+}
+
+// PreviousWorkflowLines renders a superseded leaf snapshot as history. It is
+// never used to derive status, questions or actions; the caller prints it under
+// the canonical current workflow.
+func PreviousWorkflowLines(workflow *records.Workflow, at time.Time) []string {
+	lines := WorkflowLines(workflow, at)
+	if len(lines) == 0 {
+		return lines
+	}
+	lines[0] = "superseded " + strings.TrimPrefix(lines[0], "workflow   ")
 	return lines
 }
 
@@ -854,6 +878,9 @@ func WriteLive(w io.Writer, document Live) {
 		if instance.Workflow != nil {
 			fmt.Fprintf(w, "\n%s: %s\n", instance.Key, WorkflowSummary(instance.Workflow, at))
 		}
+		if instance.PreviousWorkflow != nil {
+			fmt.Fprintf(w, "\n%s: superseded %s\n", instance.Key, WorkflowSummary(instance.PreviousWorkflow, at))
+		}
 	}
 	if document.QueueError != "" {
 		fmt.Fprintf(w, "\n_pendingLeases: unreadable: %s\n", document.QueueError)
@@ -895,6 +922,11 @@ func WriteShow(w io.Writer, document Show) {
 	}
 	for _, line := range WorkflowLines(document.Workflow, at) {
 		fmt.Fprintln(w, line)
+	}
+	if document.PreviousWorkflow != nil {
+		for _, line := range PreviousWorkflowLines(document.PreviousWorkflow, at) {
+			fmt.Fprintln(w, line)
+		}
 	}
 	if document.Escalation != nil {
 		escalation := document.Escalation

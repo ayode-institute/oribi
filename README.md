@@ -317,14 +317,18 @@ never masked by the previous attempt's terminal row, while a step that recorded
 a suspension after the ticket's last transition still wins. The projection is
 cited as the workflow source `attempt`.
 
-**Workflow status and liveness are separate columns.** The version-2 workflow
-record is read from the newest writer record — `@attempts`, `state/workflow.json`,
-or Eland's admission row — and the JSON names which one (`workflowSource`). It
-carries `state`, `stateKind` (`work`, `holding` or `terminal`) and `status`
-(`running`, `suspended` or `terminal`). The liveness verdict (`working`,
-`stalled`, `dead`, `unmeasured`) is read from the liveness and supervision rows.
-Neither is inferred from the other, from Kudu, or from a missing field. A writer
-that recorded no workflow record is shown as `not recorded`.
+**Workflow status and liveness are separate columns.** Eland resolves one
+canonical current workflow from the leaf snapshot, the newest active queue
+ticket and the current attempt by writer timestamp (`workflowSource` names
+`snapshot`, `queue` or `attempt`). A superseded snapshot is carried only as
+`previousWorkflow` history; it never drives status, dependency waits, questions
+or decision actions, and Oribi does not re-derive precedence from queue or
+attempt rows. The record carries `state`, `stateKind` (`work`, `holding` or
+`terminal`) and `status` (`running`, `suspended` or `terminal`). The liveness
+verdict (`working`, `stalled`, `dead`, `unmeasured`) is read from the liveness
+and supervision rows. Neither is inferred from the other, from Kudu, or from a
+missing field. A writer that recorded no workflow record is shown as `not
+recorded`.
 
 Display follows the recorded status, never the state name:
 
@@ -1371,8 +1375,10 @@ again. A following pane's cursor is drawn **black on bright
 yellow** rather than black on white, and the legend reads `f)ollow=on`, so a pane
 that will move on its own is never mistaken for one that will stay where it is.
 
-`--interval` sets the registry refresh interval (default 15s; host metrics update
-every two seconds). `--no-color`, or `NO_COLOR`, disables colour while keeping
+`--interval` sets the registry refresh interval (default 5s; host metrics update
+every two seconds). The header shows Eland's `readAt` time and changes to
+`STALE read ...` when a refresh fails, preserving the last successful read time
+rather than presenting old rows as current. `--no-color`, or `NO_COLOR`, disables colour while keeping
 the selection marker. `--eland` names the MCP endpoint the answer prompt submits
 to and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
 `A` is offered for an open, answerable escalation; Eland owns the assistant

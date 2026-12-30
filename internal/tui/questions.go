@@ -1565,7 +1565,7 @@ func plural(count int, word string) string {
 func questionIsDecision(question Question) bool { return question.Kind == "decision" }
 
 func questionDecisionOpen(question Question) bool {
-	return questionIsDecision(question) && questionStatus(question) == "OPEN"
+	return questionIsDecision(question) && questionStatus(question) == "OPEN" && question.Actionable
 }
 
 // questionOpen reports a pending question: a live human-actionable suspension

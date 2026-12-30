@@ -358,3 +358,40 @@ func TestWriteShowPrintsAnUnreadableEscalation(t *testing.T) {
 		t.Fatalf("show output = %q", out.String())
 	}
 }
+
+func TestWriteShowPrintsSupersededPreviousWorkflow(t *testing.T) {
+	workflow := &records.Workflow{
+		V: 2, TS: "2026-12-30T10:01:57Z", Run: "run-new", State: "author", StateKind: records.StateKindWork,
+		Status: records.StatusSuspended,
+		Suspension: &records.Suspension{
+			Reason: records.ReasonDependency, Since: "2026-12-30T10:01:57Z",
+			Dependency: &records.DependencySuspension{DependsOn: "org/repo#8957", WakeWhen: "delivered"},
+		},
+	}
+	previous := &records.Workflow{
+		V: 2, TS: "2026-12-30T05:54:49Z", Run: "run-old", State: "disposition", StateKind: records.StateKindHolding,
+		Status: records.StatusSuspended,
+		Suspension: &records.Suspension{
+			Reason: records.ReasonDecision, Since: "2026-12-30T05:54:49Z",
+			Finding: "a decision owner must accept the work, cut a new route, or abandon",
+		},
+	}
+	var out strings.Builder
+	WriteShow(&out, Show{
+		Issue: "org/repo#6576", Root: "/registry", ReadAt: "2026-12-30T11:00:00Z",
+		Workflow: workflow, WorkflowSource: "attempt",
+		PreviousWorkflow: previous, PreviousWorkflowSource: "snapshot",
+	})
+	text := out.String()
+	for _, want := range []string{
+		"workflow   suspended",
+		"reason dependency",
+		"parked on org/repo#8957",
+		"superseded suspended",
+		"reason decision",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("show output missing %q:\n%s", want, text)
+		}
+	}
+}

@@ -25,7 +25,7 @@ func decisionModel() (*Model, *[]DecisionRequest, Question) {
 	}
 	decision := Question{
 		Key: "job-1", Issue: "o/p#1", Ticket: 38, Step: "disposition", State: "disposition",
-		Kind: "decision", Status: "decision", Open: true, At: "2026-12-22T01:22:22Z",
+		Kind: "decision", Status: "decision", Open: true, Actionable: true, At: "2026-12-22T01:22:22Z",
 		Finding: "routing refused: route-cycle-budget is unmet",
 	}
 	model.Questions = append(model.Questions, decision)
@@ -181,5 +181,19 @@ func TestDecisionHistoryDetailColourLeavesNoRawEscapes(t *testing.T) {
 	}
 	if !strings.Contains(joined, "response  not recorded") {
 		t.Fatalf("rendered detail lost the response line:\n%s", joined)
+	}
+}
+
+func TestStaleDecisionWithoutActionableFlagOpensNoActions(t *testing.T) {
+	model, _, decision := decisionModel()
+	model.Questions[len(model.Questions)-1] = Question{
+		Key: decision.Key, Issue: decision.Issue, Ticket: decision.Ticket,
+		Kind: "decision", Status: "OPEN", Open: true, Actionable: false,
+		At: decision.At, Finding: decision.Finding,
+	}
+	model.key("escalations")
+	model.key("enter")
+	if model.DecisionActions != nil {
+		t.Fatalf("stale non-actionable decision opened actions: %+v", model.DecisionActions)
 	}
 }

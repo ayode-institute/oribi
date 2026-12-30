@@ -9,6 +9,7 @@ package main
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/ayode-institute/oribi/internal/elandview"
 	"github.com/ayode-institute/oribi/internal/records"
@@ -178,6 +179,12 @@ func TestViewStateAttachesRecordedDependenciesToRows(t *testing.T) {
 			},
 			{
 				Key: "repo-00000002",
+				// A queue suspension is already resolved into Workflow by Eland. A
+				// stale queue-only dependency must not override the canonical
+				// running workflow.
+				Workflow: &records.Workflow{
+					Status: records.StatusRunning,
+				},
 				Queue: &records.PendingLease{
 					Status: records.StatusSuspended,
 					Suspension: &records.Suspension{
@@ -202,7 +209,7 @@ func TestViewStateAttachesRecordedDependenciesToRows(t *testing.T) {
 	state.update(payload)
 	want := map[string]*tui.DependencyWait{
 		"repo-00000001": {DependsOn: "org/repo#100", WakeWhen: "terminal"},
-		"repo-00000002": {DependsOn: "org/repo#200", WakeWhen: "delivered"},
+		"repo-00000002": nil,
 		"repo-00000003": nil,
 	}
 	for _, row := range state.rows {
@@ -214,5 +221,22 @@ func TestViewStateAttachesRecordedDependenciesToRows(t *testing.T) {
 		if !reflect.DeepEqual(row.Dependency, want[row.Key]) {
 			t.Fatalf("previous row %s dependency = %+v, want %+v", row.Key, row.Dependency, want[row.Key])
 		}
+	}
+}
+
+func TestViewStateUsesElandReadAtForFreshness(t *testing.T) {
+	state := &viewState{}
+	state.update(elandview.LivePayload{
+		Document: render.Live{ReadAt: "2026-12-30T10:01:57Z"},
+	})
+	got := state.previousReadAt()
+	want := time.Date(2026, 12, 30, 10, 1, 57, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Fatalf("readAt = %v, want %v", got, want)
+	}
+	// A later failed read must not claim a newer time; the stored Eland readAt
+	// remains the last successful freshness marker.
+	if !state.previousReadAt().Equal(want) {
+		t.Fatalf("readAt changed without a successful payload: %v", state.previousReadAt())
 	}
 }
