@@ -3448,7 +3448,7 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	} else if m.DependenciesOpen {
 		titleBar = []string{line("DEPENDENCIES", width)}
 	} else if m.JobsOpen {
-		titleBar = []string{line("JOBS", width)}
+		titleBar = jobTitleBar(width)
 	} else if m.ModelsOpen {
 		titleBar = []string{modelTitleBar(width)}
 	}

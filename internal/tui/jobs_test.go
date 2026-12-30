@@ -56,7 +56,7 @@ func jobTestModel() *Model {
 func jobBodyPanes(t *testing.T, model *Model, colour bool) (left, middle, right []string) {
 	t.Helper()
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
-	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
+	for _, row := range rows[HeaderBandRows : len(rows)-1] {
 		var cells []string
 		if colour {
 			cells = splitPaneCells(row, 3)
@@ -87,20 +87,17 @@ func TestJobsViewCtrlJOpensThreePanes(t *testing.T) {
 		t.Fatalf("tab row = %q, want underlined Jobs accelerator", coloured[HeaderBandRows-2])
 	}
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(plain[HeaderBandRows-1], "JOBS") {
-		t.Fatalf("title bar = %q, want JOBS", plain[HeaderBandRows-1])
-	}
-	if !strings.Contains(plain[HeaderBandRows], "JOBS · 2 scheduled jobs · 3 executions") {
-		t.Fatalf("jobs title = %q", plain[HeaderBandRows])
-	}
-	heading := plain[HeaderBandRows+1]
+	heading := plain[HeaderBandRows-1]
 	for _, want := range []string{"NAME", "CRON", "LAST RUN", "RESULT", "NEXT RUN", "EXECUTIONS", "STDOUT"} {
 		if !strings.Contains(heading, want) {
-			t.Fatalf("jobs heading = %q, missing %q", heading, want)
+			t.Fatalf("pane row headings = %q, missing %q", heading, want)
 		}
 	}
 	if got := displayWidth(heading); got != 160 {
 		t.Fatalf("heading width = %d, want 160", got)
+	}
+	if strings.Contains(plain[HeaderBandRows], "NAME") || strings.Contains(plain[HeaderBandRows], "EXECUTIONS") {
+		t.Fatalf("column headings leaked below the pane row: %q", plain[HeaderBandRows])
 	}
 	left, middle, right := jobBodyPanes(t, model, false)
 	for _, want := range []string{"backup.sh", "*/5 * * * *", "2027-01-01 10:05:00", "running", "2027-01-01 10:10:00"} {
