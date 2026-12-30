@@ -363,15 +363,17 @@ type Row struct {
 	// future.
 	RouteProgress []string
 	// HeldLeases are the resource keys of the lease this row's route holds, when
-	// the writer recorded the lease state as held. WaitingLeases are the resource
-	// keys the route is waiting for, when the writer recorded the lease state as
-	// pending. WaitersAhead is the recorded number of overlapping FIFO waiters
-	// ahead of this row's pending request, or nil when no queue ticket was
-	// recorded. All three are attached from Eland's live-view document because
+	// the writer recorded the lease state as held. HeldLeaseAcquiredAt is the
+	// writer-recorded acquisition instant of that held lease snapshot. WaitingLeases
+	// are the resource keys the route is waiting for, when the writer recorded the
+	// lease state as pending. WaitersAhead is the recorded number of overlapping
+	// FIFO waiters ahead of this row's pending request, or nil when no queue ticket
+	// was recorded. All four are attached from Eland's live-view document because
 	// the row schema does not carry the lease snapshot itself.
-	HeldLeases    []string
-	WaitingLeases []string
-	WaitersAhead  *int
+	HeldLeases          []string
+	HeldLeaseAcquiredAt string
+	WaitingLeases       []string
+	WaitersAhead        *int
 	// Dependency is the writer-recorded external dependency wait when the
 	// route is suspended with reason dependency. It is attached from Eland's
 	// live-view document because the row schema does not carry the workflow
@@ -3550,7 +3552,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 		return strings.Join(lines, "\r\n")
 	}
 	if m.LeasesOpen {
-		lines = append(lines, m.leasesBody(width, rows, colour)...)
+		lines = append(lines, m.leasesBody(width, rows, now, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}

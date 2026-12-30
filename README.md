@@ -779,7 +779,10 @@ into top and bottom panes. The left pane lists the held leases sorted
 alphabetically, with the issue holding each lease indented four characters below
 it. The **right top pane** lists issues holding leases in the same order as the
 Workflows left-most pane, with each held lease indented four characters below
-its issue and prefixed `HELD `. The **right bottom pane** is the WAIT LEASES
+its issue and prefixed `HELD `. When the writer recorded the held lease's
+`acquiredAt` instant, the line also shows how long the lease has been held in
+the form `23h 12m 12s`; an absent or unreadable instant omits the duration
+rather than inventing one. The **right bottom pane** is the WAIT LEASES
 table, separated from the top pane by a horizontal divider heading whose title
 also carries the `AHEAD` and `ISSUE` column titles. Waiting issues are listed
 with each waiting lease indented below its issue and prefixed `WAIT `. The

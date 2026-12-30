@@ -219,6 +219,7 @@ func instanceDependency(instance render.Instance) *tui.DependencyWait {
 // states contribute nothing: a none state is not a lease held or waited on.
 func attachLeases(payload *elandview.LivePayload) {
 	held := map[string][]string{}
+	heldAcquiredAt := map[string]string{}
 	waiting := map[string][]string{}
 	ahead := map[string]int{}
 	for _, instance := range payload.Document.Instances {
@@ -235,6 +236,7 @@ func attachLeases(payload *elandview.LivePayload) {
 			}
 			if len(keys) > 0 {
 				held[instance.Key] = keys
+				heldAcquiredAt[instance.Key] = strings.TrimSpace(instance.Lease.AcquiredAt)
 			}
 		case records.LeasePending:
 			var raw []string
@@ -257,6 +259,7 @@ func attachLeases(payload *elandview.LivePayload) {
 	for index := range payload.Rows {
 		key := payload.Rows[index].Key
 		payload.Rows[index].HeldLeases = copyLeaseKeys(held[key])
+		payload.Rows[index].HeldLeaseAcquiredAt = heldAcquiredAt[key]
 		payload.Rows[index].WaitingLeases = copyLeaseKeys(waiting[key])
 		if recorded, ok := ahead[key]; ok {
 			value := recorded

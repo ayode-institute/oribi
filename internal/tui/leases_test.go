@@ -32,7 +32,12 @@ func leaseViewModel() *Model {
 // pane's heading row is used to locate the split and is omitted.
 func leaseBodyPanes(t *testing.T, model *Model, colour bool) (left, held, wait []string) {
 	t.Helper()
-	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), colour))
+	return leaseBodyPanesAt(t, model, time.Now(), colour)
+}
+
+func leaseBodyPanesAt(t *testing.T, model *Model, now time.Time, colour bool) (left, held, wait []string) {
+	t.Helper()
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, now, colour))
 	var right []string
 	for _, row := range rows[HeaderBandRows+2 : len(rows)-1] {
 		var cells []string
@@ -127,6 +132,37 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	}
 	if len(wait) == 0 || !strings.Contains(wait[0], "no waiting leases") {
 		t.Fatalf("WAIT pane = %q, want empty notice", wait)
+	}
+}
+
+func TestLeasesViewHeldPaneShowsLeaseHoldDuration(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	acquired := now.Add(-(23*time.Hour + 12*time.Minute + 12*time.Second)).Format(time.RFC3339)
+	model := testModel()
+	model.Rows = []Row{
+		{Key: "repo-00000001", Issue: "org/repo#1", Verdict: "working",
+			HeldLeases: []string{"a:lease"}, HeldLeaseAcquiredAt: acquired},
+		{Key: "repo-00000002", Issue: "org/repo#2", Verdict: "working",
+			HeldLeases: []string{"b:lease"}},
+		{Key: "repo-00000003", Issue: "org/repo#3", Verdict: "working",
+			HeldLeases: []string{"c:lease"}, HeldLeaseAcquiredAt: "not-a-time"},
+	}
+	model.key("ctrl-l")
+	left, held, _ := leaseBodyPanesAt(t, model, now, false)
+	if len(held) < 6 {
+		t.Fatalf("HELD pane = %q, want three issue blocks", held)
+	}
+	if !strings.Contains(held[1], "HELD a:lease  23h 12m 12s") {
+		t.Fatalf("HELD lease line = %q, want recorded held duration", held[1])
+	}
+	if strings.Contains(held[3], "m ") || strings.Contains(held[3], "h ") {
+		t.Fatalf("HELD lease line without acquiredAt = %q, want no invented duration", held[3])
+	}
+	if strings.Contains(held[5], "m ") || strings.Contains(held[5], "h ") {
+		t.Fatalf("HELD lease line with invalid acquiredAt = %q, want no invented duration", held[5])
+	}
+	if !strings.Contains(left[1], "    org/repo#1") || strings.Contains(strings.Join(left, "\n"), "23h") {
+		t.Fatalf("left pane = %q, duration belongs in the top-right HELD pane only", left)
 	}
 }
 
