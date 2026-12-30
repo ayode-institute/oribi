@@ -954,6 +954,7 @@ func TestReadKeysDecodesEveryBinding(t *testing.T) {
 		{"end vt", "\x1b[4~", "end"},
 		{"enter", "\r", "enter"},
 		{"ctrl-j", "\n", "ctrl-j"},
+		{"ctrl-q", "\x11", "ctrl-q"},
 		{"escape", "\x1b", "escape"},
 		{"wheel up", "\x1b[<64;10;10M", "up"},
 		{"wheel down", "\x1b[<65;10;10M", "down"},

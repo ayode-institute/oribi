@@ -8,11 +8,11 @@ package tui
 
 import "strings"
 
-// tabNames are the six top-level screens. Workflows is the board; Escalations
+// tabNames are the seven top-level screens. Workflows is the board; Escalations
 // is the questions/decisions list; Leases is the held-lease view; Dependencies
-// is the external-dependency view; Jobs is the scheduled-jobs view; Agents
-// lists the models currently in use.
-var tabNames = []string{"Workflows", "Escalations", "Leases", "Dependencies", "Jobs", "Agents"}
+// is the external-dependency view; Jobs is the scheduled-jobs view; Queue is
+// the Eland/Nyala queue view; Agents lists the models currently in use.
+var tabNames = []string{"Workflows", "Escalations", "Leases", "Dependencies", "Jobs", "Queue", "Agents"}
 
 func (m *Model) activeTabIndex() int {
 	if m.QuestionsOpen {
@@ -27,8 +27,11 @@ func (m *Model) activeTabIndex() int {
 	if m.JobsOpen {
 		return 4
 	}
-	if m.ModelsOpen {
+	if m.QueuesOpen {
 		return 5
+	}
+	if m.ModelsOpen {
+		return 6
 	}
 	return 0
 }
@@ -39,12 +42,14 @@ func (m *Model) setActiveTab(index int) {
 		m.closeLeases()
 		m.closeDependencies()
 		m.closeJobs()
+		m.closeQueues()
 		m.closeModels()
 		m.openQuestions()
 	case 2:
 		m.closeQuestions()
 		m.closeDependencies()
 		m.closeJobs()
+		m.closeQueues()
 		m.closeModels()
 		m.QuestionNotice = ""
 		m.openLeases()
@@ -52,6 +57,7 @@ func (m *Model) setActiveTab(index int) {
 		m.closeQuestions()
 		m.closeLeases()
 		m.closeJobs()
+		m.closeQueues()
 		m.closeModels()
 		m.QuestionNotice = ""
 		m.openDependencies()
@@ -59,6 +65,7 @@ func (m *Model) setActiveTab(index int) {
 		m.closeQuestions()
 		m.closeLeases()
 		m.closeDependencies()
+		m.closeQueues()
 		m.closeModels()
 		m.QuestionNotice = ""
 		m.openJobs()
@@ -67,6 +74,15 @@ func (m *Model) setActiveTab(index int) {
 		m.closeLeases()
 		m.closeDependencies()
 		m.closeJobs()
+		m.closeModels()
+		m.QuestionNotice = ""
+		m.openQueues()
+	case 6:
+		m.closeQuestions()
+		m.closeLeases()
+		m.closeDependencies()
+		m.closeJobs()
+		m.closeQueues()
 		m.QuestionNotice = ""
 		m.openModels()
 	default:
@@ -74,6 +90,7 @@ func (m *Model) setActiveTab(index int) {
 		m.closeLeases()
 		m.closeDependencies()
 		m.closeJobs()
+		m.closeQueues()
 		m.closeModels()
 		m.QuestionNotice = ""
 	}
@@ -94,7 +111,7 @@ func (m *Model) selectTab(delta int) {
 // tabsRow renders the tab layer immediately below the stats view. The active
 // tab carries the title-bar colour, or the inverse cursor while FocusTabs holds
 // the cursor. The first character of each tab name is underlined to mark its
-// Ctrl-W / Ctrl-E / Ctrl-L / Ctrl-D / Ctrl-J / Ctrl-A accelerator.
+// Ctrl-W / Ctrl-E / Ctrl-L / Ctrl-D / Ctrl-J / Ctrl-Q / Ctrl-A accelerator.
 func (m *Model) tabsRow(width int, colour bool) string {
 	if width < 1 {
 		return ""

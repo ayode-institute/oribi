@@ -168,6 +168,61 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			jobsReads <- jobsMsg{view: view, failure: failure}
 		}()
 	}
+	queueReads := make(chan queuesMsg, 1)
+	queueFetching, queueAgain := false, false
+	requestQueues := func() {
+		if model.QueuesFetch == nil {
+			return
+		}
+		if queueFetching {
+			queueAgain = true
+			return
+		}
+		queueFetching = true
+		model.QueuesPending = true
+		go func() {
+			view, err := model.QueuesFetch()
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			queueReads <- queuesMsg{view: view, failure: failure}
+		}()
+	}
+	queueMessageReads := make(chan queueMessagesMsg, 1)
+	queueMessageFetching := false
+	queueMessageAgain := false
+	queueMessageInFlight := ""
+	requestQueueMessages := func(force bool) {
+		if !model.QueuesOpen || model.QueueMessagesFetch == nil {
+			return
+		}
+		queueID := model.selectedQueueID()
+		if queueID == "" {
+			return
+		}
+		if !force && model.QueueMessagesKey == queueID && !model.QueueMessagesPending {
+			return
+		}
+		if queueMessageFetching {
+			if queueMessageInFlight != queueID {
+				queueMessageAgain = true
+				model.QueueMessagesPending = true
+			}
+			return
+		}
+		queueMessageFetching = true
+		queueMessageInFlight = queueID
+		model.QueueMessagesPending = true
+		go func() {
+			view, err := model.QueueMessagesFetch(context.Background(), queueID)
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			queueMessageReads <- queueMessagesMsg{queueID: queueID, view: view, failure: failure}
+		}()
+	}
 	jobLogReads := make(chan jobLogsMsg, 1)
 	jobLogFetching, jobLogAgain := false, false
 	jobLogInFlight := ""
@@ -258,6 +313,10 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		requestJobs()
 		requestJobLogs(false)
 	}
+	if model.QueuesOpen {
+		requestQueues()
+		requestQueueMessages(false)
+	}
 	loader.sync(selectionForces{})
 	draw()
 
@@ -314,6 +373,23 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			} else {
 				requestJobLogs(false)
 			}
+		case msg := <-queueReads:
+			queueFetching = false
+			model.applyQueues(msg.view, msg.failure)
+			if queueAgain {
+				queueAgain = false
+				requestQueues()
+			}
+			requestQueueMessages(false)
+		case msg := <-queueMessageReads:
+			queueMessageFetching = false
+			model.applyQueueMessages(msg.view, msg.queueID, msg.failure)
+			if queueMessageAgain {
+				queueMessageAgain = false
+				requestQueueMessages(true)
+			} else {
+				requestQueueMessages(false)
+			}
 		case res := <-loader.logFetch.results:
 			loader.applyLog(res)
 		case res := <-loader.journalFetch.results:
@@ -347,6 +423,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if model.JobsOpen {
 				requestJobs()
 			}
+			if model.QueuesOpen {
+				requestQueues()
+			}
 		case <-cpuPrime:
 			stats = sampler.sample()
 		case <-hostTicker.C:
@@ -372,6 +451,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			wasQuestionsOpen := model.QuestionsOpen
 			wasModelsOpen := model.ModelsOpen
 			wasJobsOpen := model.JobsOpen
+			wasQueuesOpen := model.QueuesOpen
 			if !model.key(key) {
 				return nil
 			}
@@ -389,6 +469,15 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 			if model.JobsOpen {
 				requestJobLogs(key == "refresh")
+			}
+			if model.QueuesOpen && (!wasQueuesOpen || key == "refresh") {
+				if key == "refresh" {
+					model.QueueMessagesKey = ""
+				}
+				requestQueues()
+			}
+			if model.QueuesOpen {
+				requestQueueMessages(key == "refresh")
 			}
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
@@ -492,6 +581,19 @@ type jobsMsg struct {
 	failure string
 }
 
+// queuesMsg is one completed queue-list read.
+type queuesMsg struct {
+	view    render.QueueListView
+	failure string
+}
+
+// queueMessagesMsg is one completed queue-message read.
+type queueMessagesMsg struct {
+	queueID string
+	view    render.QueueMessagesView
+	failure string
+}
+
 // jobLogsMsg is one completed execution-log read.
 type jobLogsMsg struct {
 	jobID       string
@@ -551,9 +653,9 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D, Ctrl-J and Ctrl-A switch the top-level tabs
-	// from anywhere outside a modal editor, including from a body pane or the tab
-	// layer itself.
+	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D, Ctrl-J, Ctrl-Q and Ctrl-A switch the top-level
+	// tabs from anywhere outside a modal editor, including from a body pane or the
+	// tab layer itself.
 	switch pressed {
 	case "ctrl-w":
 		if m.activeTabIndex() != 0 {
@@ -580,9 +682,14 @@ func (m *Model) key(pressed string) bool {
 			m.setActiveTab(4)
 		}
 		return true
-	case "ctrl-a":
+	case "ctrl-q":
 		if m.activeTabIndex() != 5 {
 			m.setActiveTab(5)
+		}
+		return true
+	case "ctrl-a":
+		if m.activeTabIndex() != 6 {
+			m.setActiveTab(6)
 		}
 		return true
 	}
@@ -604,6 +711,8 @@ func (m *Model) key(pressed string) bool {
 				m.setDependencyFocus(FocusDependencyList)
 			case m.JobsOpen:
 				m.setJobFocus(FocusJobList)
+			case m.QueuesOpen:
+				m.setQueueFocus(FocusQueueList)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModels)
 			default:
@@ -620,6 +729,8 @@ func (m *Model) key(pressed string) bool {
 				m.setDependencyFocus(FocusDependencyIssues)
 			case m.JobsOpen:
 				m.setJobFocus(FocusJobStderr)
+			case m.QueuesOpen:
+				m.setQueueFocus(FocusQueueMessage)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModelAlternatives)
 			default:
@@ -629,7 +740,7 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.ModelsOpen {
+			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -641,7 +752,7 @@ func (m *Model) key(pressed string) bool {
 			}
 			return true
 		}
-		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.ModelsOpen {
+		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen {
 			return true
 		}
 	}
@@ -656,6 +767,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.JobsOpen {
 		return m.jobsKey(pressed)
+	}
+	if m.QueuesOpen {
+		return m.queuesKey(pressed)
 	}
 	if m.ModelsOpen {
 		return m.modelsKey(pressed)
@@ -1107,6 +1221,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "enter"
 		case 0x0a: // Ctrl-J
 			output <- "ctrl-j"
+		case 0x11: // Ctrl-Q
+			output <- "ctrl-q"
 		case 'q', 'Q':
 			output <- "quit"
 		case 'k':

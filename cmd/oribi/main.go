@@ -584,6 +584,12 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool, fil
 	model.JobLogsFetch = func(ctx context.Context, jobID, executionID string) (render.JobExecutionLogs, error) {
 		return client.ScheduledJobLogs(ctx, jobID, executionID)
 	}
+	model.QueuesFetch = func() (render.QueueListView, error) {
+		return client.Queues(ctx)
+	}
+	model.QueueMessagesFetch = func(ctx context.Context, queueID string) (render.QueueMessagesView, error) {
+		return client.QueueMessages(ctx, queueID)
+	}
 	return tui.Run(model, refresh, details, logs, stats, journal, questions, questionHistory, models, interval, noColour)
 }
 
