@@ -602,6 +602,20 @@ func jobPaneWidths(width int) (left, middle, right int) {
 	return left, middle, right
 }
 
+// jobTitleBar renders the Jobs pane-row headings: scheduled-jobs columns,
+// executions title and stdout title, aligned with the body panes.
+func jobTitleBar(width int) []string {
+	left, middle, right := jobPaneWidths(width)
+	leftPaneWidth := maxInt(left-1, 1)
+	middlePaneWidth := maxInt(middle-1, 1)
+	jobRowWidth := maxInt(leftPaneWidth-2, 1)
+	execRowWidth := maxInt(middlePaneWidth-2, 1)
+	leftHeading := line(" "+jobTableHeadings(jobRowWidth)+" ", left)
+	middleHeading := line(" "+line("EXECUTIONS", execRowWidth)+" ", middle)
+	rightHeading := line("STDOUT", right)
+	return []string{leftHeading, middleHeading, rightHeading}
+}
+
 // jobsBody renders the full-body Jobs view: scheduled jobs on the left, the
 // selected job's executions in the middle, and stdout/stderr logs on the right.
 func (m *Model) jobsBody(width, rows int, colour bool) []string {
@@ -609,22 +623,9 @@ func (m *Model) jobsBody(width, rows int, colour bool) []string {
 		return nil
 	}
 	m.clampJobSelections()
-	title := fmt.Sprintf("JOBS · %d scheduled %s · %d %s",
-		len(m.Jobs), plural(len(m.Jobs), "job"),
-		len(m.JobExecutions), plural(len(m.JobExecutions), "execution"))
-	if m.JobsPending {
-		title += " · reading…"
-	}
-	if m.JobsErr != "" {
-		title += " · refresh failed: " + m.JobsErr
-	}
-	lines := []string{bar(title, width, colour)}
-	if rows < 2 {
-		return lines
-	}
 	left, middle, right := jobPaneWidths(width)
-	contentRows := rows - 2
-	rightTotal := rows - 1
+	contentRows := rows
+	rightTotal := rows
 	topRightRows := rightTotal / 2
 	if topRightRows < 1 {
 		topRightRows = 1
@@ -635,28 +636,17 @@ func (m *Model) jobsBody(width, rows int, colour bool) []string {
 	}
 	m.jobListRows = contentRows
 	m.jobExecutionRows = contentRows
-	m.jobStdoutRows = topRightRows - 1
-	if m.jobStdoutRows < 1 {
-		m.jobStdoutRows = 1
-	}
+	m.jobStdoutRows = topRightRows
 	m.jobStderrRows = bottomRightRows - 1
 	if m.jobStderrRows < 1 {
 		m.jobStderrRows = 1
 	}
 
-	// Heading row: scheduled-jobs columns, executions title and stdout title.
 	leftPaneWidth := maxInt(left-1, 1)
 	middlePaneWidth := maxInt(middle-1, 1)
 	jobRowWidth := maxInt(leftPaneWidth-2, 1)
 	execRowWidth := maxInt(middlePaneWidth-2, 1)
-	headingLeft := jobTableHeadings(jobRowWidth)
-	headingMiddle := line("EXECUTIONS", execRowWidth)
-	lines = append(lines,
-		style(line(" "+headingLeft+" ", left), boldStyle, colour)+
-			paneDivider(" | ", colour)+
-			style(jobPaneCell(headingMiddle, middle, false, false, colour), boldStyle, colour)+
-			paneDivider(" | ", colour)+
-			style(line("STDOUT", right), boldStyle, colour))
+	lines := make([]string, 0, rows)
 
 	// Left pane: scheduled jobs table.
 	jobScrollbar := contentRows > 0 && len(m.Jobs) > contentRows
