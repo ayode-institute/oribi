@@ -758,7 +758,7 @@ The **Tabs** row (row 8, immediately below the stats view) switches between the
 seven screens: **Workflows** (the board), **Escalations** (the questions and
 decisions list), **Leases** (the held-lease view), **Dependencies** (routes
 parked on external dependencies), **Jobs** (operator-scheduled jobs and their
-executions and logs), **Queue** (Eland and Nyala queues, their messages and the
+executions and logs), **Queue** (Nyala work and dead-letter queues, their messages and the
 selected message) and **Agents** (the models currently in use).
 Each tab's first character
 is underlined as its accelerator: `Ctrl-W` switches to Workflows, `Ctrl-E` to
@@ -827,12 +827,12 @@ move across the tab layer, job table, executions, stdout and stderr;
 cursor or scroll the focused log pane. Each pane scrolls independently and shows
 a scrollbar when its lines outgrow the window. `Esc` returns to Workflows.
 
-The **Queue** view shows Eland's queues in three equal-width panes: the
-**left pane** lists every queue in use by the Eland instance — the launch queue,
-Nyala work queues and Nyala dead-letter queues — with queue depth, inflight,
+The **Queue** view shows Eland's Nyala queues in three equal-width panes: the
+**left pane** lists every Nyala work queue (such as `board`, used for GitHub
+board-update jobs) and its dead-letter queue, with queue depth, inflight,
 expiring-lease and dead-letter counts; the **middle pane** lists every message
 in the selected queue in queue order (head first for work queues, stored order
-for dead-letter queues, ticket order for launch); the **right pane** shows the
+for dead-letter queues); the **right pane** shows the
 selected message's queue, lease and dead-letter metadata followed by the entire
 stored message JSON pretty-printed with jq's key-order preservation and colour
 palette. `Ctrl-Q` opens the view, `Tab`/`Shift-Tab` cycle the tab layer, queue

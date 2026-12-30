@@ -344,8 +344,6 @@ func queueRowText(queue render.QueueInfo) string {
 	switch queue.Kind {
 	case "deadletter":
 		return fmt.Sprintf("%s  count=%d", name, queue.Depth)
-	case "launch":
-		return fmt.Sprintf("%s  depth=%d inflight=%d", name, queue.Depth, queue.Inflight)
 	default:
 		text := fmt.Sprintf("%s  depth=%d inflight=%d", name, queue.Depth, queue.Inflight)
 		if queue.DeadLetter > 0 {

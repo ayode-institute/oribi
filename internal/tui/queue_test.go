@@ -18,8 +18,6 @@ import (
 
 func queueTestQueues() []render.QueueInfo {
 	return []render.QueueInfo{
-		{ID: "launch", Kind: "launch", Name: "launch", Depth: 2, Inflight: 1,
-			OldestEnqueuedAt: "2026-12-29T12:00:00Z"},
 		{ID: "queue:board", Kind: "work", Name: "board", Partition: "board", Depth: 3,
 			Inflight: 1, LeasesExpiring: 1, DeadLetter: 2,
 			AvailableAt: "2026-12-30T12:00:00Z", OldestEnqueuedAt: "2026-12-30T10:00:00Z"},
@@ -140,7 +138,7 @@ func TestQueueViewCtrlQOpensThreeEqualPanes(t *testing.T) {
 
 	left, _, _ := queueBodyPanes(t, model, 240, 30, false)
 	joined := strings.Join(left, "\n")
-	for _, want := range []string{"launch", "depth=2 inflight=1", "board  depth=3 inflight=1 dlq=2 expiring=1", "board (dead-letter)  count=2"} {
+	for _, want := range []string{"board  depth=3 inflight=1 dlq=2 expiring=1", "board (dead-letter)  count=2"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("left pane missing %q:\n%s", want, joined)
 		}
@@ -150,7 +148,6 @@ func TestQueueViewCtrlQOpensThreeEqualPanes(t *testing.T) {
 func TestQueueViewSelectionAndJQPreservesMessage(t *testing.T) {
 	model := queueTestModel()
 	model.key("ctrl-q")
-	model.QueueSelected = 1
 	model.applyQueueMessages(queueTestMessages(), "queue:board", "")
 	plain := split(model.Render(240, 40, sampleStats(), &hostSampler{}, time.Now(), false))
 	left, middle, right := queueBodyPanes(t, model, 240, 40, false)
@@ -225,7 +222,7 @@ func TestQueueViewSelectionAndJQPreservesMessage(t *testing.T) {
 	// dead-letter metadata and ignores a stale response for the old queue.
 	model.key("left")
 	model.key("down")
-	if model.QueueSelected != 2 {
+	if model.QueueSelected != 1 {
 		t.Fatalf("queue selection = %d, want dead-letter", model.QueueSelected)
 	}
 	model.applyQueueMessages(queueTestMessages(), "queue:board", "")
@@ -254,15 +251,13 @@ func TestQueueViewSelectionAndJQPreservesMessage(t *testing.T) {
 func TestQueueViewRefreshPreservesSelectedQueue(t *testing.T) {
 	model := queueTestModel()
 	model.key("ctrl-q")
-	model.QueueSelected = 1
 	model.applyQueueMessages(queueTestMessages(), "queue:board", "")
 	view := render.QueueListView{ReadAt: "2026-12-30T12:01:00Z", Queues: []render.QueueInfo{
-		{ID: "launch", Kind: "launch", Name: "launch", Depth: 1},
 		{ID: "queue:board", Kind: "work", Name: "board", Partition: "board", Depth: 4},
 		{ID: "deadletter:board", Kind: "deadletter", Name: "board (dead-letter)", Partition: "board", Depth: 2},
 	}}
 	model.applyQueues(view, "")
-	if model.QueueSelected != 1 || model.selectedQueueID() != "queue:board" {
+	if model.QueueSelected != 0 || model.selectedQueueID() != "queue:board" {
 		t.Fatalf("selected queue = %d %q, want board", model.QueueSelected, model.selectedQueueID())
 	}
 	if len(model.QueueMessages) != 2 {
@@ -285,7 +280,6 @@ func TestQueueViewEmptyPendingErrorAndScroll(t *testing.T) {
 	}
 
 	model = queueTestModel()
-	model.QueueSelected = 1
 	model.key("ctrl-q")
 	model.applyQueues(render.QueueListView{Queues: queueTestQueues()}, "")
 	model.applyQueueMessages(render.QueueMessagesView{Queue: render.QueueInfo{ID: "queue:board"},
@@ -300,7 +294,6 @@ func TestQueueViewEmptyPendingErrorAndScroll(t *testing.T) {
 	// pane holds focus.
 	big := queueTestModel()
 	big.key("ctrl-q")
-	big.QueueSelected = 1
 	var fields []string
 	for index := 0; index < 60; index++ {
 		fields = append(fields, fmt.Sprintf(`"field%02d": %d`, index, index))

@@ -17,7 +17,7 @@ type QueueListView struct {
 	Queues    []QueueInfo `json:"queues"`
 }
 
-// QueueInfo is one Eland, Nyala work, or Nyala dead-letter queue.
+// QueueInfo is one Nyala work or dead-letter queue.
 type QueueInfo struct {
 	ID               string `json:"id"`
 	Kind             string `json:"kind"`
