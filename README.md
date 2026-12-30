@@ -810,7 +810,9 @@ The **Jobs** view shows Eland's operator-scheduled jobs in three columns. The
 **left-most pane** is a table of all scheduled jobs with `NAME`, `CRON`,
 `LAST RUN`, `RESULT` and `NEXT RUN` columns; the cursor selects a job. The
 **middle pane** lists the selected job's executions newest first, with the
-execution start time and result; the cursor selects an execution. The
+execution start time and result; the cursor selects an execution. All Jobs
+timestamps use `YYYY-MM-DD HH:MM:SS`. Job rows and execution rows are shown in
+green when the most recent/selected exit code is zero and red otherwise. The
 **right-most pane** is split vertically into an upper `STDOUT` pane and a lower
 `STDERR` pane showing the selected execution's captured logs. `Tab`/`Shift-Tab`
 move across the tab layer, job table, executions, stdout and stderr;

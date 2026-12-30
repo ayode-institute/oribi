@@ -387,7 +387,7 @@ func jobName(job render.ScheduledJob) string {
 	return "(unnamed)"
 }
 
-func formatJobTime(raw string, compact bool) string {
+func formatJobTime(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "-"
@@ -396,20 +396,17 @@ func formatJobTime(raw string, compact bool) string {
 	if err != nil {
 		return raw
 	}
-	if compact {
-		return parsed.UTC().Format("01-02 15:04:05")
-	}
 	return parsed.UTC().Format("2006-01-02 15:04:05")
 }
 
-func jobMostRecentTime(job render.ScheduledJob, compact bool) string {
+func jobMostRecentTime(job render.ScheduledJob) string {
 	if job.MostRecentRun == nil {
 		return "-"
 	}
 	if strings.TrimSpace(job.MostRecentRun.StartedAt) != "" {
-		return formatJobTime(job.MostRecentRun.StartedAt, compact)
+		return formatJobTime(job.MostRecentRun.StartedAt)
 	}
-	return formatJobTime(job.MostRecentRun.CompletedAt, compact)
+	return formatJobTime(job.MostRecentRun.CompletedAt)
 }
 
 func jobExecutionResult(execution render.JobExecution) string {
@@ -435,15 +432,29 @@ func jobMostRecentResult(job render.ScheduledJob) string {
 	return "-"
 }
 
-// jobTableColumns lays out the scheduled-jobs table. The two timestamp columns
-// use a compact form when the pane is narrow so the name column keeps room.
+func jobMostRecentExitCode(job render.ScheduledJob) *int {
+	if job.MostRecentRun != nil {
+		return job.MostRecentRun.ExitCode
+	}
+	return job.MostRecentExitCode
+}
+
+func jobExitTone(code *int) string {
+	if code == nil {
+		return ""
+	}
+	if *code == 0 {
+		return greenStyle
+	}
+	return redStyle
+}
+
+// jobTableColumns lays out the scheduled-jobs table with the shared full
+// timestamp format.
 func jobTableColumns(width int) (name, cron, last, result, next int) {
 	cron = 12
 	result = 7
-	timeWidth := 19
-	if width < 70 {
-		timeWidth = 14
-	}
+	const timeWidth = 19
 	const gaps = 4
 	fixed := cron + timeWidth*2 + result + gaps
 	name = width - fixed
@@ -461,18 +472,14 @@ func jobTableHeadings(width int) string {
 
 func jobTableRow(job render.ScheduledJob, width int) string {
 	name, cron, last, result, next := jobTableColumns(width)
-	compact := last == 14
 	return padEllipsisTail(jobName(job), name) + " " + line(job.Schedule, cron) + " " +
-		line(jobMostRecentTime(job, compact), last) + " " +
+		line(jobMostRecentTime(job), last) + " " +
 		line(jobMostRecentResult(job), result) + " " +
-		line(formatJobTime(job.NextScheduledRun, compact), next)
+		line(formatJobTime(job.NextScheduledRun), next)
 }
 
 func jobExecutionRow(execution render.JobExecution, width int) string {
-	timeWidth := 14
-	if width < 23 {
-		timeWidth = width
-	}
+	const timeWidth = 19
 	resultWidth := width - timeWidth - 1
 	if resultWidth < 1 {
 		resultWidth = 1
@@ -481,7 +488,7 @@ func jobExecutionRow(execution render.JobExecution, width int) string {
 	if strings.TrimSpace(when) == "" {
 		when = execution.CompletedAt
 	}
-	return line(formatJobTime(when, true), timeWidth) + " " + line(jobExecutionResult(execution), resultWidth)
+	return line(formatJobTime(when), timeWidth) + " " + line(jobExecutionResult(execution), resultWidth)
 }
 
 func jobLogDisplayLines(content string, width int) []string {
@@ -591,9 +598,12 @@ func jobPaneWidths(width int) (left, middle, right int) {
 		return width, 0, 0
 	}
 	left = usable * 52 / 100
-	middle = usable * 18 / 100
-	if middle < 26 {
-		middle = 26
+	if left < 76 {
+		left = 76
+	}
+	middle = usable * 19 / 100
+	if middle < 30 {
+		middle = 30
 	}
 	right = usable - left - middle
 	if right < 1 {
@@ -710,6 +720,9 @@ func (m *Model) jobsBody(width, rows int, colour bool) []string {
 				selected := index == m.JobSelected
 				focused := m.Focus == FocusJobList
 				leftCell = jobPaneCell(text, leftPaneWidth, selected, focused, colour)
+				if !selected {
+					leftCell = style(leftCell, jobExitTone(jobMostRecentExitCode(m.Jobs[index])), colour)
+				}
 			} else {
 				leftCell = line("", leftPaneWidth)
 			}
@@ -737,6 +750,9 @@ func (m *Model) jobsBody(width, rows int, colour bool) []string {
 				selected := index == m.JobExecutionSelected
 				focused := m.Focus == FocusJobExecutions
 				middleCell = jobPaneCell(text, middlePaneWidth, selected, focused, colour)
+				if !selected {
+					middleCell = style(middleCell, jobExitTone(executions[index].ExitCode), colour)
+				}
 			} else {
 				middleCell = line("", middlePaneWidth)
 			}
