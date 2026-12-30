@@ -20,7 +20,7 @@ func jobTestModel() *Model {
 	model := testModel()
 	model.Jobs = []render.ScheduledJob{
 		{
-			ID: "job-a", Index: 0, Schedule: "*/5 * * * *", Executable: "/usr/local/bin/backup.sh",
+			ID: "job-a", Index: 0, Name: "nightly backup", Schedule: "*/5 * * * *", Executable: "/usr/local/bin/backup.sh",
 			MostRecentRun: &render.JobExecution{
 				ID: "exec-a2", JobID: "job-a", StartedAt: "2027-01-01T10:05:00.000000Z", Running: true,
 			},
@@ -28,7 +28,7 @@ func jobTestModel() *Model {
 			MostRecentExitCode: jobTestInt(0),
 		},
 		{
-			ID: "job-b", Index: 1, Schedule: "0 3 * * *", Executable: "/usr/local/bin/cleanup.sh",
+			ID: "job-b", Index: 1, Name: "database cleanup", Schedule: "0 3 * * *", Executable: "/usr/local/bin/cleanup.sh",
 			MostRecentRun: &render.JobExecution{
 				ID: "exec-b1", JobID: "job-b", StartedAt: "2027-01-01T03:00:00.000000Z",
 				CompletedAt: "2027-01-01T03:00:02.000000Z", ExitCode: jobTestInt(3),
@@ -100,12 +100,12 @@ func TestJobsViewCtrlJOpensThreePanes(t *testing.T) {
 		t.Fatalf("column headings leaked below the pane row: %q", plain[HeaderBandRows])
 	}
 	left, middle, right := jobBodyPanes(t, model, false)
-	for _, want := range []string{"backup.sh", "*/5 * * * *", "2027-01-01 10:05:00", "running", "2027-01-01 10:10:00"} {
+	for _, want := range []string{"nightly backup", "*/5 * * * *", "2027-01-01 10:05:00", "running", "2027-01-01 10:10:00"} {
 		if !strings.Contains(left[0], want) {
 			t.Fatalf("job row 0 = %q, missing %q", left[0], want)
 		}
 	}
-	if !strings.Contains(left[1], "cleanup.sh") || !strings.Contains(left[1], "exit 3") {
+	if !strings.Contains(left[1], "database cleanup") || !strings.Contains(left[1], "exit 3") {
 		t.Fatalf("job row 1 = %q", left[1])
 	}
 	if !strings.Contains(middle[0], "2027-01-01 10:05:00") || !strings.Contains(middle[0], "running") {
@@ -138,7 +138,7 @@ func TestJobsViewNavigationSelectsExecutionsAndLogs(t *testing.T) {
 		t.Fatalf("job selection = %d, want 1", model.JobSelected)
 	}
 	left, middle, right := jobBodyPanes(t, model, false)
-	if !strings.Contains(left[0], "[cleanup.sh") {
+	if !strings.Contains(left[0], "[database cleanup") {
 		t.Fatalf("selected job row = %q", left[0])
 	}
 	if !strings.Contains(middle[0], "2027-01-01 03:00:00") || strings.Contains(strings.Join(middle, " "), "10:05:00") {
@@ -229,10 +229,10 @@ func TestJobsViewEmptyAndErrorStates(t *testing.T) {
 func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 	model := testModel()
 	model.Jobs = []render.ScheduledJob{
-		{ID: "job-ok", Index: 0, Schedule: "* * * * *", Executable: "/bin/ok",
+		{ID: "job-ok", Index: 0, Name: "ok job", Schedule: "* * * * *", Executable: "/bin/ok",
 			MostRecentRun:    &render.JobExecution{ID: "e-ok", JobID: "job-ok", StartedAt: "2027-01-01T10:00:00.000000Z", ExitCode: jobTestInt(0)},
 			NextScheduledRun: "2027-01-01T10:01:00.000000Z"},
-		{ID: "job-bad", Index: 1, Schedule: "* * * * *", Executable: "/bin/bad",
+		{ID: "job-bad", Index: 1, Name: "bad job", Schedule: "* * * * *", Executable: "/bin/bad",
 			MostRecentRun:    &render.JobExecution{ID: "e-bad", JobID: "job-bad", StartedAt: "2027-01-01T09:59:00.000000Z", ExitCode: jobTestInt(2)},
 			NextScheduledRun: "2027-01-01T10:01:00.000000Z"},
 	}
@@ -288,5 +288,25 @@ func TestJobsViewColoursRowsByExitCode(t *testing.T) {
 		if strings.Contains(row, "\x1b[") {
 			t.Fatalf("plain Jobs frame carries an escape: %q", row)
 		}
+	}
+}
+
+func TestJobsViewUsesConfiguredNameInsteadOfExecutable(t *testing.T) {
+	model := testModel()
+	model.Jobs = []render.ScheduledJob{
+		{ID: "job-1", Name: "api-check refill identity pool", Schedule: "*/10 * * * *",
+			Executable: "/home/operator/.local/lib/eland/jobs/api-check/abc/api-check"},
+		{ID: "job-2", Schedule: "* * * * *", Executable: "/usr/local/bin/fallback.sh"},
+	}
+	model.key("ctrl-j")
+	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if !strings.Contains(plain[HeaderBandRows], "api-check refill identity pool") {
+		t.Fatalf("job row = %q, want configured name", plain[HeaderBandRows])
+	}
+	if strings.Contains(plain[HeaderBandRows], "api-check/abc") {
+		t.Fatalf("job row = %q, leaked executable path", plain[HeaderBandRows])
+	}
+	if !strings.Contains(plain[HeaderBandRows+1], "fallback.sh") {
+		t.Fatalf("nameless job row = %q, want executable basename fallback", plain[HeaderBandRows+1])
 	}
 }

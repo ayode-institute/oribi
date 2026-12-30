@@ -27,6 +27,7 @@ type ScheduledJobsView struct {
 type ScheduledJob struct {
 	ID                 string        `json:"id"`
 	Index              int           `json:"index"`
+	Name               string        `json:"name"`
 	Schedule           string        `json:"schedule"`
 	Executable         string        `json:"executable"`
 	Arguments          []string      `json:"arguments"`
