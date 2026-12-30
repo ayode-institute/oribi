@@ -101,7 +101,7 @@ files directly and verifies nothing locally (use "eland verify").
 Usage:
   oribi live    --eland URL [--mode console|tui] [--json]
                                                        what is running now
-                                                       tui: [--interval 15s] [--no-color] [--eland URL] [--config PATH]
+                                                       tui: [--interval 5s] [--no-color] [--eland URL] [--config PATH]
   oribi show    --eland URL --issue OWNER/REPO#N [--json]
                                                        one issue's leaf view
   oribi check   --eland URL --issue OWNER/REPO#N      the liveness decision
@@ -158,6 +158,7 @@ type viewState struct {
 	questions []render.Question
 	instances map[string]render.Instance
 	lastRows  []tui.Row
+	readAt    time.Time
 }
 
 func (s *viewState) update(payload elandview.LivePayload) {
@@ -169,6 +170,9 @@ func (s *viewState) update(payload elandview.LivePayload) {
 	s.rows = payload.Rows
 	s.questions = payload.Questions
 	s.lastRows = payload.Rows
+	if parsed, err := time.Parse(time.RFC3339Nano, payload.Document.ReadAt); err == nil {
+		s.readAt = parsed.UTC()
+	}
 	s.instances = map[string]render.Instance{}
 	for _, instance := range payload.Document.Instances {
 		s.instances[instance.Key] = instance
@@ -197,16 +201,13 @@ func attachDependencies(payload *elandview.LivePayload) {
 }
 
 func instanceDependency(instance render.Instance) *tui.DependencyWait {
+	// Eland's canonical current workflow is the only authority for a dependency
+	// wait. Queue and attempt records are already resolved into it; reading them
+	// again here would recreate the precedence bug the canonical model removes.
 	if instance.Workflow != nil && instance.Workflow.Suspension != nil &&
 		instance.Workflow.Suspension.Reason == records.ReasonDependency &&
 		instance.Workflow.Suspension.Dependency != nil {
 		dependency := instance.Workflow.Suspension.Dependency
-		return &tui.DependencyWait{DependsOn: dependency.DependsOn, WakeWhen: dependency.WakeWhen}
-	}
-	if instance.Queue != nil && instance.Queue.Suspension != nil &&
-		instance.Queue.Suspension.Reason == records.ReasonDependency &&
-		instance.Queue.Suspension.Dependency != nil {
-		dependency := instance.Queue.Suspension.Dependency
 		return &tui.DependencyWait{DependsOn: dependency.DependsOn, WakeWhen: dependency.WakeWhen}
 	}
 	return nil
@@ -334,12 +335,18 @@ func (s *viewState) previousRows() []tui.Row {
 	return append([]tui.Row(nil), s.lastRows...)
 }
 
+func (s *viewState) previousReadAt() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.readAt
+}
+
 func liveCommand(args []string) error {
 	flags := flag.NewFlagSet("live", flag.ExitOnError)
 	endpoint := elandFlag(flags)
 	jsonFlag := flags.Bool("json", false, "print a JSON document")
 	mode := flags.String("mode", "console", "output mode: console or tui")
-	interval := flags.Duration("interval", 15*time.Second, "tui: Eland poll interval")
+	interval := flags.Duration("interval", 5*time.Second, "tui: Eland poll interval")
 	noColour := flags.Bool("no-color", false, "tui: disable terminal colour")
 	printFrame := flags.Bool("print-frame", false, "tui: print one frame at 160x30 and exit")
 	configPath := flags.String("config", "", "tui: Oribi configuration file (default: $XDG_CONFIG_HOME/oribi/config.json)")
@@ -420,7 +427,10 @@ func printOneFrame(client *elandview.Client, noColour bool, filesystemPaths []st
 		model.Err = "eland unavailable: " + err.Error()
 	} else {
 		state.update(payload)
-		model.Rows, model.ReadAt = payload.Rows, time.Now().UTC()
+		model.Rows, model.ReadAt = payload.Rows, state.previousReadAt()
+		if model.ReadAt.IsZero() {
+			model.ReadAt = time.Now().UTC()
+		}
 		model.Questions = payload.Questions
 		if len(payload.Rows) > 0 {
 			key := payload.Rows[0].Key
@@ -514,12 +524,15 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool, fil
 		return client.RemoveTerminalLink(ctx, link, key)
 	}
 	refresh := func() ([]tui.Row, time.Time, string) {
-		readAt := time.Now().UTC()
 		payload, err := client.Live(ctx)
 		if err != nil {
-			return state.previousRows(), readAt, "eland unavailable: " + err.Error()
+			return state.previousRows(), state.previousReadAt(), "eland unavailable: " + err.Error()
 		}
 		state.update(payload)
+		readAt := state.previousReadAt()
+		if readAt.IsZero() {
+			readAt = time.Now().UTC()
+		}
 		return payload.Rows, readAt, ""
 	}
 	details := func(ctx context.Context, key string) tui.Record {
