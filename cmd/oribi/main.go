@@ -561,6 +561,29 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool, fil
 	models := func() ([]tui.ModelUsage, error) {
 		return client.Models(ctx)
 	}
+	model.JobsFetch = func() (render.ScheduledJobsView, error) {
+		view, err := client.ScheduledJobs(ctx, "", 200, 0)
+		if err != nil {
+			return view, err
+		}
+		all := view
+		for view.HasMore && len(all.Executions) < 2000 {
+			next, nextErr := client.ScheduledJobs(ctx, "", 200, view.Offset+view.Limit)
+			if nextErr != nil {
+				return all, nextErr
+			}
+			if len(next.Executions) == 0 {
+				break
+			}
+			all.Executions = append(all.Executions, next.Executions...)
+			all.Total, all.HasMore, all.Offset, all.Limit = next.Total, next.HasMore, next.Offset, next.Limit
+			view = next
+		}
+		return all, nil
+	}
+	model.JobLogsFetch = func(ctx context.Context, jobID, executionID string) (render.JobExecutionLogs, error) {
+		return client.ScheduledJobLogs(ctx, jobID, executionID)
+	}
 	return tui.Run(model, refresh, details, logs, stats, journal, questions, questionHistory, models, interval, noColour)
 }
 
