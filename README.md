@@ -979,9 +979,12 @@ one per line in the same order as the horizontal `PROGRESS` cells, each step's
 execution count and owning-agent name — for example `1x Triage`,
 `6x Planning`, `4x Plan Reviewer` — including steps that have executed `0`
 times. The owning-agent name drops its `agent-` prefix and title-cases its
-hyphen-separated words, keeping short acronyms such as `PR` and `RCA` upper. A
-row without a readable route progress chart shows no key. When the selected
-issue carries a title, that title is shown in bold above the `PROGRESS ANALYSIS`
+hyphen-separated words, keeping short acronyms such as `PR` and `RCA` upper. In
+colour, each entry's count and `x` are highlighted on the same status background
+used for that cell in the horizontal `PROGRESS` chart, while the step name stays
+plain. A row without a readable route progress chart shows no key. When the
+selected issue carries a title, that title is shown in bold above the
+`PROGRESS ANALYSIS`
 heading; a recorded description follows it when present, wrapped to the pane. The
 description excerpt stops at the first five lines or the first 256 characters,
 whichever comes first, and ends with an ellipsis when truncated. Nothing is
