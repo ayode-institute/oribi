@@ -27,17 +27,23 @@ func serverLimitsTestView() render.ServerLimitsView {
 			},
 			MinAvailableMemory: "12G",
 		},
-		Step: render.ServerLimitsStep{
-			Cgroup: render.ServerLimitsCgroup{
-				MemoryHigh: "5G", MemoryMax: "7G", MemorySwapMax: "1G",
-				CPUQuotaPercent: 400, TasksMax: 512,
-			},
-			Builder: render.ServerLimitsCgroup{
+		WorkloadCGroups: []render.ServerLimitsWorkloadCGroup{
+			{Name: "builder", ServerLimitsCgroup: render.ServerLimitsCgroup{
 				MemoryHigh: "8G", MemoryMax: "12G", MemorySwapMax: "2G",
 				CPUQuotaPercent: 400, TasksMax: 512,
+			}},
+			{Name: "default", ServerLimitsCgroup: render.ServerLimitsCgroup{
+				MemoryHigh: "5G", MemoryMax: "7G", MemorySwapMax: "1G",
+				CPUQuotaPercent: 400, TasksMax: 512,
+			}},
+		},
+		Concurrency: render.ServerLimitsConcurrency{
+			MaxActiveRoutes: 8,
+			LimitGroups: []render.ServerLimitsConcurrencyLimitGroup{
+				{Name: "compute", MaxActive: 4},
+				{Name: "standard", MaxActive: 8},
 			},
 		},
-		Concurrency:     render.ServerLimitsConcurrency{MaxActiveRoutes: 8, MaxHeavySteps: 4},
 		HostSlice:       "eland.slice",
 		HostScopeActive: true,
 	}
@@ -85,12 +91,12 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 	if !strings.Contains(model.hintBar(), "system · limits · enabled") {
 		t.Fatalf("loaded hint = %q", model.hintBar())
 	}
-	for _, row := range systemFrame(model, 160, 30, false) {
+	for _, row := range systemFrame(model, 160, 40, false) {
 		if strings.Contains(row, "\x1b[") {
 			t.Fatalf("plain System frame carries an escape: %q", row)
 		}
 	}
-	plain = systemFrame(model, 160, 30, false)
+	plain = systemFrame(model, 160, 40, false)
 	body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
 	for _, want := range []string{
 		"Server limits   enabled",
@@ -101,37 +107,41 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 		"CGROUP LIMITS",
 		"CONCURRENCY",
 		"Active route cap    8 active routes",
-		"Heavy step cap      4 heavy steps",
+		"CONCURRENCY LIMIT GROUPS",
+		"GROUP            MAX ACTIVE",
+		"compute          4",
+		"standard         8",
 		"Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.",
 		"CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.",
-		"Building, deploying, implementing and fixing states count as heavy steps.",
+		"Cgroup profiles are selected by each machine state's workloadCGroup declaration.",
+		"Concurrency limit groups count active launches by each state's concurrencyLimitGroup declaration.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("System body missing %q:\n%s", want, body)
 		}
 	}
 
-	var headerRow, hostRow, normalRow, builderRow string
+	var headerRow, hostRow, builderRow, defaultRow string
 	for _, row := range strings.Split(body, "\n") {
 		trimmed := strings.TrimRight(row, " ")
 		switch {
-		case strings.HasPrefix(trimmed, "SCOPE"):
+		case strings.HasPrefix(trimmed, "PROFILE"):
 			headerRow = trimmed
 		case strings.HasPrefix(trimmed, "host slice"):
 			hostRow = trimmed
-		case strings.HasPrefix(trimmed, "step (normal)"):
-			normalRow = trimmed
-		case strings.HasPrefix(trimmed, "step (builder)"):
+		case strings.HasPrefix(trimmed, "builder"):
 			builderRow = trimmed
+		case strings.HasPrefix(trimmed, "default"):
+			defaultRow = trimmed
 		}
 	}
-	for _, want := range []string{"SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"} {
+	for _, want := range []string{"PROFILE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"} {
 		if !strings.Contains(headerRow, want) {
 			t.Fatalf("cgroup header row = %q, missing %q", headerRow, want)
 		}
 	}
-	if displayWidth(headerRow) > 79 {
-		t.Fatalf("cgroup header row is %d wide, want compact <= 79: %q", displayWidth(headerRow), headerRow)
+	if displayWidth(headerRow) > 81 {
+		t.Fatalf("cgroup header row is %d wide, want compact <= 81: %q", displayWidth(headerRow), headerRow)
 	}
 	for _, tc := range []struct {
 		name string
@@ -139,16 +149,16 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 		want []string
 	}{
 		{"host", hostRow, []string{"host slice", "40G", "48G", "8G"}},
-		{"normal step", normalRow, []string{"step (normal)", "5G", "7G", "1G", "400% (4 cores)", "512"}},
-		{"builder step", builderRow, []string{"step (builder)", "8G", "12G", "2G", "400% (4 cores)", "512"}},
+		{"builder", builderRow, []string{"builder", "8G", "12G", "2G", "400% (4 cores)", "512"}},
+		{"default", defaultRow, []string{"default", "5G", "7G", "1G", "400% (4 cores)", "512"}},
 	} {
 		for _, want := range tc.want {
 			if !strings.Contains(tc.row, want) {
 				t.Fatalf("%s row = %q, missing %q", tc.name, tc.row, want)
 			}
 		}
-		if index := strings.Index(tc.row, "40G"); tc.name == "host" && (index < 0 || index > 20) {
-			t.Fatalf("host value column pushed off to index %d: %q", index, tc.row)
+		if index := strings.Index(tc.row, tc.want[1]); index > 20 {
+			t.Fatalf("%s value column pushed off to index %d: %q", tc.name, index, tc.row)
 		}
 	}
 
@@ -174,8 +184,8 @@ func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
 	model := testModel()
 	model.key("ctrl-s")
 	model.applySystem(serverLimitsTestView(), "")
-	if systemTableMinWidth != 79 {
-		t.Fatalf("table minimum width = %d, want 79", systemTableMinWidth)
+	if systemTableMinWidth != 81 {
+		t.Fatalf("table minimum width = %d, want 81", systemTableMinWidth)
 	}
 	lines := model.systemLines(systemTableMinWidth-1, false)
 	joined := strings.Join(lines, "\n")
@@ -186,22 +196,22 @@ func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
 		"  Swap max      8G",
 		"  CPU quota     -",
 		"  Tasks         -",
-		"step (normal)",
+		"builder",
+		"  Memory high  8G",
+		"  Memory max   12G",
+		"  Swap max      2G",
+		"default",
 		"  Memory high  5G",
 		"  Memory max   7G",
 		"  Swap max      1G",
 		"  CPU quota     400% (4 cores)",
 		"  Tasks         512",
-		"step (builder)",
-		"  Memory high  8G",
-		"  Memory max   12G",
-		"  Swap max      2G",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("stacked narrow body missing %q:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "SCOPE") || strings.Contains(joined, "MEMORY HIGH") {
+	if strings.Contains(joined, "PROFILE") || strings.Contains(joined, "MEMORY HIGH") {
 		t.Fatalf("stacked narrow body rendered table headers:\n%s", joined)
 	}
 }
@@ -260,20 +270,20 @@ func TestSystemViewDisabledAndAbsentConfigs(t *testing.T) {
 		model.key("ctrl-s")
 		view := serverLimitsTestView()
 		view.Concurrency = render.ServerLimitsConcurrency{}
-		view.Step.Builder = render.ServerLimitsCgroup{}
+		view.WorkloadCGroups = []render.ServerLimitsWorkloadCGroup{{Name: "builder"}}
 		model.applySystem(view, "")
 		plain := systemFrame(model, 160, 30, false)
 		body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
 		for _, want := range []string{
 			"Active route cap    not set",
-			"Heavy step cap      not set",
+			"No concurrency limit groups configured.",
 		} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("unset concurrency missing %q:\n%s", want, body)
 			}
 		}
 		for _, line := range strings.Split(body, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "step (builder)") {
+			if strings.HasPrefix(strings.TrimSpace(line), "builder") {
 				if !strings.Contains(line, "-") || strings.Contains(line, "0%") || strings.Contains(line, " 0 ") {
 					t.Fatalf("builder row renders unset values as numbers: %q", line)
 				}

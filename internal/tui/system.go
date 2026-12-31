@@ -8,6 +8,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -144,22 +145,22 @@ func systemTasks(value int) string {
 	return strconv.Itoa(value)
 }
 
-// The cgroup table keeps fixed compact columns. Stretching scope to consume
-// the spare width pushed every value column out of view.
+// The cgroup table keeps fixed compact columns. Stretching the first column to
+// consume the spare width pushed every value column out of view.
 const (
-	systemTableScopeWidth = 14
-	systemTableHighWidth  = 12
-	systemTableMaxWidth   = 12
-	systemTableSwapWidth  = 12
-	systemTableCPUWidth   = 16
-	systemTableTasksWidth = 8
-	systemTableMinWidth   = systemTableScopeWidth + systemTableHighWidth +
+	systemTableProfileWidth = 16
+	systemTableHighWidth    = 12
+	systemTableMaxWidth     = 12
+	systemTableSwapWidth    = 12
+	systemTableCPUWidth     = 16
+	systemTableTasksWidth   = 8
+	systemTableMinWidth     = systemTableProfileWidth + systemTableHighWidth +
 		systemTableMaxWidth + systemTableSwapWidth + systemTableCPUWidth +
 		systemTableTasksWidth + 5
 )
 
-func systemTableColumns(scope, high, max, swapMax, cpu, tasks string) string {
-	return line(scope, systemTableScopeWidth) + " " +
+func systemTableColumns(profile, high, max, swapMax, cpu, tasks string) string {
+	return line(profile, systemTableProfileWidth) + " " +
 		line(high, systemTableHighWidth) + " " +
 		line(max, systemTableMaxWidth) + " " +
 		line(swapMax, systemTableSwapWidth) + " " +
@@ -182,6 +183,30 @@ func systemCapLine(label string, value int, noun string) string {
 	return fmt.Sprintf("%s%d %s", label, value, noun)
 }
 
+func sortedWorkloadCGroups(groups []render.ServerLimitsWorkloadCGroup) []render.ServerLimitsWorkloadCGroup {
+	ordered := append([]render.ServerLimitsWorkloadCGroup(nil), groups...)
+	sort.SliceStable(ordered, func(left, right int) bool { return ordered[left].Name < ordered[right].Name })
+	return ordered
+}
+
+func sortedLimitGroups(groups []render.ServerLimitsConcurrencyLimitGroup) []render.ServerLimitsConcurrencyLimitGroup {
+	ordered := append([]render.ServerLimitsConcurrencyLimitGroup(nil), groups...)
+	sort.SliceStable(ordered, func(left, right int) bool { return ordered[left].Name < ordered[right].Name })
+	return ordered
+}
+
+func systemLimitGroupColumns(group, maxActive string) string {
+	return line(group, 16) + " " + line(maxActive, 10)
+}
+
+func systemLimitGroupRow(group string, maxActive int) string {
+	value := "-"
+	if maxActive > 0 {
+		value = strconv.Itoa(maxActive)
+	}
+	return systemLimitGroupColumns(group, value)
+}
+
 // systemTitleBar renders the System pane title.
 func systemTitleBar(width int) string {
 	return line(" SYSTEM · SERVER LIMITS", width)
@@ -195,7 +220,11 @@ func (m *Model) systemLines(width int, colour bool) []string {
 	add := func(lines *[]string, text string) {
 		*lines = append(*lines, line(text, width))
 	}
-	lines := make([]string, 0, 24)
+	heading := func(lines *[]string, text string) {
+		add(lines, text)
+		(*lines)[len(*lines)-1] = style((*lines)[len(*lines)-1], boldStyle, colour)
+	}
+	lines := make([]string, 0, 32)
 	if !m.SystemLoaded {
 		message := "server limits not read"
 		if m.SystemPending {
@@ -256,14 +285,14 @@ func (m *Model) systemLines(width int, colour bool) []string {
 		return lines
 	}
 
+	workloads := sortedWorkloadCGroups(limits.WorkloadCGroups)
 	add(&lines, "")
-	add(&lines, "CGROUP LIMITS")
-	lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
+	heading(&lines, "CGROUP LIMITS")
 	if width < systemTableMinWidth {
-		// Too narrow for one-line rows: show each scope's limits stacked so no
+		// Too narrow for one-line rows: show each profile's limits stacked so no
 		// value is pushed out of view.
-		appendStacked := func(scope string, cgroup render.ServerLimitsCgroup) {
-			add(&lines, scope)
+		appendStacked := func(profile string, cgroup render.ServerLimitsCgroup) {
+			add(&lines, profile)
 			h, mx, sw, c, t := systemCgroupCells(cgroup)
 			add(&lines, "  Memory high  "+h)
 			add(&lines, "  Memory max   "+mx)
@@ -272,30 +301,46 @@ func (m *Model) systemLines(width int, colour bool) []string {
 			add(&lines, "  Tasks         "+t)
 		}
 		appendStacked("host slice", limits.Host.Cgroup)
-		appendStacked("step (normal)", limits.Step.Cgroup)
-		appendStacked("step (builder)", limits.Step.Builder)
+		for _, profile := range workloads {
+			appendStacked(profile.Name, profile.ServerLimitsCgroup)
+		}
 	} else {
-		add(&lines, systemTableColumns("SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"))
+		add(&lines, systemTableColumns("PROFILE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"))
 		lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
-		appendRow := func(scope string, cgroup render.ServerLimitsCgroup) {
+		appendRow := func(profile string, cgroup render.ServerLimitsCgroup) {
 			h, mx, sw, c, t := systemCgroupCells(cgroup)
-			add(&lines, systemTableColumns(scope, h, mx, sw, c, t))
+			add(&lines, systemTableColumns(profile, h, mx, sw, c, t))
 		}
 		appendRow("host slice", limits.Host.Cgroup)
-		appendRow("step (normal)", limits.Step.Cgroup)
-		appendRow("step (builder)", limits.Step.Builder)
+		for _, profile := range workloads {
+			appendRow(profile.Name, profile.ServerLimitsCgroup)
+		}
+	}
+	if len(workloads) == 0 {
+		add(&lines, "No workload cgroup profiles configured.")
 	}
 	add(&lines, "")
 	add(&lines, "Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.")
 	add(&lines, "CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.")
 
 	add(&lines, "")
-	add(&lines, "CONCURRENCY")
-	lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
+	heading(&lines, "CONCURRENCY")
 	add(&lines, systemCapLine("Active route cap    ", limits.Concurrency.MaxActiveRoutes, "active routes"))
-	add(&lines, systemCapLine("Heavy step cap      ", limits.Concurrency.MaxHeavySteps, "heavy steps"))
 	add(&lines, "")
-	add(&lines, "Building, deploying, implementing and fixing states count as heavy steps.")
+	limitGroups := sortedLimitGroups(limits.Concurrency.LimitGroups)
+	if len(limitGroups) == 0 {
+		add(&lines, "No concurrency limit groups configured.")
+	} else {
+		heading(&lines, "CONCURRENCY LIMIT GROUPS")
+		add(&lines, systemLimitGroupColumns("GROUP", "MAX ACTIVE"))
+		lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
+		for _, group := range limitGroups {
+			add(&lines, systemLimitGroupRow(group.Name, group.MaxActive))
+		}
+	}
+	add(&lines, "")
+	add(&lines, "Cgroup profiles are selected by each machine state's workloadCGroup declaration.")
+	add(&lines, "Concurrency limit groups count active launches by each state's concurrencyLimitGroup declaration.")
 	return lines
 }
 
