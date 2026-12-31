@@ -87,16 +87,49 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 				"messages": map[string]any{"type": "array"},
 			},
 		}
+		serverLimitCgroupProperties := map[string]any{
+			"memoryHigh": map[string]any{"type": "string"}, "memoryMax": map[string]any{"type": "string"},
+			"memorySwapMax": map[string]any{"type": "string"}, "cpuQuotaPercent": map[string]any{"type": "number"},
+			"tasksMax": map[string]any{"type": "number"},
+		}
+		serverLimitWorkloadProperties := map[string]any{"name": map[string]any{"type": "string"}}
+		for name, property := range serverLimitCgroupProperties {
+			serverLimitWorkloadProperties[name] = property
+		}
 		serverLimitsSchema := map[string]any{
 			"$schema":  "https://json-schema.org/draft/2020-12/schema",
 			"type":     "object",
-			"required": []any{"present", "enabled", "configPath", "version", "host", "step", "concurrency", "hostSlice", "hostScopeActive"},
+			"required": []any{"present", "enabled", "configPath", "version", "host", "workloadCGroups", "concurrency", "hostSlice", "hostScopeActive"},
 			"properties": map[string]any{
 				"present": map[string]any{"type": "boolean"}, "enabled": map[string]any{"type": "boolean"},
 				"configPath": map[string]any{"type": "string"}, "version": map[string]any{"type": "number"},
-				"host": map[string]any{"type": "object"}, "step": map[string]any{"type": "object"},
-				"concurrency": map[string]any{"type": "object"},
-				"hostSlice":   map[string]any{"type": "string"}, "hostScopeActive": map[string]any{"type": "boolean"},
+				"host": map[string]any{"type": "object"},
+				"workloadCGroups": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type":       "object",
+						"required":   []any{"name", "memoryHigh", "memoryMax", "memorySwapMax", "cpuQuotaPercent", "tasksMax"},
+						"properties": serverLimitWorkloadProperties,
+					},
+				},
+				"concurrency": map[string]any{
+					"type":     "object",
+					"required": []any{"maxActiveRoutes", "limitGroups"},
+					"properties": map[string]any{
+						"maxActiveRoutes": map[string]any{"type": "number"},
+						"limitGroups": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []any{"name", "maxActive"},
+								"properties": map[string]any{
+									"name": map[string]any{"type": "string"}, "maxActive": map[string]any{"type": "number"},
+								},
+							},
+						},
+					},
+				},
+				"hostSlice": map[string]any{"type": "string"}, "hostScopeActive": map[string]any{"type": "boolean"},
 			},
 		}
 		var structured any
@@ -152,11 +185,17 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 					"cgroup":             map[string]any{"memoryHigh": "40G", "memoryMax": "48G", "memorySwapMax": "8G", "cpuQuotaPercent": float64(0), "tasksMax": float64(0)},
 					"minAvailableMemory": "12G",
 				},
-				"step": map[string]any{
-					"cgroup":  map[string]any{"memoryHigh": "5G", "memoryMax": "7G", "memorySwapMax": "1G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
-					"builder": map[string]any{"memoryHigh": "8G", "memoryMax": "12G", "memorySwapMax": "2G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
+				"workloadCGroups": []any{
+					map[string]any{"name": "builder", "memoryHigh": "8G", "memoryMax": "12G", "memorySwapMax": "2G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
+					map[string]any{"name": "default", "memoryHigh": "5G", "memoryMax": "7G", "memorySwapMax": "1G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
 				},
-				"concurrency":     map[string]any{"maxActiveRoutes": float64(8), "maxHeavySteps": float64(4)},
+				"concurrency": map[string]any{
+					"maxActiveRoutes": float64(8),
+					"limitGroups": []any{
+						map[string]any{"name": "compute", "maxActive": float64(4)},
+						map[string]any{"name": "standard", "maxActive": float64(8)},
+					},
+				},
 				"hostSlice":       "eland.slice",
 				"hostScopeActive": true,
 			}
@@ -284,9 +323,13 @@ func TestClientServerLimitsValidatesResponse(t *testing.T) {
 		limits.ConfigPath != "/home/operator/.config/server-limits.json" ||
 		limits.Host.Cgroup.MemoryHigh != "40G" || limits.Host.Cgroup.MemoryMax != "48G" ||
 		limits.Host.Cgroup.MemorySwapMax != "8G" || limits.Host.MinAvailableMemory != "12G" ||
-		limits.Step.Cgroup.MemoryHigh != "5G" || limits.Step.Cgroup.CPUQuotaPercent != 400 ||
-		limits.Step.Builder.MemoryMax != "12G" || limits.Concurrency.MaxActiveRoutes != 8 ||
-		limits.Concurrency.MaxHeavySteps != 4 || limits.HostSlice != "eland.slice" || !limits.HostScopeActive {
+		len(limits.WorkloadCGroups) != 2 ||
+		limits.WorkloadCGroups[0].Name != "builder" || limits.WorkloadCGroups[0].MemoryMax != "12G" ||
+		limits.WorkloadCGroups[1].Name != "default" || limits.WorkloadCGroups[1].CPUQuotaPercent != 400 ||
+		limits.Concurrency.MaxActiveRoutes != 8 || len(limits.Concurrency.LimitGroups) != 2 ||
+		limits.Concurrency.LimitGroups[0].Name != "compute" || limits.Concurrency.LimitGroups[0].MaxActive != 4 ||
+		limits.Concurrency.LimitGroups[1].Name != "standard" || limits.Concurrency.LimitGroups[1].MaxActive != 8 ||
+		limits.HostSlice != "eland.slice" || !limits.HostScopeActive {
 		t.Fatalf("limits = %+v", limits)
 	}
 }

@@ -22,27 +22,35 @@ type ServerLimitsHost struct {
 	MinAvailableMemory string             `json:"minAvailableMemory"`
 }
 
-// ServerLimitsStep holds the ordinary and builder step cgroup limits.
-type ServerLimitsStep struct {
-	Cgroup  ServerLimitsCgroup `json:"cgroup"`
-	Builder ServerLimitsCgroup `json:"builder"`
+// ServerLimitsWorkloadCGroup is one named cgroup profile declared in the
+// server-limits configuration.
+type ServerLimitsWorkloadCGroup struct {
+	Name string `json:"name"`
+	ServerLimitsCgroup
 }
 
-// ServerLimitsConcurrency holds the active-route and heavy-step caps.
+// ServerLimitsConcurrencyLimitGroup is one named concurrency cap declared in
+// the server-limits configuration.
+type ServerLimitsConcurrencyLimitGroup struct {
+	Name      string `json:"name"`
+	MaxActive int    `json:"maxActive"`
+}
+
+// ServerLimitsConcurrency holds the active-route cap and named limit groups.
 type ServerLimitsConcurrency struct {
-	MaxActiveRoutes int `json:"maxActiveRoutes"`
-	MaxHeavySteps   int `json:"maxHeavySteps"`
+	MaxActiveRoutes int                                 `json:"maxActiveRoutes"`
+	LimitGroups     []ServerLimitsConcurrencyLimitGroup `json:"limitGroups"`
 }
 
 // ServerLimitsView is Eland's get_server_limits structuredContent.
 type ServerLimitsView struct {
-	Present         bool                    `json:"present"`
-	Enabled         bool                    `json:"enabled"`
-	ConfigPath      string                  `json:"configPath"`
-	Version         int                     `json:"version"`
-	Host            ServerLimitsHost        `json:"host"`
-	Step            ServerLimitsStep        `json:"step"`
-	Concurrency     ServerLimitsConcurrency `json:"concurrency"`
-	HostSlice       string                  `json:"hostSlice"`
-	HostScopeActive bool                    `json:"hostScopeActive"`
+	Present         bool                         `json:"present"`
+	Enabled         bool                         `json:"enabled"`
+	ConfigPath      string                       `json:"configPath"`
+	Version         int                          `json:"version"`
+	Host            ServerLimitsHost             `json:"host"`
+	WorkloadCGroups []ServerLimitsWorkloadCGroup `json:"workloadCGroups"`
+	Concurrency     ServerLimitsConcurrency      `json:"concurrency"`
+	HostSlice       string                       `json:"hostSlice"`
+	HostScopeActive bool                         `json:"hostScopeActive"`
 }

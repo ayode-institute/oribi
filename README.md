@@ -893,11 +893,15 @@ enabled, disabled (a configuration file exists but configures no limits), or
 not configured (the limits file was not found), followed by the config path,
 version, host slice state (`active`, `inactive`, or `none` when no host memory
 limits are configured) and the free-memory reserve required before new launches.
-A `CGROUP LIMITS` table shows the host slice, ordinary step and builder step
-profiles with columns for memory high, memory max, swap max, CPU quota (a
-multiple of 100 is shown as both percent and whole cores) and tasks; unset
-values read `-` and unset concurrency caps read `not set` rather than zero. A
-`CONCURRENCY` section states the active-route and heavy-step caps. `Tab` and
+A `CGROUP LIMITS` table shows the host slice and every declared
+`workloadCGroups` profile with columns for memory high, memory max, swap max,
+CPU quota (a multiple of 100 is shown as both percent and whole cores) and
+tasks; unset values read `-` and unset concurrency caps read `not set` rather
+than zero. A `CONCURRENCY` section states the global active-route cap and a
+`CONCURRENCY LIMIT GROUPS` table lists every configured group and its maximum
+active launches. The view explains that cgroup profiles are selected by each
+machine state's `workloadCGroup` declaration and concurrency limit groups count
+active launches by each state's `concurrencyLimitGroup` declaration. `Tab` and
 `Shift-Tab` move the cursor between the tab layer and the System pane,
 `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the pane, `Esc` returns to
 Workflows, and `R` refreshes. A failed refresh keeps the last successful limits
