@@ -219,6 +219,7 @@ func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
 func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 	hostCPU := 25.0
 	defaultCPU := 200.0
+	defaultCPUPeak := 300.0
 	builderCPU := 0.0
 	const gib = uint64(1024 * 1024 * 1024)
 	view := serverLimitsTestView()
@@ -227,7 +228,9 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 		ReadAt:    "2026-12-31T20:22:45Z",
 		Host: render.ServerLimitsCgroupUsage{
 			MemoryCurrentBytes:     24 * gib,
+			MemoryPeakBytes:        30 * gib,
 			MemorySwapCurrentBytes: 7 * gib,
+			MemorySwapPeakBytes:    7*gib + gib/2,
 			CPUUsagePercent:        &hostCPU,
 			TasksCurrent:           800,
 			CgroupCount:            1,
@@ -235,9 +238,13 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 		WorkloadCGroups: []render.ServerLimitsWorkloadCGroupUsage{
 			{Name: "default", ServerLimitsCgroupUsage: render.ServerLimitsCgroupUsage{
 				MemoryCurrentBytes:     7 * gib,
+				MemoryPeakBytes:        10*gib + gib/2,
 				MemorySwapCurrentBytes: 1 * gib,
+				MemorySwapPeakBytes:    3 * gib / 2,
 				CPUUsagePercent:        &defaultCPU,
+				CPUUsagePercentPeak:    &defaultCPUPeak,
 				TasksCurrent:           256,
+				TasksPeak:              512,
 				CgroupCount:            2,
 			}},
 			{Name: "builder", ServerLimitsCgroupUsage: render.ServerLimitsCgroupUsage{
@@ -291,6 +298,36 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 		}
 	}
 
+	// Bars with a positive observed highpoint carry the H marker at that point.
+	for _, want := range []struct {
+		label   string
+		counter string
+	}{
+		{"  Memory", "24G / 48G"},
+		{"  Swap", "7G / 8G"},
+		{"  Memory", "7G / 14G"},
+		{"  Swap", "1G / 2G"},
+		{"  CPU", "200.0% / 800%"},
+		{"  Tasks", "256 / 1024"},
+	} {
+		found := false
+		for _, row := range strings.Split(plain, "\n") {
+			if strings.Contains(row, want.label+" ") && strings.Contains(row, want.counter) &&
+				strings.Contains(row, "H") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("bar %+v lacks observed highpoint H:\n%s", want, plain)
+		}
+	}
+	for _, row := range strings.Split(plain, "\n") {
+		if strings.Contains(row, "0B / 12G") && strings.Contains(row, "H") {
+			t.Fatalf("zero bar should not mark a highpoint: %q", row)
+		}
+	}
+
 	coloured := strings.Join(systemFrame(model, 160, 60, true)[HeaderBandRows:], "\n")
 	var hostMemoryRow, hostSwapRow string
 	for _, row := range strings.Split(coloured, "\n") {
@@ -302,11 +339,11 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 			hostSwapRow = row
 		}
 	}
-	if !strings.Contains(hostMemoryRow, greenStyle) {
-		t.Fatalf("50%% memory usage = %q, want green gauge", hostMemoryRow)
+	if !strings.Contains(hostMemoryRow, greenStyle) || !strings.Contains(hostMemoryRow, "H") {
+		t.Fatalf("50%% memory usage = %q, want green gauge with H", hostMemoryRow)
 	}
-	if !strings.Contains(hostSwapRow, yellowStyle) {
-		t.Fatalf("87.5%% swap usage = %q, want yellow gauge", hostSwapRow)
+	if !strings.Contains(hostSwapRow, yellowStyle) || !strings.Contains(hostSwapRow, "H") {
+		t.Fatalf("87.5%% swap usage = %q, want yellow gauge with H", hostSwapRow)
 	}
 
 	unavailable := serverLimitsTestView()
@@ -315,6 +352,25 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 	body := strings.Join(systemFrame(model, 160, 50, false)[HeaderBandRows:], "\n")
 	if !strings.Contains(body, "Cgroup usage unavailable: eland is not running inside eland.slice") {
 		t.Fatalf("unavailable usage missing reason:\n%s", body)
+	}
+}
+
+func TestSystemUsageGaugeMarksHighpointWithH(t *testing.T) {
+	percentage := 50.0
+	highpoint := 75.0
+	lineText := systemUsageGauge("  Memory", "1G / 2G", &percentage, &highpoint, "", 60)
+	open := strings.Index(lineText, "[")
+	if open < 0 || !strings.HasSuffix(lineText, "]") {
+		t.Fatalf("gauge = %q, want bracketed bar", lineText)
+	}
+	inner := []rune(lineText[open+1 : len(lineText)-1])
+	bar := inner[gaugeValueWidth:]
+	want := tickPosition(highpoint, len(bar))
+	if bar[want] != 'H' {
+		t.Fatalf("bar = %q, want H at cell %d: %q", string(bar), want, lineText)
+	}
+	if strings.Count(string(bar), "H") != 1 {
+		t.Fatalf("bar = %q, want exactly one H: %q", string(bar), lineText)
 	}
 }
 

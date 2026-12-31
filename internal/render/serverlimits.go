@@ -46,10 +46,14 @@ type ServerLimitsConcurrency struct {
 // of the cgroups assigned to a workload profile.
 type ServerLimitsCgroupUsage struct {
 	MemoryCurrentBytes     uint64   `json:"memoryCurrentBytes"`
+	MemoryPeakBytes        uint64   `json:"memoryPeakBytes"`
 	MemorySwapCurrentBytes uint64   `json:"memorySwapCurrentBytes"`
+	MemorySwapPeakBytes    uint64   `json:"memorySwapPeakBytes"`
 	CPUUsageUsec           uint64   `json:"cpuUsageUsec"`
 	CPUUsagePercent        *float64 `json:"cpuUsagePercent,omitempty"`
+	CPUUsagePercentPeak    *float64 `json:"cpuUsagePercentPeak,omitempty"`
 	TasksCurrent           int      `json:"tasksCurrent"`
+	TasksPeak              int      `json:"tasksPeak"`
 	CgroupCount            int      `json:"cgroupCount"`
 }
 

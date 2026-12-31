@@ -307,7 +307,8 @@ const (
 
 // systemUsageGauge renders one cgroup-constrained counter and percentage bar,
 // using the same filled/empty bar and 80%/90% scale marks as the header gauges.
-func systemUsageGauge(label, counter string, percentage *float64, note string, width int) string {
+// When a highpoint percentage is known, its cell carries an 'H' marker.
+func systemUsageGauge(label, counter string, percentage, highpoint *float64, note string, width int) string {
 	prefix := line(label, systemUsageLabelWidth) + line(counter, systemUsageCounterWidth) + "["
 	inner := width - displayWidth(prefix) - 1
 	if inner < 1 {
@@ -342,6 +343,9 @@ func systemUsageGauge(label, counter string, percentage *float64, note string, w
 	for _, tick := range gaugeTicks(barWidth) {
 		cells[tick] = '|'
 	}
+	if highpoint != nil && *highpoint > 0 && barWidth > 0 {
+		cells[tickPosition(*highpoint, barWidth)] = 'H'
+	}
 	return prefix + valueText + string(cells) + "]"
 }
 
@@ -366,12 +370,13 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		memoryLimitText = systemBytes(memoryLimit)
 	}
 	memoryPercent := systemUsagePercent(float64(usage.MemoryCurrentBytes), float64(memoryLimit))
+	memoryPeakPercent := systemUsagePercent(float64(usage.MemoryPeakBytes), float64(memoryLimit))
 	memoryNote := ""
 	if memoryPercent == nil {
 		memoryNote = "no memory limit configured"
 	}
 	memoryCounter := systemBytes(usage.MemoryCurrentBytes) + " / " + memoryLimitText
-	memoryLine := systemUsageGauge("  Memory", memoryCounter, memoryPercent, memoryNote, width)
+	memoryLine := systemUsageGauge("  Memory", memoryCounter, memoryPercent, memoryPeakPercent, memoryNote, width)
 	*lines = append(*lines, style(memoryLine, usageStyle(memoryPercent), colour))
 
 	swapLimit, swapKnown := systemSwapLimit(cgroup)
@@ -383,12 +388,13 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		swapLimitText = systemBytes(swapLimit)
 	}
 	swapPercent := systemUsagePercent(float64(usage.MemorySwapCurrentBytes), float64(swapLimit))
+	swapPeakPercent := systemUsagePercent(float64(usage.MemorySwapPeakBytes), float64(swapLimit))
 	swapNote := ""
 	if swapPercent == nil {
 		swapNote = "no swap limit configured"
 	}
 	swapCounter := systemBytes(usage.MemorySwapCurrentBytes) + " / " + swapLimitText
-	swapLine := systemUsageGauge("  Swap", swapCounter, swapPercent, swapNote, width)
+	swapLine := systemUsageGauge("  Swap", swapCounter, swapPercent, swapPeakPercent, swapNote, width)
 	*lines = append(*lines, style(swapLine, usageStyle(swapPercent), colour))
 
 	cpuQuota := cgroup.CPUQuotaPercent * capCount
@@ -406,6 +412,7 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		cpuLimitText = fmt.Sprintf("%d%%", cpuQuota)
 	}
 	var cpuPercent *float64
+	var cpuPeakPercent *float64
 	cpuNote := ""
 	switch {
 	case cpuUsage == nil && cpuQuota > 0:
@@ -414,9 +421,12 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		cpuNote = "no CPU quota configured"
 	case cpuUsage != nil:
 		cpuPercent = systemUsagePercent(*cpuUsage, float64(cpuQuota))
+		if usage.CPUUsagePercentPeak != nil {
+			cpuPeakPercent = systemUsagePercent(*usage.CPUUsagePercentPeak, float64(cpuQuota))
+		}
 	}
 	cpuCounter := cpuUsageText + " / " + cpuLimitText
-	cpuLine := systemUsageGauge("  CPU", cpuCounter, cpuPercent, cpuNote, width)
+	cpuLine := systemUsageGauge("  CPU", cpuCounter, cpuPercent, cpuPeakPercent, cpuNote, width)
 	*lines = append(*lines, style(cpuLine, usageStyle(cpuPercent), colour))
 
 	tasksLimit := cgroup.TasksMax * capCount
@@ -425,12 +435,13 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		tasksLimitText = strconv.Itoa(tasksLimit)
 	}
 	tasksPercent := systemUsagePercent(float64(usage.TasksCurrent), float64(tasksLimit))
+	tasksPeakPercent := systemUsagePercent(float64(usage.TasksPeak), float64(tasksLimit))
 	tasksNote := ""
 	if tasksPercent == nil {
 		tasksNote = "no tasks max configured"
 	}
 	tasksCounter := strconv.Itoa(usage.TasksCurrent) + " / " + tasksLimitText
-	tasksLine := systemUsageGauge("  Tasks", tasksCounter, tasksPercent, tasksNote, width)
+	tasksLine := systemUsageGauge("  Tasks", tasksCounter, tasksPercent, tasksPeakPercent, tasksNote, width)
 	*lines = append(*lines, style(tasksLine, usageStyle(tasksPercent), colour))
 }
 
