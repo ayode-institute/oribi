@@ -949,7 +949,7 @@ func summaryColumns(left int, label string, rows []Row, now time.Time) string {
 
 func summaryColumnsWithProgress(left int, label string, rows []Row, now time.Time, progressWidth int) string {
 	out := line(label, verdictWidth) + " " + line("", idleWidth) + " " +
-		line("", stepWidth) + " " + usageColumns(summaryUsage(rows, now), left, now) + " " +
+		line("", stepWidth) + " " + usageColumnsFor(summaryUsage(rows, now), left, now, progressWidth) + " " +
 		line("", keyWidthFor(left, progressWidth))
 	if progressWidth > 0 {
 		out += " " + line("", progressWidth)
@@ -3320,7 +3320,7 @@ func columns(row Row, left int, now time.Time) string {
 
 func columnsWithProgress(row Row, left int, now time.Time, progressWidth, progressDigits int) string {
 	out := line(orDash(workflowLabel(rowWorkflow(row))), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
-		padEllipsisTail(orDash(row.Step), stepWidth) + " " + usageColumns(row.Usage, left, now) + " " +
+		padEllipsisTail(orDash(row.Step), stepWidth) + " " + usageColumnsFor(row.Usage, left, now, progressWidth) + " " +
 		keyCell(row.Key, keyWidthFor(left, progressWidth))
 	if progressWidth > 0 {
 		out += " " + progressCell(row.RouteProgress, row.RouteProgressCounts, progressDigits, progressWidth)
@@ -3455,6 +3455,10 @@ func styledProgressRest(plain, baseStyle string, colour bool, available, progres
 // cost. A cost priced from the catalog rather than reported by the provider
 // carries a star, so an estimate is never read as a measured charge.
 func usageColumns(usage *JobUsage, left int, now time.Time) string {
+	return usageColumnsFor(usage, left, now, 0)
+}
+
+func usageColumnsFor(usage *JobUsage, left int, now time.Time, progressWidth int) string {
 	tokens, tools, cost, agents, wall := "-", "-", "-", "-", "-"
 	if usage != nil {
 		tokens = tokenCount(usage.TotalTokens)
@@ -3475,7 +3479,7 @@ func usageColumns(usage *JobUsage, left int, now time.Time) string {
 	out := line(textwidth.PadLeft(tokens, ttokWidth), ttokWidth) + " " +
 		line(textwidth.PadLeft(tools, toolWidth), toolWidth) + " " +
 		line(textwidth.PadLeft(cost, costWidth), costWidth)
-	if showAgentTotals(left) {
+	if showAgentTotalsFor(left, progressWidth) {
 		out += " " + line(textwidth.PadLeft(agents, agentsWidth), agentsWidth) + " " +
 			line(textwidth.PadLeft(wall, wallWidth), wallWidth)
 	}
