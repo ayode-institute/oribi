@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +113,8 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 		"compute          4",
 		"standard         8",
 		"Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.",
-		"CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.",
+		fmt.Sprintf("CPU percentages use all %d server CPUs as 100%%; CPU quota shows its server share and configured cores.", cpuCount()),
+		"Tasks is the task ceiling.",
 		"Cgroup profiles are selected by each machine state's workloadCGroup declaration.",
 		"Concurrency limit groups count active launches by each state's concurrencyLimitGroup declaration.",
 	} {
@@ -149,8 +151,8 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 		want []string
 	}{
 		{"host", hostRow, []string{"host slice", "40G", "48G", "8G"}},
-		{"builder", builderRow, []string{"builder", "8G", "12G", "2G", "400% (4 cores)", "512"}},
-		{"default", defaultRow, []string{"default", "5G", "7G", "1G", "400% (4 cores)", "512"}},
+		{"builder", builderRow, []string{"builder", "8G", "12G", "2G", systemCPU(400), "512"}},
+		{"default", defaultRow, []string{"default", "5G", "7G", "1G", systemCPU(400), "512"}},
 	} {
 		for _, want := range tc.want {
 			if !strings.Contains(tc.row, want) {
@@ -204,7 +206,7 @@ func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
 		"  Memory high  5G",
 		"  Memory max   7G",
 		"  Swap max      1G",
-		"  CPU quota     400% (4 cores)",
+		"  CPU quota     " + systemCPU(400),
 		"  Tasks         512",
 	} {
 		if !strings.Contains(joined, want) {
@@ -275,15 +277,15 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 	}{
 		{"  Memory", "24G / 48G", "50.0%"},
 		{"  Swap", "7G / 8G", "87.5%"},
-		{"  CPU", "25.0% / -", "no CPU quota configured"},
+		{"  CPU", systemServerCPUPercentText(25) + " / -", "no CPU quota configured"},
 		{"  Tasks", "800 / -", "no tasks max configured"},
 		{"  Memory", "7G / 14G", "50.0%"},
 		{"  Swap", "1G / 2G", "50.0%"},
-		{"  CPU", "200.0% / 800%", "25.0%"},
+		{"  CPU", systemServerCPUPercentText(200) + " / " + systemServerCPUPercentText(800), "25.0%"},
 		{"  Tasks", "256 / 1024", "25.0%"},
 		{"  Memory", "0B / 12G", "0.0%"},
 		{"  Swap", "0B / 2G", "0.0%"},
-		{"  CPU", "0.0% / 400%", "0.0%"},
+		{"  CPU", "0% / " + systemServerCPUPercentText(400), "0.0%"},
 		{"  Tasks", "0 / 512", "0.0%"},
 	} {
 		found := false
@@ -307,7 +309,7 @@ func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
 		{"  Swap", "7G / 8G"},
 		{"  Memory", "7G / 14G"},
 		{"  Swap", "1G / 2G"},
-		{"  CPU", "200.0% / 800%"},
+		{"  CPU", systemServerCPUPercentText(200) + " / " + systemServerCPUPercentText(800)},
 		{"  Tasks", "256 / 1024"},
 	} {
 		found := false

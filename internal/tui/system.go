@@ -129,14 +129,32 @@ func systemOrDash(value string) string {
 	return value
 }
 
+// systemPercent formats a percentage to one decimal, dropping a trailing .0.
+func systemPercent(value float64) string {
+	text := fmt.Sprintf("%.1f", value)
+	text = strings.TrimSuffix(text, ".0")
+	return text + "%"
+}
+
+// systemServerCPUPercent converts a percent-of-one-core value to the server's
+// whole-machine percentage basis where 100% means every logical CPU at 100%.
+func systemServerCPUPercent(percentOfOneCore float64) float64 {
+	return percentOfOneCore / float64(cpuCount())
+}
+
+func systemServerCPUPercentText(percentOfOneCore float64) string {
+	return systemPercent(systemServerCPUPercent(percentOfOneCore))
+}
+
 func systemCPU(value int) string {
 	if value <= 0 {
 		return "-"
 	}
+	text := systemServerCPUPercentText(float64(value))
 	if value%100 == 0 {
-		return fmt.Sprintf("%d%% (%d cores)", value, value/100)
+		return fmt.Sprintf("%s (%d cores)", text, value/100)
 	}
-	return fmt.Sprintf("%d%%", value)
+	return text
 }
 
 func systemTasks(value int) string {
@@ -404,12 +422,18 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		cpuUsage = &zero
 	}
 	cpuUsageText := "-"
+	var cpuServerUsage *float64
 	if cpuUsage != nil {
-		cpuUsageText = fmt.Sprintf("%.1f%%", *cpuUsage)
+		serverUsage := systemServerCPUPercent(*cpuUsage)
+		cpuServerUsage = &serverUsage
+		cpuUsageText = systemPercent(serverUsage)
 	}
 	cpuLimitText := "-"
+	var cpuServerQuota *float64
 	if cpuQuota > 0 {
-		cpuLimitText = fmt.Sprintf("%d%%", cpuQuota)
+		serverQuota := systemServerCPUPercent(float64(cpuQuota))
+		cpuServerQuota = &serverQuota
+		cpuLimitText = systemPercent(serverQuota)
 	}
 	var cpuPercent *float64
 	var cpuPeakPercent *float64
@@ -419,10 +443,11 @@ func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingNa
 		cpuNote = "warming up"
 	case cpuQuota <= 0:
 		cpuNote = "no CPU quota configured"
-	case cpuUsage != nil:
-		cpuPercent = systemUsagePercent(*cpuUsage, float64(cpuQuota))
+	case cpuUsage != nil && cpuServerQuota != nil:
+		cpuPercent = systemUsagePercent(*cpuServerUsage, *cpuServerQuota)
 		if usage.CPUUsagePercentPeak != nil {
-			cpuPeakPercent = systemUsagePercent(*usage.CPUUsagePercentPeak, float64(cpuQuota))
+			peak := systemServerCPUPercent(*usage.CPUUsagePercentPeak)
+			cpuPeakPercent = systemUsagePercent(peak, *cpuServerQuota)
 		}
 	}
 	cpuCounter := cpuUsageText + " / " + cpuLimitText
@@ -559,7 +584,8 @@ func (m *Model) systemLines(width int, colour bool) []string {
 	}
 	add(&lines, "")
 	add(&lines, "Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.")
-	add(&lines, "CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.")
+	add(&lines, fmt.Sprintf("CPU percentages use all %d server CPUs as 100%%; CPU quota shows its server share and configured cores.", cpuCount()))
+	add(&lines, "Tasks is the task ceiling.")
 
 	add(&lines, "")
 	heading(&lines, "CGROUP USAGE")
