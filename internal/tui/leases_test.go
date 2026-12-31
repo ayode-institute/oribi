@@ -118,8 +118,8 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	// The left pane sorts held leases alphabetically and indents the holding
 	// issue by four characters below each.
 	wantLeft := []string{
-		"a:lease", "    org/repo#1",
-		"z:lease", "    org/repo#3",
+		"a:lease", "    HELD BY org/repo#1",
+		"z:lease", "    HELD BY org/repo#3",
 	}
 	for index, want := range wantLeft {
 		if index >= len(left) {
@@ -129,15 +129,15 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 			t.Fatalf("left pane row %d = %q, want %q", index, left[index], want)
 		}
 	}
-	if !strings.HasPrefix(left[1], "    org/repo#1") || !strings.HasPrefix(left[3], "    org/repo#3") {
+	if !strings.HasPrefix(left[1], "    HELD BY org/repo#1") || !strings.HasPrefix(left[3], "    HELD BY org/repo#3") {
 		t.Fatalf("left pane issue indentation = %q, %q", left[1], left[3])
 	}
 
 	// The right top pane orders holding issues like Workflows and lists only
 	// HELD leases under each; the completed issue with no held lease is absent.
 	wantHeld := []string{
-		"org/repo#3", "HELD z:lease",
-		"org/repo#1", "HELD a:lease",
+		"org/repo#3", "HOLDS z:lease",
+		"org/repo#1", "HOLDS a:lease",
 	}
 	for index, want := range wantHeld {
 		if index >= len(held) {
@@ -147,8 +147,8 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 			t.Fatalf("HELD row %d = %q, want %q", index, held[index], want)
 		}
 	}
-	if !strings.HasPrefix(held[1], strings.Repeat(" ", locatorColumn)+"HELD z:lease") ||
-		!strings.HasPrefix(held[3], strings.Repeat(" ", locatorColumn)+"HELD a:lease") {
+	if !strings.HasPrefix(held[1], strings.Repeat(" ", locatorColumn)+"HOLDS z:lease") ||
+		!strings.HasPrefix(held[3], strings.Repeat(" ", locatorColumn)+"HOLDS a:lease") {
 		t.Fatalf("HELD leases = %q, %q, want HELD aligned beneath LOCATOR", held[1], held[3])
 	}
 	if strings.Contains(strings.Join(held[4:], " "), "org/repo#2") {
@@ -215,7 +215,7 @@ func TestLeasesViewHeldPaneShowsLeaseHoldDuration(t *testing.T) {
 			t.Fatalf("HELD line = %q, want blank duration cell", row)
 		}
 	}
-	if !strings.Contains(left[1], "    org/repo#1") || strings.Contains(strings.Join(left, "\n"), "23h") {
+	if !strings.Contains(left[1], "    HELD BY org/repo#1") || strings.Contains(strings.Join(left, "\n"), "23h") {
 		t.Fatalf("left pane = %q, duration belongs in the top-right HELD pane only", left)
 	}
 }
@@ -350,9 +350,9 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	_, held, wait := leaseBodyPanes(t, model, true)
 	wantHeld := []string{
 		"org/repo#5",
-		"HELD h:lease",
+		"HOLDS h:lease",
 		"org/repo#8",
-		"HELD k:lease",
+		"HOLDS k:lease",
 	}
 	for index, want := range wantHeld {
 		if index >= len(held) || !strings.Contains(held[index], want) {
@@ -361,12 +361,12 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	}
 	wantWait := []string{
 		leaseWaitRow("0", strings.Repeat(" ", leaseDurationWidth), "org/repo#5"),
-		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:a"),
-		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:z"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "AWAITS w:a"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "AWAITS w:z"),
 		leaseWaitRow("1", strings.Repeat(" ", leaseDurationWidth), "org/repo#6"),
-		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:c"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "AWAITS w:c"),
 		leaseWaitRow("2", strings.Repeat(" ", leaseDurationWidth), "[org/repo#9]"),
-		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:d"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "AWAITS w:d"),
 	}
 	for index, want := range wantWait {
 		if index >= len(wait) || !strings.Contains(wait[index], want) {
@@ -378,7 +378,7 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	if !strings.Contains(held[0], cyanStyle) || strings.Contains(held[0], greenStyle) {
 		t.Fatalf("dual HELD/WAIT issue #5 = %q, want cyan", held[0])
 	}
-	if !strings.Contains(held[1], "HELD h:lease") || strings.Contains(held[1], cyanStyle) || strings.Contains(held[1], greenStyle) {
+	if !strings.Contains(held[1], "HOLDS h:lease") || strings.Contains(held[1], cyanStyle) || strings.Contains(held[1], greenStyle) {
 		t.Fatalf("nested HELD line = %q, want default colour", held[1])
 	}
 	if !strings.Contains(held[2], selectionStyle) {
@@ -404,10 +404,10 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	if strings.Contains(strings.Join(append(append(plainLeft, plainHeld...), plainWait...), " "), "\x1b[") {
 		t.Fatal("plain Leases panes carry an escape sequence")
 	}
-	if !strings.Contains(strings.Join(plainHeld, " "), "HELD h:lease") || strings.Contains(strings.Join(plainHeld, " "), "WAIT w:") {
+	if !strings.Contains(strings.Join(plainHeld, " "), "HOLDS h:lease") || strings.Contains(strings.Join(plainHeld, " "), "AWAITS w:") {
 		t.Fatalf("plain HELD pane mixed lease kinds: %q", plainHeld)
 	}
-	if !strings.Contains(strings.Join(plainWait, " "), "WAIT w:a") || strings.Contains(strings.Join(plainWait, " "), "HELD h:lease") {
+	if !strings.Contains(strings.Join(plainWait, " "), "AWAITS w:a") || strings.Contains(strings.Join(plainWait, " "), "HOLDS h:lease") {
 		t.Fatalf("plain WAIT pane mixed lease kinds: %q", plainWait)
 	}
 }
@@ -506,7 +506,7 @@ func TestLeasesViewWaitTableShowsDashWithoutRecordedQueueTicket(t *testing.T) {
 	if !strings.HasPrefix(wait[0], wantDashPrefix) {
 		t.Fatalf("WAIT request row = %q, want dash ahead count and aligned locator %q", wait[0], wantDashPrefix)
 	}
-	if !strings.HasPrefix(wait[1], strings.Repeat(" ", leaseWaitLocatorColumn)+"WAIT w:e") {
+	if !strings.HasPrefix(wait[1], strings.Repeat(" ", leaseWaitLocatorColumn)+"AWAITS w:e") {
 		t.Fatalf("WAIT lease row = %q, want w:e aligned beneath LOCATOR", wait[1])
 	}
 }
@@ -554,8 +554,8 @@ func TestLeasesViewWaitPaneShowsDurationAndAlignsWait(t *testing.T) {
 		if strings.TrimSpace(line[leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {
 			t.Fatalf("WAIT lease line = %q, want blank duration cell", line)
 		}
-		if !strings.HasPrefix(line, strings.Repeat(" ", leaseWaitLocatorColumn)+"WAIT ") {
-			t.Fatalf("WAIT lease line = %q, want WAIT aligned beneath LOCATOR", line)
+		if !strings.HasPrefix(line, strings.Repeat(" ", leaseWaitLocatorColumn)+"AWAITS ") {
+			t.Fatalf("WAIT lease line = %q, want AWAITS aligned beneath LOCATOR", line)
 		}
 	}
 	if strings.TrimSpace(wait[5][leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {

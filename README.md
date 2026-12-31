@@ -779,14 +779,14 @@ into top and bottom panes. The Leases title-bar line carries the lease/issue
 summary on the left and the `HELD LEASES` divider heading on the right. The next
 line continues the pane-divider style with the `DURATION` and `LOCATOR`
 column-header cells. The left pane lists the held leases sorted alphabetically,
-with the issue holding each lease indented four characters below it. The
-**right top pane** lists issues holding leases in the same order as the
-Workflows left-most pane, with each issue in the `LOCATOR` column. When the
+with the issue holding each lease indented four characters below it and prefixed
+`HELD BY `. The **right top pane** lists issues holding leases in the same order
+as the Workflows left-most pane, with each issue in the `LOCATOR` column. When the
 writer recorded the held lease's `acquiredAt` instant, its duration appears once
 on the issue's line in the fixed-width `DURATION` column in the form
 `123h 02m 03s`, so the `h`, `m` and `s` markers align down every row; an absent
 or unreadable instant leaves the duration cell blank rather than inventing one.
-Each held lease is prefixed `HELD ` at the start of the `LOCATOR` column,
+Each held lease is prefixed `HOLDS ` at the start of the `LOCATOR` column,
 directly beneath the `L` in `LOCATOR` and aligned with its issue, with the
 duration cell left blank. The **right bottom pane** is the WAIT LEASES table, separated from the top
 pane by a horizontal divider heading `WAIT LEASES`. The next line continues the
@@ -798,9 +798,8 @@ the pending lease request; an absent or unreadable instant leaves the duration
 cell blank. Waiting issues are sorted by waiting duration, longest first; issues with an
 absent or unreadable wait instant follow the measured waits, preserving their
 Workflows order, and equal durations keep that same order. Each waiting lease is
-prefixed `WAIT ` at the start of the `LOCATOR`
-column, directly beneath the `L` in `LOCATOR` and aligned with its issue, with
-the duration cell left blank. The `AHEAD` column shows the writer-recorded FIFO
+prefixed `AWAITS ` at the start of the `LOCATOR` column, directly beneath the
+`L` in `LOCATOR` and aligned with its issue, with the duration cell left blank. The `AHEAD` column shows the writer-recorded FIFO
 `waitersAhead` count for the issue's pending request: `0` for the first in
 line, `1` for the second, and so on; `-` appears when the writer recorded no
 queue ticket.
