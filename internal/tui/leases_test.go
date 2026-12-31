@@ -99,6 +99,15 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 		!strings.HasPrefix(strings.TrimRight(columnCells[1], " "), "DURATION      LOCATOR") {
 		t.Fatalf("leases column headings = %q, want DURATION and LOCATOR columns on the second line", plain[HeaderBandRows])
 	}
+	const locatorColumn = leaseDurationWidth + len(leaseHeldColumnGap)
+	if strings.Index(columnCells[1], "LOCATOR") != locatorColumn {
+		t.Fatalf("LOCATOR header = %q, want it at column %d", columnCells[1], locatorColumn)
+	}
+	columnHeaderCells := splitPaneCells(coloured[HeaderBandRows], 2)
+	if len(columnHeaderCells) != 2 || !strings.HasPrefix(columnHeaderCells[1], titleBarStyle) ||
+		strings.Contains(columnHeaderCells[1], boldStyle) {
+		t.Fatalf("coloured column headings = %q, want pane-divider style, not bold", columnHeaderCells)
+	}
 
 	left, held, wait := leaseBodyPanes(t, model, false)
 	// The left pane sorts held leases alphabetically and indents the holding
@@ -122,8 +131,8 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	// The right top pane orders holding issues like Workflows and lists only
 	// HELD leases under each; the completed issue with no held lease is absent.
 	wantHeld := []string{
-		"org/repo#3", "    HELD z:lease",
-		"org/repo#1", "    HELD a:lease",
+		"org/repo#3", "HELD z:lease",
+		"org/repo#1", "HELD a:lease",
 	}
 	for index, want := range wantHeld {
 		if index >= len(held) {
@@ -133,8 +142,9 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 			t.Fatalf("HELD row %d = %q, want %q", index, held[index], want)
 		}
 	}
-	if !strings.Contains(held[1], "    HELD z:lease") || !strings.Contains(held[3], "    HELD a:lease") {
-		t.Fatalf("HELD lease indentation = %q, %q", held[1], held[3])
+	if !strings.HasPrefix(held[1], strings.Repeat(" ", locatorColumn)+"HELD z:lease") ||
+		!strings.HasPrefix(held[3], strings.Repeat(" ", locatorColumn)+"HELD a:lease") {
+		t.Fatalf("HELD leases = %q, %q, want HELD aligned beneath LOCATOR", held[1], held[3])
 	}
 	if strings.Contains(strings.Join(held[4:], " "), "org/repo#2") {
 		t.Fatalf("HELD pane includes an issue with no held lease: %q", held[4:])
@@ -335,9 +345,9 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 	_, held, wait := leaseBodyPanes(t, model, true)
 	wantHeld := []string{
 		"org/repo#5",
-		"    HELD h:lease",
+		"HELD h:lease",
 		"org/repo#8",
-		"    HELD k:lease",
+		"HELD k:lease",
 	}
 	for index, want := range wantHeld {
 		if index >= len(held) || !strings.Contains(held[index], want) {

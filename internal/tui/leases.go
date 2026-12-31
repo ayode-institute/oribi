@@ -229,9 +229,10 @@ func leaseHeldLocatorCell(duration, locator string) string {
 }
 
 // leaseHeldDisplayLines renders each holding issue with its held duration once
-// in the DURATION column and its issue locator in the LOCATOR column, with its
-// held leases indented four characters below it and prefixed HELD. The duration
-// is shown only when the writer recorded the issue's lease acquisition instant.
+// in the DURATION column and its issue locator in the LOCATOR column, with each
+// held lease prefixed HELD below it at the start of the LOCATOR column. The
+// duration is shown only when the writer recorded the issue's lease acquisition
+// instant.
 func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no held leases", entry: -1}}
@@ -248,7 +249,7 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 			waitsLease:    len(entry.Waiting) > 0,
 		})
 		for _, lease := range entry.Leases {
-			locator := "    HELD " + lease
+			locator := "HELD " + lease
 			lines = append(lines, leaseDisplayLine{
 				text:  leaseHeldLocatorCell(blankDuration, locator),
 				entry: index,
@@ -631,7 +632,7 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	lines := []string{
 		line("", left) +
 			paneDivider(" | ", colour) +
-			style(line(leaseHeldColumnHeading(), right), boldStyle, colour),
+			bar(leaseHeldColumnHeading(), right, colour),
 	}
 	if rows < 2 {
 		return lines
