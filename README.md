@@ -897,12 +897,25 @@ A `CGROUP LIMITS` table shows the host slice and every declared
 `workloadCGroups` profile with columns for memory high, memory max, swap max,
 CPU quota (a multiple of 100 is shown as both percent and whole cores) and
 tasks; unset values read `-` and unset concurrency caps read `not set` rather
-than zero. A `CONCURRENCY` section states the global active-route cap and a
-`CONCURRENCY LIMIT GROUPS` table lists every configured group and its maximum
-active launches. The view explains that cgroup profiles are selected by each
-machine state's `workloadCGroup` declaration and concurrency limit groups count
-active launches by each state's `concurrencyLimitGroup` declaration. `Tab` and
-`Shift-Tab` move the cursor between the tab layer and the System pane,
+than zero. A `CGROUP USAGE` section shows live usage sampled by Eland from the host slice
+and each configured `workloadCGroups` profile whose active scopes match that
+profile's configured limits. For every profile it shows `Memory`, `Swap`, `CPU`
+and `Tasks` counters as `current / effective limit` — the effective limit is
+the configured per-cgroup limit multiplied by active matching cgroup count —
+with percentage bars using the header gauges' filled/empty bar and 80%/90%
+marks. Memory compares against memory max (or memory high when max is absent),
+swap against swap max, CPU usage as percent of one core against the aggregate
+CPU quota, and tasks against the tasks ceiling; bars are green, yellow and red
+at the same usage thresholds as the header. Unlimited metrics show their counter
+and a `no CPU quota configured` / `no tasks max configured` note, CPU shows
+`warming up` until Eland has two samples, and an unavailable sampler states its
+reason instead of inventing values. A `CONCURRENCY` section states the global
+active-route cap and a `CONCURRENCY LIMIT GROUPS` table lists every configured
+group and its maximum active launches. The view explains that cgroup profiles
+are selected by each machine state's `workloadCGroup` declaration and
+concurrency limit groups count active launches by each state's
+`concurrencyLimitGroup` declaration. `Tab` and `Shift-Tab` move the cursor
+between the tab layer and the System pane,
 `↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the pane, `Esc` returns to
 Workflows, and `R` refreshes. A failed refresh keeps the last successful limits
 and reports the error alongside them in the pane and control legend.
