@@ -30,6 +30,9 @@ type leaseIssueEntry struct {
 	// HeldAcquiredAt is the writer-recorded acquisition instant of the issue's
 	// held lease snapshot.
 	HeldAcquiredAt string
+	// WaitSince is the writer-recorded instant the pending waiting request
+	// began waiting.
+	WaitSince string
 	// Ahead is the recorded FIFO waiters-ahead count for the pending request.
 	Ahead *int
 }
@@ -109,6 +112,7 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 			Leases:         sortedUniqueText(row.HeldLeases),
 			Waiting:        sortedUniqueText(row.WaitingLeases),
 			HeldAcquiredAt: strings.TrimSpace(row.HeldLeaseAcquiredAt),
+			WaitSince:      strings.TrimSpace(row.WaitingLeaseSince),
 			Ahead:          row.WaitersAhead,
 		})
 	}
@@ -188,29 +192,29 @@ const leaseDurationWidth = 12
 // leaseHeldColumnGap separates the DURATION and LOCATOR columns.
 const leaseHeldColumnGap = "  "
 
-// leaseHeldDuration renders a fixed-width held duration in the DURATION column:
-// a right-aligned hours field followed by zero-padded minutes and seconds, e.g.
-// "123h 02m 03s". An absent or unreadable acquisition instant has no duration
-// to show, and a stamp after the frame instant is omitted rather than displayed
+// leaseDuration renders a fixed-width duration in a DURATION column: a
+// right-aligned hours field followed by zero-padded minutes and seconds, e.g.
+// "123h 02m 03s". An absent or unreadable starting instant has no duration to
+// show, and a stamp after the frame instant is omitted rather than displayed
 // as a negative age.
-func leaseHeldDuration(acquiredAt string, now time.Time) string {
-	stamp := strings.TrimSpace(acquiredAt)
+func leaseDuration(since string, now time.Time) string {
+	stamp := strings.TrimSpace(since)
 	if stamp == "" {
 		return ""
 	}
-	acquired, err := time.Parse(time.RFC3339Nano, stamp)
-	if err != nil || now.Before(acquired) {
+	start, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || now.Before(start) {
 		return ""
 	}
-	total := int64(now.Sub(acquired) / time.Second)
+	total := int64(now.Sub(start) / time.Second)
 	hours := total / 3600
 	minutes := (total % 3600) / 60
 	seconds := total % 60
 	return fmt.Sprintf("%3dh %02dm %02ds", hours, minutes, seconds)
 }
 
-func leaseHeldDurationCell(acquiredAt string, now time.Time) string {
-	duration := leaseHeldDuration(acquiredAt, now)
+func leaseDurationCell(since string, now time.Time) string {
+	duration := leaseDuration(since, now)
 	if duration == "" {
 		return strings.Repeat(" ", leaseDurationWidth)
 	}
@@ -241,7 +245,7 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 	lines := make([]leaseDisplayLine, 0, len(entries)*2)
 	for index, entry := range entries {
 		lines = append(lines, leaseDisplayLine{
-			text:          leaseHeldLocatorCell(leaseHeldDurationCell(entry.HeldAcquiredAt, now), entry.Issue),
+			text:          leaseHeldLocatorCell(leaseDurationCell(entry.HeldAcquiredAt, now), entry.Issue),
 			entry:         index,
 			top:           true,
 			bracketOffset: leaseDurationWidth + len(leaseHeldColumnGap),
@@ -262,27 +266,51 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 // leaseAheadWidth is the width of the AHEAD column in the WAIT LEASES table.
 const leaseAheadWidth = 5
 
+// leaseWaitDurationColumn is the column where DURATION begins after AHEAD.
+const leaseWaitDurationColumn = leaseAheadWidth + len(leaseHeldColumnGap)
+
+// leaseWaitLocatorColumn is the column where LOCATOR begins after AHEAD and
+// DURATION.
+const leaseWaitLocatorColumn = leaseWaitDurationColumn + leaseDurationWidth + len(leaseHeldColumnGap)
+
+// leaseWaitColumnHeading is the fixed column-header line for the WAIT pane.
+func leaseWaitColumnHeading() string {
+	return leaseWaitRow("AHEAD", line("DURATION", leaseDurationWidth), "LOCATOR")
+}
+
+// leaseWaitRow lays a WAIT row out with AHEAD, DURATION and LOCATOR columns.
+func leaseWaitRow(ahead, duration, locator string) string {
+	return textwidth.PadLeft(ahead, leaseAheadWidth) +
+		leaseHeldColumnGap + duration + leaseHeldColumnGap + locator
+}
+
 // leaseWaitDisplayLines renders each waiting request with its recorded FIFO
-// waiters-ahead count and its waiting leases nested below the issue.
-func leaseWaitDisplayLines(entries []leaseIssueEntry) []leaseDisplayLine {
+// waiters-ahead count, its waiting duration once, and its waiting leases nested
+// below the issue with WAIT aligned at the LOCATOR column.
+func leaseWaitDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no waiting leases", entry: -1}}
 	}
 	lines := make([]leaseDisplayLine, 0, len(entries)*3)
-	indent := strings.Repeat(" ", leaseAheadWidth+2)
+	blankDuration := strings.Repeat(" ", leaseDurationWidth)
 	for index, entry := range entries {
 		ahead := "-"
 		if entry.Ahead != nil {
 			ahead = strconv.Itoa(*entry.Ahead)
 		}
 		lines = append(lines, leaseDisplayLine{
-			text:  textwidth.PadLeft(ahead, leaseAheadWidth) + "  " + entry.Issue,
-			entry: index, top: true,
-			holdsLease: len(entry.Leases) > 0,
-			waitsLease: len(entry.Waiting) > 0,
+			text:          leaseWaitRow(ahead, leaseDurationCell(entry.WaitSince, now), entry.Issue),
+			entry:         index,
+			top:           true,
+			bracketOffset: leaseWaitLocatorColumn,
+			holdsLease:    len(entry.Leases) > 0,
+			waitsLease:    len(entry.Waiting) > 0,
 		})
 		for _, lease := range entry.Waiting {
-			lines = append(lines, leaseDisplayLine{text: indent + "WAIT " + lease, entry: index})
+			lines = append(lines, leaseDisplayLine{
+				text:  leaseWaitRow("", blankDuration, "WAIT "+lease),
+				entry: index,
+			})
 		}
 	}
 	return lines
@@ -471,7 +499,7 @@ func (m *Model) ensureLeaseVisibility() {
 	if waitRows < 1 {
 		waitRows = 1
 	}
-	ensureLeaseDisplayVisible(leaseWaitDisplayLines(waiting), m.LeaseWaitSelected, &m.LeaseWaitOffset, waitRows)
+	ensureLeaseDisplayVisible(leaseWaitDisplayLines(waiting, m.ReadAt), m.LeaseWaitSelected, &m.LeaseWaitOffset, waitRows)
 }
 
 func (m *Model) moveLeaseSelection(delta int) {
@@ -654,7 +682,7 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	if topDataRows < 0 {
 		topDataRows = 0
 	}
-	bottomDataRows := bottomSection - 1
+	bottomDataRows := bottomSection - 2 // WAIT divider heading plus column-header row
 	if bottomDataRows < 0 {
 		bottomDataRows = 0
 	}
@@ -665,7 +693,7 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 
 	leftLines := leaseListDisplayLines(leaseRows)
 	heldLines := leaseHeldDisplayLines(heldIssues, now)
-	waitLines := leaseWaitDisplayLines(waitIssues)
+	waitLines := leaseWaitDisplayLines(waitIssues, now)
 	leftVisible := contentRows
 	heldVisible := topDataRows
 	if heldVisible < 1 {
@@ -713,9 +741,11 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 			rightCell = leasePaneCell(heldLines, m.LeaseHeldOffset+slot, slot, m.LeaseHeldSelected,
 				m.Focus == FocusLeaseHeld, heldWidth, colour, heldScrollbar, heldBarStart, heldBarSize)
 		case slot == topDataRows:
-			rightCell = bar(leasePaneDividerHeading("WAIT LEASES  AHEAD  ISSUE", right), right, colour)
+			rightCell = bar(leasePaneDividerHeading("WAIT LEASES", right), right, colour)
+		case slot == topDataRows+1:
+			rightCell = bar(leaseWaitColumnHeading(), right, colour)
 		default:
-			waitSlot := slot - topDataRows - 1
+			waitSlot := slot - topDataRows - 2
 			rightCell = leasePaneCell(waitLines, m.LeaseWaitOffset+waitSlot, waitSlot, m.LeaseWaitSelected,
 				m.Focus == FocusLeaseWait, waitWidth, colour, waitScrollbar, waitBarStart, waitBarSize)
 		}

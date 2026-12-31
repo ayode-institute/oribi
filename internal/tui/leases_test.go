@@ -29,7 +29,8 @@ func leaseViewModel() *Model {
 
 // leaseBodyPanes renders the Leases body and returns the left column, the
 // right top HELD pane rows, and the right bottom WAIT pane rows. The bottom
-// pane's heading row is used to locate the split and is omitted.
+// pane's divider heading and column-header rows are used to locate the split
+// and are omitted.
 func leaseBodyPanes(t *testing.T, model *Model, colour bool) (left, held, wait []string) {
 	t.Helper()
 	return leaseBodyPanesAt(t, model, time.Now(), colour)
@@ -68,7 +69,11 @@ func leaseBodyPanesAtHeight(t *testing.T, model *Model, now time.Time, colour bo
 	if heading < 0 {
 		t.Fatalf("leases right pane lacks WAIT LEASES heading: %q", right)
 	}
-	return left, right[:heading], right[heading+1:]
+	wait = right[heading+1:]
+	if len(wait) > 0 && strings.Contains(textwidth.StripANSI(wait[0]), "LOCATOR") {
+		wait = wait[1:]
+	}
+	return left, right[:heading], wait
 }
 
 func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
@@ -355,13 +360,13 @@ func TestLeasesViewSplitsHeldAndWaitPanesWithCyanWaitingIssues(t *testing.T) {
 		}
 	}
 	wantWait := []string{
-		"    0  org/repo#5",
-		"       WAIT w:a",
-		"       WAIT w:z",
-		"    1  org/repo#6",
-		"       WAIT w:c",
-		"    2  org/repo#9",
-		"       WAIT w:d",
+		leaseWaitRow("0", strings.Repeat(" ", leaseDurationWidth), "org/repo#5"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:a"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:z"),
+		leaseWaitRow("1", strings.Repeat(" ", leaseDurationWidth), "org/repo#6"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:c"),
+		leaseWaitRow("2", strings.Repeat(" ", leaseDurationWidth), "[org/repo#9]"),
+		leaseWaitRow("", strings.Repeat(" ", leaseDurationWidth), "WAIT w:d"),
 	}
 	for index, want := range wantWait {
 		if index >= len(wait) || !strings.Contains(wait[index], want) {
@@ -415,7 +420,8 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 
 	plain := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	found := false
-	for _, row := range plain[HeaderBandRows+1 : len(plain)-1] {
+	for index := HeaderBandRows + 1; index < len(plain)-1; index++ {
+		row := plain[index]
 		cells := strings.SplitN(row, " | ", 2)
 		if len(cells) != 2 {
 			t.Fatalf("leases body row lacks divider: %q", row)
@@ -424,14 +430,22 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 			continue
 		}
 		found = true
-		if !strings.Contains(cells[1], "── WAIT LEASES  AHEAD  ISSUE ") {
-			t.Fatalf("divider row = %q, want WAIT LEASES heading with AHEAD and ISSUE columns", cells[1])
+		if !strings.HasPrefix(cells[1], "── WAIT LEASES ") || strings.Contains(cells[1], "AHEAD") {
+			t.Fatalf("divider row = %q, want WAIT LEASES heading in the pane divider", cells[1])
 		}
 		if got := displayWidth(strings.TrimRight(cells[1], " ")); got != right {
 			t.Fatalf("divider width = %d, want right pane width %d: %q", got, right, cells[1])
 		}
 		if strings.TrimSpace(cells[1]) == "WAIT LEASES" {
 			t.Fatal("divider row lacks horizontal rule characters")
+		}
+		if index+1 >= len(plain)-1 {
+			t.Fatal("WAIT divider lacks a following column-header row")
+		}
+		nextCells := strings.SplitN(plain[index+1], " | ", 2)
+		if len(nextCells) != 2 ||
+			!strings.HasPrefix(strings.TrimRight(nextCells[1], " "), "AHEAD  DURATION      LOCATOR") {
+			t.Fatalf("WAIT column headings = %q, want AHEAD DURATION LOCATOR", nextCells)
 		}
 	}
 	if !found {
@@ -440,7 +454,8 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 
 	coloured := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), true))
 	found = false
-	for _, row := range coloured[HeaderBandRows+2 : len(coloured)-1] {
+	for index := HeaderBandRows + 1; index < len(coloured)-1; index++ {
+		row := coloured[index]
 		cells := splitPaneCells(row, 2)
 		if len(cells) != 2 {
 			t.Fatalf("coloured leases body row lacks divider: %q", row)
@@ -454,6 +469,12 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 		}
 		if got := displayWidth(textwidth.StripANSI(cells[1])); got != right {
 			t.Fatalf("coloured divider width = %d, want right pane width %d", got, right)
+		}
+		nextCells := splitPaneCells(coloured[index+1], 2)
+		if len(nextCells) != 2 || !strings.HasPrefix(nextCells[1], titleBarStyle) ||
+			strings.Contains(nextCells[1], boldStyle) ||
+			!strings.HasPrefix(strings.TrimRight(textwidth.StripANSI(nextCells[1]), " "), "AHEAD  DURATION      LOCATOR") {
+			t.Fatalf("coloured WAIT column headings = %q, want pane-divider style, not bold", nextCells)
 		}
 	}
 	if !found {
@@ -472,18 +493,73 @@ func TestLeasesViewWaitTableShowsDashWithoutRecordedQueueTicket(t *testing.T) {
 	}
 	model.key("ctrl-l")
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(strings.Join(rows, "\n"), "── WAIT LEASES  AHEAD  ISSUE ") {
-		t.Fatalf("WAIT divider lacks AHEAD and ISSUE column titles: %q", rows)
+	joined := strings.Join(rows, "\n")
+	if !strings.Contains(joined, "── WAIT LEASES ") || strings.Contains(joined, "── WAIT LEASES  AHEAD") ||
+		!strings.Contains(joined, "AHEAD  DURATION      LOCATOR") {
+		t.Fatalf("WAIT pane lacks divider heading and column title row: %q", rows)
 	}
 	_, _, wait := leaseBodyPanes(t, model, false)
 	if len(wait) < 2 {
 		t.Fatalf("WAIT pane = %q, want request and lease", wait)
 	}
-	if !strings.Contains(wait[0], "    -  org/repo#10") {
-		t.Fatalf("WAIT request row = %q, want dash ahead count", wait[0])
+	wantDashPrefix := "    -" + strings.Repeat(" ", leaseWaitLocatorColumn-leaseAheadWidth) + "[org/repo#10]"
+	if !strings.HasPrefix(wait[0], wantDashPrefix) {
+		t.Fatalf("WAIT request row = %q, want dash ahead count and aligned locator %q", wait[0], wantDashPrefix)
 	}
-	if !strings.Contains(wait[1], "WAIT w:e") {
-		t.Fatalf("WAIT lease row = %q, want w:e", wait[1])
+	if !strings.HasPrefix(wait[1], strings.Repeat(" ", leaseWaitLocatorColumn)+"WAIT w:e") {
+		t.Fatalf("WAIT lease row = %q, want w:e aligned beneath LOCATOR", wait[1])
+	}
+}
+
+func TestLeasesViewWaitPaneShowsDurationAndAlignsWait(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	sinceOne := now.Add(-(23*time.Hour + 12*time.Minute + 12*time.Second)).Format(time.RFC3339)
+	sinceTwo := now.Add(-(123*time.Hour + 2*time.Minute + 3*time.Second)).Format(time.RFC3339)
+	model := testModel()
+	model.Rows = []Row{
+		{Key: "repo-00000001", Issue: "org/repo#1", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:a", "w:b"}, WaitersAhead: leaseAhead(1), WaitingLeaseSince: sinceOne},
+		{Key: "repo-00000002", Issue: "org/repo#2", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:c"}, WaitingLeaseSince: sinceTwo},
+		{Key: "repo-00000003", Issue: "org/repo#3", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:d"}, WaitersAhead: leaseAhead(0), WaitingLeaseSince: "not-a-time"},
+	}
+	model.key("ctrl-l")
+	model.key("right")
+	model.key("tab")
+	model.key("down")
+	_, _, wait := leaseBodyPanesAtHeight(t, model, now, false, 34)
+	if len(wait) < 7 {
+		t.Fatalf("WAIT pane = %q, want three issue blocks and four waiting leases", wait)
+	}
+	if !strings.HasPrefix(wait[0][leaseWaitLocatorColumn:], "org/repo#1") {
+		t.Fatalf("WAIT issue line = %q, want LOCATOR column aligned", wait[0])
+	}
+	durationOne := wait[0][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
+	durationTwo := wait[3][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
+	if durationOne != " 23h 12m 12s" || durationTwo != "123h 02m 03s" {
+		t.Fatalf("WAIT DURATION cells = %q, %q, want fixed-width aligned durations", durationOne, durationTwo)
+	}
+	for _, marker := range []string{"h", "m", "s"} {
+		if strings.Index(durationOne, marker) != strings.Index(durationTwo, marker) {
+			t.Fatalf("WAIT %s alignment: %q vs %q", marker, durationOne, durationTwo)
+		}
+	}
+	allWait := strings.Join(wait, "\n")
+	if strings.Count(allWait, "23h 12m 12s") != 1 || strings.Count(allWait, "123h 02m 03s") != 1 {
+		t.Fatalf("WAIT pane = %q, want each issue duration displayed once", wait)
+	}
+	for _, index := range []int{1, 2, 4, 6} {
+		line := wait[index]
+		if strings.TrimSpace(line[leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {
+			t.Fatalf("WAIT lease line = %q, want blank duration cell", line)
+		}
+		if !strings.HasPrefix(line, strings.Repeat(" ", leaseWaitLocatorColumn)+"WAIT ") {
+			t.Fatalf("WAIT lease line = %q, want WAIT aligned beneath LOCATOR", line)
+		}
+	}
+	if strings.TrimSpace(wait[5][leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {
+		t.Fatalf("WAIT issue line with invalid since = %q, want blank duration cell", wait[5])
 	}
 }
 
@@ -503,8 +579,10 @@ func TestLeasesViewWaitTableHeadingStaysVisibleWhileScrolling(t *testing.T) {
 	model.key("tab")
 	model.key("end")
 	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(strings.Join(rows, "\n"), "── WAIT LEASES  AHEAD  ISSUE ") {
-		t.Fatalf("scrolled WAIT divider lost column titles: %q", rows)
+	joined := strings.Join(rows, "\n")
+	if !strings.Contains(joined, "── WAIT LEASES ") ||
+		!strings.Contains(joined, "AHEAD  DURATION      LOCATOR") {
+		t.Fatalf("scrolled WAIT pane lost divider heading or column titles: %q", rows)
 	}
 	_, _, wait := leaseBodyPanes(t, model, false)
 	if !strings.Contains(strings.Join(wait, "\n"), "org/repo#20") {

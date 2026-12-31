@@ -364,15 +364,18 @@ type Row struct {
 	RouteProgress []string
 	// HeldLeases are the resource keys of the lease this row's route holds, when
 	// the writer recorded the lease state as held. HeldLeaseAcquiredAt is the
-	// writer-recorded acquisition instant of that held lease snapshot. WaitingLeases
-	// are the resource keys the route is waiting for, when the writer recorded the
-	// lease state as pending. WaitersAhead is the recorded number of overlapping
-	// FIFO waiters ahead of this row's pending request, or nil when no queue ticket
-	// was recorded. All four are attached from Eland's live-view document because
-	// the row schema does not carry the lease snapshot itself.
+	// writer-recorded acquisition instant of that held lease snapshot.
+	// WaitingLeases are the resource keys the route is waiting for, when the
+	// writer recorded the lease state as pending. WaitingLeaseSince is the
+	// writer-recorded instant the pending lease request began waiting.
+	// WaitersAhead is the recorded number of overlapping FIFO waiters ahead of
+	// this row's pending request, or nil when no queue ticket was recorded. All
+	// five are attached from Eland's live-view document because the row schema
+	// does not carry the lease snapshot itself.
 	HeldLeases          []string
 	HeldLeaseAcquiredAt string
 	WaitingLeases       []string
+	WaitingLeaseSince   string
 	WaitersAhead        *int
 	// Dependency is the writer-recorded external dependency wait when the
 	// route is suspended with reason dependency. It is attached from Eland's

@@ -221,6 +221,7 @@ func attachLeases(payload *elandview.LivePayload) {
 	held := map[string][]string{}
 	heldAcquiredAt := map[string]string{}
 	waiting := map[string][]string{}
+	waitingSince := map[string]string{}
 	ahead := map[string]int{}
 	for _, instance := range payload.Document.Instances {
 		if instance.Lease == nil {
@@ -250,6 +251,7 @@ func attachLeases(payload *elandview.LivePayload) {
 			}
 			if keys := sortedLeaseKeys(raw); len(keys) > 0 {
 				waiting[instance.Key] = keys
+				waitingSince[instance.Key] = instanceWaitingSince(instance)
 			}
 			if recorded := instanceWaitersAhead(instance); recorded != nil {
 				ahead[instance.Key] = *recorded
@@ -261,6 +263,7 @@ func attachLeases(payload *elandview.LivePayload) {
 		payload.Rows[index].HeldLeases = copyLeaseKeys(held[key])
 		payload.Rows[index].HeldLeaseAcquiredAt = heldAcquiredAt[key]
 		payload.Rows[index].WaitingLeases = copyLeaseKeys(waiting[key])
+		payload.Rows[index].WaitingLeaseSince = waitingSince[key]
 		if recorded, ok := ahead[key]; ok {
 			value := recorded
 			payload.Rows[index].WaitersAhead = &value
@@ -268,6 +271,22 @@ func attachLeases(payload *elandview.LivePayload) {
 			payload.Rows[index].WaitersAhead = nil
 		}
 	}
+}
+
+// instanceWaitingSince returns the writer-recorded instant the pending lease
+// request began waiting. It reads the pending lease snapshot first, then the
+// canonical workflow's lease suspension when the snapshot carried no instant.
+func instanceWaitingSince(instance render.Instance) string {
+	if instance.Lease != nil && instance.Lease.Pending != nil {
+		if since := strings.TrimSpace(instance.Lease.Pending.Since); since != "" {
+			return since
+		}
+	}
+	if instance.Workflow != nil && instance.Workflow.Suspension != nil &&
+		instance.Workflow.Suspension.Reason == records.ReasonLease {
+		return strings.TrimSpace(instance.Workflow.Suspension.Since)
+	}
+	return ""
 }
 
 // instanceWaitersAhead returns the writer-recorded FIFO waiters-ahead count for
