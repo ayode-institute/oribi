@@ -99,18 +99,110 @@ func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
 		"Host slice      eland.slice · active",
 		"Memory reserve  12G free memory required before new launches",
 		"CGROUP LIMITS",
-		"SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS",
-		"host slice", "40G", "48G", "8G",
-		"step (normal)", "5G", "7G", "1G", "400% (4 cores)", "512",
-		"step (builder)", "8G", "12G", "2G",
 		"CONCURRENCY",
 		"Active route cap    8 active routes",
 		"Heavy step cap      4 heavy steps",
+		"Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.",
+		"CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.",
 		"Building, deploying, implementing and fixing states count as heavy steps.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("System body missing %q:\n%s", want, body)
 		}
+	}
+
+	var headerRow, hostRow, normalRow, builderRow string
+	for _, row := range strings.Split(body, "\n") {
+		trimmed := strings.TrimRight(row, " ")
+		switch {
+		case strings.HasPrefix(trimmed, "SCOPE"):
+			headerRow = trimmed
+		case strings.HasPrefix(trimmed, "host slice"):
+			hostRow = trimmed
+		case strings.HasPrefix(trimmed, "step (normal)"):
+			normalRow = trimmed
+		case strings.HasPrefix(trimmed, "step (builder)"):
+			builderRow = trimmed
+		}
+	}
+	for _, want := range []string{"SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"} {
+		if !strings.Contains(headerRow, want) {
+			t.Fatalf("cgroup header row = %q, missing %q", headerRow, want)
+		}
+	}
+	if displayWidth(headerRow) > 79 {
+		t.Fatalf("cgroup header row is %d wide, want compact <= 79: %q", displayWidth(headerRow), headerRow)
+	}
+	for _, tc := range []struct {
+		name string
+		row  string
+		want []string
+	}{
+		{"host", hostRow, []string{"host slice", "40G", "48G", "8G"}},
+		{"normal step", normalRow, []string{"step (normal)", "5G", "7G", "1G", "400% (4 cores)", "512"}},
+		{"builder step", builderRow, []string{"step (builder)", "8G", "12G", "2G", "400% (4 cores)", "512"}},
+	} {
+		for _, want := range tc.want {
+			if !strings.Contains(tc.row, want) {
+				t.Fatalf("%s row = %q, missing %q", tc.name, tc.row, want)
+			}
+		}
+		if index := strings.Index(tc.row, "40G"); tc.name == "host" && (index < 0 || index > 20) {
+			t.Fatalf("host value column pushed off to index %d: %q", index, tc.row)
+		}
+	}
+
+	// The compact table still fits and shows every column at the minimum TUI
+	// width, where the previous stretched scope column hid the values.
+	narrow := systemFrame(model, 143, 30, false)
+	narrowBody := strings.Join(narrow[HeaderBandRows:len(narrow)-1], "\n")
+	narrowHost := ""
+	for _, row := range strings.Split(narrowBody, "\n") {
+		if strings.HasPrefix(row, "host slice") {
+			narrowHost = row
+			break
+		}
+	}
+	for _, want := range []string{"40G", "48G", "8G"} {
+		if !strings.Contains(narrowHost, want) {
+			t.Fatalf("minimum-width host row = %q, missing %q", narrowHost, want)
+		}
+	}
+}
+
+func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
+	model := testModel()
+	model.key("ctrl-s")
+	model.applySystem(serverLimitsTestView(), "")
+	if systemTableMinWidth != 79 {
+		t.Fatalf("table minimum width = %d, want 79", systemTableMinWidth)
+	}
+	lines := model.systemLines(systemTableMinWidth-1, false)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"host slice",
+		"  Memory high  40G",
+		"  Memory max   48G",
+		"  Swap max      8G",
+		"  CPU quota     -",
+		"  Tasks         -",
+		"step (normal)",
+		"  Memory high  5G",
+		"  Memory max   7G",
+		"  Swap max      1G",
+		"  CPU quota     400% (4 cores)",
+		"  Tasks         512",
+		"step (builder)",
+		"  Memory high  8G",
+		"  Memory max   12G",
+		"  Swap max      2G",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("stacked narrow body missing %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "SCOPE") || strings.Contains(joined, "MEMORY HIGH") {
+		t.Fatalf("stacked narrow body rendered table headers:\n%s", joined)
 	}
 }
 

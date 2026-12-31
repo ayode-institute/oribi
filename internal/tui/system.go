@@ -144,24 +144,27 @@ func systemTasks(value int) string {
 	return strconv.Itoa(value)
 }
 
-func systemTableWidths(width int) (scope, high, max, swapMax, cpu, tasks int) {
-	high, max, swapMax, cpu, tasks = 12, 12, 12, 16, 8
-	fixed := high + max + swapMax + cpu + tasks + 5
-	scope = width - fixed
-	if scope < 18 {
-		scope = 18
-	}
-	return scope, high, max, swapMax, cpu, tasks
-}
+// The cgroup table keeps fixed compact columns. Stretching scope to consume
+// the spare width pushed every value column out of view.
+const (
+	systemTableScopeWidth = 14
+	systemTableHighWidth  = 12
+	systemTableMaxWidth   = 12
+	systemTableSwapWidth  = 12
+	systemTableCPUWidth   = 16
+	systemTableTasksWidth = 8
+	systemTableMinWidth   = systemTableScopeWidth + systemTableHighWidth +
+		systemTableMaxWidth + systemTableSwapWidth + systemTableCPUWidth +
+		systemTableTasksWidth + 5
+)
 
-func systemTableColumns(width int, scope, high, max, swapMax, cpu, tasks string) string {
-	scopeWidth, highWidth, maxWidth, swapWidth, cpuWidth, tasksWidth := systemTableWidths(width)
-	return line(line(scope, scopeWidth)+" "+
-		line(high, highWidth)+" "+
-		line(max, maxWidth)+" "+
-		line(swapMax, swapWidth)+" "+
-		line(cpu, cpuWidth)+" "+
-		line(tasks, tasksWidth), width)
+func systemTableColumns(scope, high, max, swapMax, cpu, tasks string) string {
+	return line(scope, systemTableScopeWidth) + " " +
+		line(high, systemTableHighWidth) + " " +
+		line(max, systemTableMaxWidth) + " " +
+		line(swapMax, systemTableSwapWidth) + " " +
+		line(cpu, systemTableCPUWidth) + " " +
+		line(tasks, systemTableTasksWidth)
 }
 
 func systemCgroupCells(cgroup render.ServerLimitsCgroup) (high, max, swapMax, cpu, tasks string) {
@@ -256,15 +259,35 @@ func (m *Model) systemLines(width int, colour bool) []string {
 	add(&lines, "")
 	add(&lines, "CGROUP LIMITS")
 	lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
-	scope, high, max, swapMax, cpu, tasks := systemTableWidths(width)
-	add(&lines, systemTableColumns(width, line("SCOPE", scope), line("MEMORY HIGH", high), line("MEMORY MAX", max), line("SWAP MAX", swapMax), line("CPU QUOTA", cpu), line("TASKS", tasks)))
-	appendRow := func(scope string, cgroup render.ServerLimitsCgroup) {
-		h, mx, sw, c, t := systemCgroupCells(cgroup)
-		add(&lines, systemTableColumns(width, scope, h, mx, sw, c, t))
+	if width < systemTableMinWidth {
+		// Too narrow for one-line rows: show each scope's limits stacked so no
+		// value is pushed out of view.
+		appendStacked := func(scope string, cgroup render.ServerLimitsCgroup) {
+			add(&lines, scope)
+			h, mx, sw, c, t := systemCgroupCells(cgroup)
+			add(&lines, "  Memory high  "+h)
+			add(&lines, "  Memory max   "+mx)
+			add(&lines, "  Swap max      "+sw)
+			add(&lines, "  CPU quota     "+c)
+			add(&lines, "  Tasks         "+t)
+		}
+		appendStacked("host slice", limits.Host.Cgroup)
+		appendStacked("step (normal)", limits.Step.Cgroup)
+		appendStacked("step (builder)", limits.Step.Builder)
+	} else {
+		add(&lines, systemTableColumns("SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS"))
+		lines[len(lines)-1] = style(lines[len(lines)-1], boldStyle, colour)
+		appendRow := func(scope string, cgroup render.ServerLimitsCgroup) {
+			h, mx, sw, c, t := systemCgroupCells(cgroup)
+			add(&lines, systemTableColumns(scope, h, mx, sw, c, t))
+		}
+		appendRow("host slice", limits.Host.Cgroup)
+		appendRow("step (normal)", limits.Step.Cgroup)
+		appendRow("step (builder)", limits.Step.Builder)
 	}
-	appendRow("host slice", limits.Host.Cgroup)
-	appendRow("step (normal)", limits.Step.Cgroup)
-	appendRow("step (builder)", limits.Step.Builder)
+	add(&lines, "")
+	add(&lines, "Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.")
+	add(&lines, "CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.")
 
 	add(&lines, "")
 	add(&lines, "CONCURRENCY")
