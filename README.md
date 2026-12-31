@@ -788,13 +788,19 @@ on the issue's line in the fixed-width `DURATION` column in the form
 or unreadable instant leaves the duration cell blank rather than inventing one.
 Each held lease is prefixed `HELD ` at the start of the `LOCATOR` column,
 directly beneath the `L` in `LOCATOR` and aligned with its issue, with the
-duration cell left blank. The **right bottom pane** is the WAIT LEASES
-table, separated from the top pane by a horizontal divider heading whose title
-also carries the `AHEAD` and `ISSUE` column titles. Waiting issues are listed
-with each waiting lease indented below its issue and prefixed `WAIT `. The
-`AHEAD` column shows the writer-recorded FIFO `waitersAhead` count for the
-issue's pending request: `0` for the first in line, `1` for the second, and so
-on; `-` appears when the writer recorded no queue ticket.
+duration cell left blank. The **right bottom pane** is the WAIT LEASES table, separated from the top
+pane by a horizontal divider heading `WAIT LEASES`. The next line continues the
+pane-divider style with the `AHEAD`, `DURATION` and `LOCATOR` column-header
+cells. Waiting issues are listed in the `LOCATOR` column with their recorded
+`AHEAD` count and their waiting duration displayed once on the issue line in
+the fixed-width `DURATION` column, using the writer-recorded start instant of
+the pending lease request; an absent or unreadable instant leaves the duration
+cell blank. Each waiting lease is prefixed `WAIT ` at the start of the `LOCATOR`
+column, directly beneath the `L` in `LOCATOR` and aligned with its issue, with
+the duration cell left blank. The `AHEAD` column shows the writer-recorded FIFO
+`waitersAhead` count for the issue's pending request: `0` for the first in
+line, `1` for the second, and so on; `-` appears when the writer recorded no
+queue ticket.
 Leases in the left pane must have a
 recorded state of `held`; pending and empty states are omitted there. In the
 right panes, an issue that holds any lease is shown in green text, while an

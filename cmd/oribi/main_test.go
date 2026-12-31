@@ -34,7 +34,8 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 				Lease: &records.Lease{
 					State: records.LeasePending,
 					Pending: &records.LeasePendingDetail{
-						Keys: []string{"pending:z", "pending:a"},
+						Keys:  []string{"pending:z", "pending:a"},
+						Since: "2026-12-30T10:05:00Z",
 					},
 				},
 			},
@@ -67,6 +68,11 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 		"repo-00000002": "",
 		"repo-00000003": "",
 	}
+	wantWaitingSince := map[string]string{
+		"repo-00000001": "",
+		"repo-00000002": "2026-12-30T10:05:00Z",
+		"repo-00000003": "",
+	}
 	for _, row := range state.rows {
 		if !reflect.DeepEqual(row.HeldLeases, wantHeld[row.Key]) {
 			t.Fatalf("row %s held leases = %q, want %q", row.Key, row.HeldLeases, wantHeld[row.Key])
@@ -76,6 +82,9 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 		}
 		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
 			t.Fatalf("row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
+		}
+		if row.WaitingLeaseSince != wantWaitingSince[row.Key] {
+			t.Fatalf("row %s waiting lease since = %q, want %q", row.Key, row.WaitingLeaseSince, wantWaitingSince[row.Key])
 		}
 	}
 	for _, row := range state.previousRows() {
@@ -87,6 +96,9 @@ func TestViewStateAttachesHeldAndWaitingLeaseKeysToRows(t *testing.T) {
 		}
 		if !reflect.DeepEqual(row.WaitingLeases, wantWaiting[row.Key]) {
 			t.Fatalf("previous row %s waiting leases = %q, want %q", row.Key, row.WaitingLeases, wantWaiting[row.Key])
+		}
+		if row.WaitingLeaseSince != wantWaitingSince[row.Key] {
+			t.Fatalf("previous row %s waiting lease since = %q, want %q", row.Key, row.WaitingLeaseSince, wantWaitingSince[row.Key])
 		}
 	}
 	if warned := state.rows[1].WaitersAhead; warned != nil {
@@ -161,6 +173,57 @@ func TestViewStateAttachesRecordedFIFOWaitersAheadToRows(t *testing.T) {
 		if !reflect.DeepEqual(row.WaitersAhead, want[row.Key]) {
 			t.Fatalf("row %s waiters ahead = %v, want %v", row.Key, derefInt(row.WaitersAhead), derefInt(want[row.Key]))
 		}
+	}
+}
+
+func TestViewStateAttachesWaitingLeaseSinceFromWorkflowFallback(t *testing.T) {
+	state := &viewState{}
+	payload := elandview.LivePayload{
+		Document: render.Live{Instances: []render.Instance{
+			{
+				Key: "repo-00000001",
+				Lease: &records.Lease{
+					State: records.LeasePending,
+					Pending: &records.LeasePendingDetail{
+						Keys: []string{"build:global"},
+					},
+				},
+				Workflow: &records.Workflow{
+					Status: records.StatusSuspended,
+					Suspension: &records.Suspension{
+						Reason: records.ReasonLease,
+						Since:  "2026-12-30T11:00:00Z",
+						Lease:  &records.LeaseSuspension{Pending: []string{"build:global"}},
+					},
+				},
+			},
+			{
+				Key: "repo-00000002",
+				Lease: &records.Lease{
+					State: records.LeasePending,
+					Pending: &records.LeasePendingDetail{
+						Keys: []string{"build:global"},
+					},
+				},
+				Workflow: &records.Workflow{
+					Status: records.StatusSuspended,
+					Suspension: &records.Suspension{
+						Reason: records.ReasonQuestion,
+						Since:  "2026-12-30T11:30:00Z",
+					},
+				},
+			},
+		}},
+		Rows: []tui.Row{
+			{Key: "repo-00000001"}, {Key: "repo-00000002"},
+		},
+	}
+	state.update(payload)
+	if got := state.rows[0].WaitingLeaseSince; got != "2026-12-30T11:00:00Z" {
+		t.Fatalf("row 1 waiting lease since = %q, want workflow lease suspension instant", got)
+	}
+	if got := state.rows[1].WaitingLeaseSince; got != "" {
+		t.Fatalf("row 2 waiting lease since = %q, want empty for non-lease suspension", got)
 	}
 }
 
