@@ -251,6 +251,14 @@ func (c *Client) Models(ctx context.Context) ([]render.ModelUsage, error) {
 	return rows, err
 }
 
+// ServerLimits returns Eland's current server-limits configuration and host
+// slice state.
+func (c *Client) ServerLimits(ctx context.Context) (render.ServerLimitsView, error) {
+	var view render.ServerLimitsView
+	err := c.call(ctx, "get_server_limits", map[string]any{}, &view)
+	return view, err
+}
+
 // Queues lists every queue in use by the Eland instance.
 func (c *Client) Queues(ctx context.Context) (render.QueueListView, error) {
 	var view render.QueueListView

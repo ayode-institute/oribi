@@ -189,6 +189,27 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			queueReads <- queuesMsg{view: view, failure: failure}
 		}()
 	}
+	systemReads := make(chan systemMsg, 1)
+	systemFetching, systemAgain := false, false
+	requestSystem := func() {
+		if model.SystemFetch == nil {
+			return
+		}
+		if systemFetching {
+			systemAgain = true
+			return
+		}
+		systemFetching = true
+		model.SystemPending = true
+		go func() {
+			view, err := model.SystemFetch()
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			systemReads <- systemMsg{view: view, failure: failure}
+		}()
+	}
 	queueMessageReads := make(chan queueMessagesMsg, 1)
 	queueMessageFetching := false
 	queueMessageAgain := false
@@ -317,6 +338,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 		requestQueues()
 		requestQueueMessages(false)
 	}
+	if model.SystemOpen {
+		requestSystem()
+	}
 	loader.sync(selectionForces{})
 	draw()
 
@@ -381,6 +405,13 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 				requestQueues()
 			}
 			requestQueueMessages(false)
+		case msg := <-systemReads:
+			systemFetching = false
+			model.applySystem(msg.view, msg.failure)
+			if systemAgain {
+				systemAgain = false
+				requestSystem()
+			}
 		case msg := <-queueMessageReads:
 			queueMessageFetching = false
 			model.applyQueueMessages(msg.view, msg.queueID, msg.failure)
@@ -426,6 +457,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			if model.QueuesOpen {
 				requestQueues()
 			}
+			if model.SystemOpen {
+				requestSystem()
+			}
 		case <-cpuPrime:
 			stats = sampler.sample()
 		case <-hostTicker.C:
@@ -452,6 +486,7 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			wasModelsOpen := model.ModelsOpen
 			wasJobsOpen := model.JobsOpen
 			wasQueuesOpen := model.QueuesOpen
+			wasSystemOpen := model.SystemOpen
 			if !model.key(key) {
 				return nil
 			}
@@ -478,6 +513,9 @@ func Run(model *Model, refresh Refresh, details Details, logs Logs, historyStats
 			}
 			if model.QueuesOpen {
 				requestQueueMessages(key == "refresh")
+			}
+			if model.SystemOpen && (!wasSystemOpen || key == "refresh") {
+				requestSystem()
 			}
 			textMode.Store(model.AnswerPrompt != nil || model.decisionWantsText() || model.AssistantWantsText())
 			if request := model.takePendingAnswer(); request != nil {
@@ -587,6 +625,12 @@ type queuesMsg struct {
 	failure string
 }
 
+// systemMsg is one completed server-limits read.
+type systemMsg struct {
+	view    render.ServerLimitsView
+	failure string
+}
+
 // queueMessagesMsg is one completed queue-message read.
 type queueMessagesMsg struct {
 	queueID string
@@ -653,9 +697,9 @@ func (m *Model) key(pressed string) bool {
 	if m.DecisionActions != nil {
 		return m.decisionActionsKey(pressed)
 	}
-	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D, Ctrl-J, Ctrl-Q and Ctrl-A switch the top-level
-	// tabs from anywhere outside a modal editor, including from a body pane or the
-	// tab layer itself.
+	// Ctrl-W, Ctrl-E, Ctrl-L, Ctrl-D, Ctrl-J, Ctrl-Q, Ctrl-A and Ctrl-S switch the
+	// top-level tabs from anywhere outside a modal editor, including from a body
+	// pane or the tab layer itself.
 	switch pressed {
 	case "ctrl-w":
 		if m.activeTabIndex() != 0 {
@@ -692,6 +736,11 @@ func (m *Model) key(pressed string) bool {
 			m.setActiveTab(6)
 		}
 		return true
+	case "ctrl-s":
+		if m.activeTabIndex() != 7 {
+			m.setActiveTab(7)
+		}
+		return true
 	}
 	if m.Focus == FocusTabs {
 		switch pressed {
@@ -715,6 +764,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQueueFocus(FocusQueueList)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModels)
+			case m.SystemOpen:
+				m.setFocus(FocusSystem)
 			default:
 				m.setFocus(FocusJobs)
 			}
@@ -733,6 +784,8 @@ func (m *Model) key(pressed string) bool {
 				m.setQueueFocus(FocusQueueMessage)
 			case m.ModelsOpen:
 				m.setModelFocus(FocusModelAlternatives)
+			case m.SystemOpen:
+				m.setFocus(FocusSystem)
 			default:
 				m.setFocus(FocusSelection)
 			}
@@ -740,7 +793,7 @@ func (m *Model) key(pressed string) bool {
 		case "quit":
 			return false
 		case "escape":
-			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen {
+			if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen || m.SystemOpen {
 				m.setActiveTab(0)
 			}
 			return true
@@ -752,7 +805,7 @@ func (m *Model) key(pressed string) bool {
 			}
 			return true
 		}
-		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen {
+		if m.QuestionsOpen || m.LeasesOpen || m.DependenciesOpen || m.JobsOpen || m.QueuesOpen || m.ModelsOpen || m.SystemOpen {
 			return true
 		}
 	}
@@ -773,6 +826,9 @@ func (m *Model) key(pressed string) bool {
 	}
 	if m.ModelsOpen {
 		return m.modelsKey(pressed)
+	}
+	if m.SystemOpen {
+		return m.systemKey(pressed)
 	}
 	if pressed == "escalations" {
 		m.toggleQuestions()
@@ -1249,6 +1305,8 @@ func readKeysWithText(input io.Reader, output chan<- string, textMode *atomic.Bo
 			output <- "graphic"
 		case 0x01: // Ctrl-A
 			output <- "ctrl-a"
+		case 0x13: // Ctrl-S
+			output <- "ctrl-s"
 		case 0x17: // Ctrl-W
 			output <- "ctrl-w"
 		case 0x05: // Ctrl-E

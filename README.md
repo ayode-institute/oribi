@@ -749,21 +749,22 @@ sd  suspended 1h    1h0m0s  …ll-request-2      -     -        - …0000011 | g
 | 5 | process-count history | `Disk` queue depth | (blank; reserved) |
 | 6 | load history | disk queue-depth history | (blank; reserved) |
 | 7 | machine-total `Net … KB/s` band | fourth configured filesystem (when configured) | the live tally: `2 live · 2 working` |
-| 8 | **Tabs**: `Workflows` / `Escalations` / `Leases` / `Dependencies` / `Jobs` / `Queue` / `Agents` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
+| 8 | **Tabs**: `Workflows` / `Escalations` / `Leases` / `Dependencies` / `Jobs` / `Queue` / `Agents` / `System` (the first character of each is underlined for its accelerator; the active tab is highlighted; the tab layer takes the cursor) | | |
 | 9 | column headings — the title bar | `SELECTED DETAILS` | `SELECTION DETAILS` |
 | 10 … | one line per live or finished instance, with its ST letter | the selected instance's whole record on top and one collection of its log below; the collection strip sits immediately above the history section | details of the centre selection: the selected record line's description, or the complete selected log line and its journal entry |
 | last | control legend for the pane holding the cursor | | |
 
 The **Tabs** row (row 8, immediately below the stats view) switches between the
-seven screens: **Workflows** (the board), **Escalations** (the questions and
+eight screens: **Workflows** (the board), **Escalations** (the questions and
 decisions list), **Leases** (the held-lease view), **Dependencies** (routes
 parked on external dependencies), **Jobs** (operator-scheduled jobs and their
 executions and logs), **Queue** (Nyala work and dead-letter queues, their messages and the
-selected message) and **Agents** (the models currently in use).
+selected message), **Agents** (the models currently in use) and **System**
+(Eland's current server limits and host slice state).
 Each tab's first character
 is underlined as its accelerator: `Ctrl-W` switches to Workflows, `Ctrl-E` to
 Escalations, `Ctrl-L` to Leases, `Ctrl-D` to Dependencies, `Ctrl-J` to Jobs,
-`Ctrl-Q` to Queue and `Ctrl-A` to Agents from any non-modal pane;
+`Ctrl-Q` to Queue, `Ctrl-A` to Agents and `Ctrl-S` to System from any non-modal pane;
 while the cursor is on the tab layer it stays there. `Tab`/`Shift-Tab`
 moves the cursor to the tab layer; `←`/`→` switches the active tab while the
 cursor is there; `Tab` then enters the active screen. The inverse-white cursor is
@@ -812,7 +813,7 @@ layer, the left lease list, the right top HELD pane and the right bottom WAIT
 pane; `←`/`→` switch to the lease list or HELD pane; and `↑`/`↓`, `PgUp`/`PgDn`,
 `Home`/`End` move within the focused pane. Each pane scrolls independently and
 shows a scrollbar when its lines outgrow the window. `Esc` returns to Workflows;
-`Ctrl-W`, `Ctrl-E`, `Ctrl-L`, `Ctrl-D`, `Ctrl-J`, `Ctrl-Q` and `Ctrl-A` switch screens from anywhere
+`Ctrl-W`, `Ctrl-E`, `Ctrl-L`, `Ctrl-D`, `Ctrl-J`, `Ctrl-Q`, `Ctrl-A` and `Ctrl-S` switch screens from anywhere
 outside a modal editor.
 
 The **Dependencies** view presents routes parked on external dependencies. The
@@ -885,6 +886,22 @@ was selected, and why (for example `cost`, `random` or `preferred`).
 middle issues pane and the bottom alternatives pane. `Esc` returns to
 Workflows, and `R` refreshes the model read. A failed refresh keeps the previous
 rows and reports the error in the control legend and agents status.
+
+The **System** view, opened with `Ctrl-S`, displays Eland's `get_server_limits`
+response in a single scrollable pane. It states whether server limits are
+enabled, disabled (a configuration file exists but configures no limits), or
+not configured (the limits file was not found), followed by the config path,
+version, host slice state (`active`, `inactive`, or `none` when no host memory
+limits are configured) and the free-memory reserve required before new launches.
+A `CGROUP LIMITS` table shows the host slice, ordinary step and builder step
+profiles with columns for memory high, memory max, swap max, CPU quota (a
+multiple of 100 is shown as both percent and whole cores) and tasks; unset
+values read `-` and unset concurrency caps read `not set` rather than zero. A
+`CONCURRENCY` section states the active-route and heavy-step caps. `Tab` and
+`Shift-Tab` move the cursor between the tab layer and the System pane,
+`↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the pane, `Esc` returns to
+Workflows, and `R` refreshes. A failed refresh keeps the last successful limits
+and reports the error alongside them in the pane and control legend.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'
@@ -1333,10 +1350,10 @@ keeps its previous value until a real interval has passed.
 | `Home` / `End` | the first or last job-list row, or the start or end of the pane |
 | `←` / `→` | on the `logs` strip or in the log pane, choose the collection; on a history row, walk its MCP-server nodes |
 | `f` | start or stop **follow** in the records or log pane, offered only at the newest entry — or on a history log's identity banner, which then takes that entry: while the cursor is on it a new line carries it along |
-| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, between the tab layer, the current list, the history list and the detail pane on Escalations, between the tab layer and the two panes on Leases, between the tab layer and the two panes on Dependencies, between the tab layer and the four panes on Jobs, or between the tab layer and the three panes on Agents, forward or back |
-| `←` / `→` | on the tab layer, switch between Workflows, Escalations, Leases, Dependencies, Jobs and Agents; in Escalations, switch between the current list and the history list; in Leases, switch between the lease list and the issue list; in Dependencies, switch between the dependency list and the parked issues pane; in Jobs, switch between the job table, executions, stdout and stderr |
-| `Ctrl-W` / `Ctrl-E` / `Ctrl-L` / `Ctrl-D` / `Ctrl-J` / `Ctrl-A` | switch the top-level screen to **Workflows** / **Escalations** / **Leases** / **Dependencies** / **Jobs** / **Agents** from any non-modal pane |
-| `Esc` | close the Leases, Dependencies, Jobs or Agents view and return to Workflows |
+| `Tab` / `Shift-Tab` | move the cursor between the tab layer, the job list, the records, the log and the selection details on Workflows, between the tab layer, the current list, the history list and the detail pane on Escalations, between the tab layer and the two panes on Leases, between the tab layer and the two panes on Dependencies, between the tab layer and the four panes on Jobs, between the tab layer and the three panes on Agents, or between the tab layer and the single pane on System, forward or back |
+| `←` / `→` | on the tab layer, switch between Workflows, Escalations, Leases, Dependencies, Jobs, Queue, Agents and System; in Escalations, switch between the current list and the history list; in Leases, switch between the lease list and the issue list; in Dependencies, switch between the dependency list and the parked issues pane; in Jobs, switch between the job table, executions, stdout and stderr |
+| `Ctrl-W` / `Ctrl-E` / `Ctrl-L` / `Ctrl-D` / `Ctrl-J` / `Ctrl-Q` / `Ctrl-A` / `Ctrl-S` | switch the top-level screen to **Workflows** / **Escalations** / **Leases** / **Dependencies** / **Jobs** / **Queue** / **Agents** / **System** from any non-modal pane |
+| `Esc` | close the Leases, Dependencies, Jobs, Queue, Agents or System view and return to Workflows |
 | `t` / `g` | in the job list, show the selected job's **text** (progress analysis) or **graphic** (owning-agent route diagram) in the right column |
 | `p` | on an open job line in the Workflows job list whose newest Sassaby `@control` state is `running`, ask Eland to pause the instance; unavailable for `pause-effective`, `pause-requested`, `resume-requested` and absent `@control` rows |
 | `r` | on an open job line whose newest Sassaby `@control` state is `pause-effective` (paused), ask Eland to resume the instance; on the job list's completed job line, ask to remove its terminal index link (`_succeeded` or `_closed`) (y/n). The two states are mutually exclusive; lowercase `r` no longer refreshes |

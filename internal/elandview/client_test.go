@@ -87,6 +87,18 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 				"messages": map[string]any{"type": "array"},
 			},
 		}
+		serverLimitsSchema := map[string]any{
+			"$schema":  "https://json-schema.org/draft/2020-12/schema",
+			"type":     "object",
+			"required": []any{"present", "enabled", "configPath", "version", "host", "step", "concurrency", "hostSlice", "hostScopeActive"},
+			"properties": map[string]any{
+				"present": map[string]any{"type": "boolean"}, "enabled": map[string]any{"type": "boolean"},
+				"configPath": map[string]any{"type": "string"}, "version": map[string]any{"type": "number"},
+				"host": map[string]any{"type": "object"}, "step": map[string]any{"type": "object"},
+				"concurrency": map[string]any{"type": "object"},
+				"hostSlice":   map[string]any{"type": "string"}, "hostScopeActive": map[string]any{"type": "boolean"},
+			},
+		}
 		var structured any
 		switch rpc.Params.Name {
 		case "view_schemas":
@@ -95,6 +107,7 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 				"schemas": map[string]any{
 					"get_live_view": schema, "get_models_view": modelsSchema,
 					"list_queues": queuesSchema, "get_queue_messages": queueMessagesSchema,
+					"get_server_limits": serverLimitsSchema,
 				},
 			}
 		case "list_queues":
@@ -131,6 +144,21 @@ func fakeEland(t *testing.T, mutable *atomic.Bool, fail *atomic.Bool, version st
 					"rows":      "not-an-array",
 					"questions": []any{},
 				}
+			}
+		case "get_server_limits":
+			structured = map[string]any{
+				"present": true, "enabled": true, "configPath": "/home/operator/.config/server-limits.json", "version": float64(1),
+				"host": map[string]any{
+					"cgroup":             map[string]any{"memoryHigh": "40G", "memoryMax": "48G", "memorySwapMax": "8G", "cpuQuotaPercent": float64(0), "tasksMax": float64(0)},
+					"minAvailableMemory": "12G",
+				},
+				"step": map[string]any{
+					"cgroup":  map[string]any{"memoryHigh": "5G", "memoryMax": "7G", "memorySwapMax": "1G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
+					"builder": map[string]any{"memoryHigh": "8G", "memoryMax": "12G", "memorySwapMax": "2G", "cpuQuotaPercent": float64(400), "tasksMax": float64(512)},
+				},
+				"concurrency":     map[string]any{"maxActiveRoutes": float64(8), "maxHeavySteps": float64(4)},
+				"hostSlice":       "eland.slice",
+				"hostScopeActive": true,
 			}
 		case "get_models_view":
 			structured = []any{
@@ -237,6 +265,29 @@ func TestClientModelsValidatesModelRows(t *testing.T) {
 		rows[0].Issues[0].Issue != "org/repo#1" || len(rows[0].Alternatives) != 1 ||
 		!rows[0].Alternatives[0].Selected || rows[0].Alternatives[0].Reason != "cost" {
 		t.Fatalf("models = %+v", rows)
+	}
+}
+
+func TestClientServerLimitsValidatesResponse(t *testing.T) {
+	var mutable, fail atomic.Bool
+	server := fakeEland(t, &mutable, &fail, "")
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, err := client.ServerLimits(context.Background())
+	if err != nil {
+		t.Fatalf("ServerLimits: %v", err)
+	}
+	if !limits.Present || !limits.Enabled || limits.Version != 1 ||
+		limits.ConfigPath != "/home/operator/.config/server-limits.json" ||
+		limits.Host.Cgroup.MemoryHigh != "40G" || limits.Host.Cgroup.MemoryMax != "48G" ||
+		limits.Host.Cgroup.MemorySwapMax != "8G" || limits.Host.MinAvailableMemory != "12G" ||
+		limits.Step.Cgroup.MemoryHigh != "5G" || limits.Step.Cgroup.CPUQuotaPercent != 400 ||
+		limits.Step.Builder.MemoryMax != "12G" || limits.Concurrency.MaxActiveRoutes != 8 ||
+		limits.Concurrency.MaxHeavySteps != 4 || limits.HostSlice != "eland.slice" || !limits.HostScopeActive {
+		t.Fatalf("limits = %+v", limits)
 	}
 }
 

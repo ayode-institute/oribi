@@ -1,0 +1,347 @@
+// © 2024–2026 ĀYŌDÈ: Organization for the Advancement of Youth through Opportunities in Digital Education.
+// SPDX-License-Identifier: MIT
+//
+// Licensed under the MIT License. See LICENSE in the repository root.
+// https://ayode.institute
+
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ayode-institute/oribi/internal/render"
+	"github.com/ayode-institute/oribi/internal/textwidth"
+)
+
+func serverLimitsTestView() render.ServerLimitsView {
+	return render.ServerLimitsView{
+		Present:    true,
+		Enabled:    true,
+		ConfigPath: "/home/operator/.config/server-limits.json",
+		Version:    1,
+		Host: render.ServerLimitsHost{
+			Cgroup: render.ServerLimitsCgroup{
+				MemoryHigh: "40G", MemoryMax: "48G", MemorySwapMax: "8G",
+			},
+			MinAvailableMemory: "12G",
+		},
+		Step: render.ServerLimitsStep{
+			Cgroup: render.ServerLimitsCgroup{
+				MemoryHigh: "5G", MemoryMax: "7G", MemorySwapMax: "1G",
+				CPUQuotaPercent: 400, TasksMax: 512,
+			},
+			Builder: render.ServerLimitsCgroup{
+				MemoryHigh: "8G", MemoryMax: "12G", MemorySwapMax: "2G",
+				CPUQuotaPercent: 400, TasksMax: 512,
+			},
+		},
+		Concurrency:     render.ServerLimitsConcurrency{MaxActiveRoutes: 8, MaxHeavySteps: 4},
+		HostSlice:       "eland.slice",
+		HostScopeActive: true,
+	}
+}
+
+func systemFrame(model *Model, width, height int, colour bool) []string {
+	return split(model.Render(width, height, sampleStats(), &hostSampler{}, time.Now(), colour))
+}
+
+func TestSystemViewCtrlSOpensAndShowsConfiguredLimits(t *testing.T) {
+	model := testModel()
+	model.key("ctrl-s")
+	if !model.SystemOpen || model.Focus != FocusSystem {
+		t.Fatalf("ctrl-s: SystemOpen=%t focus=%d", model.SystemOpen, model.Focus)
+	}
+	if model.activeTabIndex() != 7 {
+		t.Fatalf("active tab = %d, want System", model.activeTabIndex())
+	}
+	if !strings.Contains(model.hintBar(), "system · limits |") {
+		t.Fatalf("hint while on system = %q, want system legend", model.hintBar())
+	}
+
+	coloured := systemFrame(model, 160, 30, true)
+	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mS\x1b[24mystem") {
+		t.Fatalf("tab row = %q, want underlined System accelerator", coloured[HeaderBandRows-2])
+	}
+	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "SYSTEM · SERVER LIMITS") ||
+		!strings.Contains(coloured[HeaderBandRows-1], titleBarStyle) {
+		t.Fatalf("title bar = %q, want styled SYSTEM heading", coloured[HeaderBandRows-1])
+	}
+	plain := systemFrame(model, 160, 30, false)
+	if !strings.Contains(strings.Join(plain, "\n"), "server limits not read") {
+		t.Fatalf("unloaded frame missing notice:\n%s", strings.Join(plain, "\n"))
+	}
+	model.SystemPending = true
+	plain = systemFrame(model, 160, 30, false)
+	if !strings.Contains(strings.Join(plain, "\n"), "reading server limits…") {
+		t.Fatalf("pending frame missing notice:\n%s", strings.Join(plain, "\n"))
+	}
+
+	model.applySystem(serverLimitsTestView(), "")
+	if model.SystemPending || model.SystemErr != "" || !model.SystemLoaded {
+		t.Fatalf("apply: pending=%t err=%q loaded=%t", model.SystemPending, model.SystemErr, model.SystemLoaded)
+	}
+	if !strings.Contains(model.hintBar(), "system · limits · enabled") {
+		t.Fatalf("loaded hint = %q", model.hintBar())
+	}
+	for _, row := range systemFrame(model, 160, 30, false) {
+		if strings.Contains(row, "\x1b[") {
+			t.Fatalf("plain System frame carries an escape: %q", row)
+		}
+	}
+	plain = systemFrame(model, 160, 30, false)
+	body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
+	for _, want := range []string{
+		"Server limits   enabled",
+		"Config file     /home/operator/.config/server-limits.json",
+		"Version         1",
+		"Host slice      eland.slice · active",
+		"Memory reserve  12G free memory required before new launches",
+		"CGROUP LIMITS",
+		"SCOPE", "MEMORY HIGH", "MEMORY MAX", "SWAP MAX", "CPU QUOTA", "TASKS",
+		"host slice", "40G", "48G", "8G",
+		"step (normal)", "5G", "7G", "1G", "400% (4 cores)", "512",
+		"step (builder)", "8G", "12G", "2G",
+		"CONCURRENCY",
+		"Active route cap    8 active routes",
+		"Heavy step cap      4 heavy steps",
+		"Building, deploying, implementing and fixing states count as heavy steps.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("System body missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestSystemViewDisabledAndAbsentConfigs(t *testing.T) {
+	t.Run("disabled present file", func(t *testing.T) {
+		model := testModel()
+		model.key("ctrl-s")
+		model.applySystem(render.ServerLimitsView{
+			Present: true, Enabled: false,
+			ConfigPath: "/home/operator/.config/server-limits.json", Version: 1,
+		}, "")
+		if !strings.Contains(model.hintBar(), "system · limits · disabled") {
+			t.Fatalf("hint = %q, want disabled status", model.hintBar())
+		}
+		plain := systemFrame(model, 160, 30, false)
+		body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
+		for _, want := range []string{
+			"Server limits   disabled (file present but no limits configured)",
+			"Config file     /home/operator/.config/server-limits.json",
+			"Host slice      none",
+			"Memory reserve  not configured",
+			"No server limits are enabled; Eland is running without these caps.",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("disabled body missing %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "CGROUP LIMITS") || strings.Contains(body, "CONCURRENCY") {
+			t.Fatalf("disabled body rendered limit tables:\n%s", body)
+		}
+	})
+
+	t.Run("absent config file", func(t *testing.T) {
+		model := testModel()
+		model.key("ctrl-s")
+		model.applySystem(render.ServerLimitsView{
+			Present: false, Enabled: false,
+			ConfigPath: "/home/operator/.config/server-limits.json",
+		}, "")
+		plain := systemFrame(model, 160, 30, false)
+		body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
+		for _, want := range []string{
+			"Server limits   not configured (limits file not found)",
+			"Config file     /home/operator/.config/server-limits.json (not found)",
+			"Version         -",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("absent body missing %q:\n%s", want, body)
+			}
+		}
+	})
+
+	t.Run("unset values are dashes not zeros", func(t *testing.T) {
+		model := testModel()
+		model.key("ctrl-s")
+		view := serverLimitsTestView()
+		view.Concurrency = render.ServerLimitsConcurrency{}
+		view.Step.Builder = render.ServerLimitsCgroup{}
+		model.applySystem(view, "")
+		plain := systemFrame(model, 160, 30, false)
+		body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
+		for _, want := range []string{
+			"Active route cap    not set",
+			"Heavy step cap      not set",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("unset concurrency missing %q:\n%s", want, body)
+			}
+		}
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "step (builder)") {
+				if !strings.Contains(line, "-") || strings.Contains(line, "0%") || strings.Contains(line, " 0 ") {
+					t.Fatalf("builder row renders unset values as numbers: %q", line)
+				}
+				break
+			}
+		}
+	})
+}
+
+func TestSystemViewRefreshErrorsKeepPreviousLimits(t *testing.T) {
+	model := testModel()
+	model.key("ctrl-s")
+	model.applySystem(render.ServerLimitsView{}, "connection refused")
+	if model.SystemLoaded {
+		t.Fatal("failed initial read marked loaded")
+	}
+	if !strings.Contains(model.hintBar(), "unavailable: connection refused") {
+		t.Fatalf("initial error hint = %q", model.hintBar())
+	}
+	plain := systemFrame(model, 160, 30, false)
+	if !strings.Contains(strings.Join(plain, "\n"), "server limits unavailable: connection refused") {
+		t.Fatalf("initial error frame missing message:\n%s", strings.Join(plain, "\n"))
+	}
+
+	model.applySystem(serverLimitsTestView(), "")
+	model.applySystem(render.ServerLimitsView{}, "eland unavailable")
+	if !model.SystemLoaded || model.SystemErr != "eland unavailable" {
+		t.Fatalf("failed refresh: loaded=%t err=%q", model.SystemLoaded, model.SystemErr)
+	}
+	if !strings.Contains(model.hintBar(), "refresh failed: eland unavailable") {
+		t.Fatalf("stale hint = %q", model.hintBar())
+	}
+	plain = systemFrame(model, 160, 30, false)
+	body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
+	for _, want := range []string{
+		"Host slice      eland.slice · active",
+		"Refresh failed  eland unavailable",
+		"40G", "48G",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("stale body missing %q:\n%s", want, body)
+		}
+	}
+
+	updated := serverLimitsTestView()
+	updated.Host.Cgroup.MemoryMax = "64G"
+	model.applySystem(updated, "")
+	if model.SystemErr != "" || model.SystemLimits.Host.Cgroup.MemoryMax != "64G" {
+		t.Fatalf("recovery: err=%q max=%q", model.SystemErr, model.SystemLimits.Host.Cgroup.MemoryMax)
+	}
+	body = strings.Join(systemFrame(model, 160, 30, false)[HeaderBandRows:], "\n")
+	if !strings.Contains(body, "64G") || strings.Contains(body, "Refresh failed") {
+		t.Fatalf("recovered frame = %q", body)
+	}
+}
+
+func TestSystemViewFocusCycleScrollAndClose(t *testing.T) {
+	model := testModel()
+	model.key("ctrl-s")
+	model.applySystem(serverLimitsTestView(), "")
+
+	if model.Focus != FocusSystem {
+		t.Fatalf("open focus = %d, want System", model.Focus)
+	}
+	model.key("tab")
+	if model.Focus != FocusTabs {
+		t.Fatalf("Tab from System moved to focus %d, want tabs", model.Focus)
+	}
+	if !strings.Contains(model.hintBar(), "Tab→system") {
+		t.Fatalf("tab-layer hint = %q", model.hintBar())
+	}
+	model.key("tab")
+	if model.Focus != FocusSystem {
+		t.Fatalf("Tab from tabs moved to focus %d, want System", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusTabs {
+		t.Fatalf("Shift-Tab from System moved to focus %d, want tabs", model.Focus)
+	}
+	model.key("back-tab")
+	if model.Focus != FocusSystem {
+		t.Fatalf("Shift-Tab from tabs moved to focus %d, want System", model.Focus)
+	}
+
+	// At a short height the single pane overflows and scrolls.
+	model.Render(160, 14, sampleStats(), &hostSampler{}, time.Now(), false)
+	if model.SystemOffset != 0 {
+		t.Fatalf("initial offset = %d", model.SystemOffset)
+	}
+	model.key("down")
+	if model.SystemOffset != 1 {
+		t.Fatalf("down offset = %d, want 1", model.SystemOffset)
+	}
+	model.key("page-down")
+	if model.SystemOffset != 1+model.systemBodyRows {
+		t.Fatalf("page-down offset = %d, want %d", model.SystemOffset, 1+model.systemBodyRows)
+	}
+	model.key("end")
+	if model.SystemOffset != model.maxSystemOffset() || model.SystemOffset == 0 {
+		t.Fatalf("end offset = %d, want max %d", model.SystemOffset, model.maxSystemOffset())
+	}
+	model.key("up")
+	if model.SystemOffset != model.maxSystemOffset()-1 {
+		t.Fatalf("up offset = %d, want %d", model.SystemOffset, model.maxSystemOffset()-1)
+	}
+	model.key("home")
+	if model.SystemOffset != 0 {
+		t.Fatalf("home offset = %d, want 0", model.SystemOffset)
+	}
+	rows := systemFrame(model, 160, 14, false)
+	if strings.Contains(rows[HeaderBandRows], "Host slice") || !strings.HasPrefix(strings.TrimSpace(rows[len(rows)-1]), "system ·") {
+		t.Fatalf("short frame rows not clipped: %q", rows)
+	}
+
+	// Switching tabs closes System and opens the target view.
+	model.key("ctrl-a")
+	if model.SystemOpen || !model.ModelsOpen {
+		t.Fatalf("ctrl-a from System: SystemOpen=%t ModelsOpen=%t", model.SystemOpen, model.ModelsOpen)
+	}
+	model.key("ctrl-s")
+	if !model.SystemOpen || model.ModelsOpen || model.Focus != FocusSystem {
+		t.Fatalf("ctrl-s from Agents: SystemOpen=%t ModelsOpen=%t focus=%d",
+			model.SystemOpen, model.ModelsOpen, model.Focus)
+	}
+	model.key("escape")
+	if model.SystemOpen || model.Focus != FocusJobs {
+		t.Fatalf("esc: SystemOpen=%t focus=%d", model.SystemOpen, model.Focus)
+	}
+}
+
+func TestSystemTabIsReachableByLeftRightAndCtrlSFromAnyView(t *testing.T) {
+	model := testModel()
+	model.key("back-tab")
+	if model.Focus != FocusTabs {
+		t.Fatalf("focus = %d, want tabs", model.Focus)
+	}
+	model.key("left")
+	if !model.SystemOpen || model.activeTabIndex() != 7 {
+		t.Fatalf("left from Workflows on tab layer: SystemOpen=%t active=%d", model.SystemOpen, model.activeTabIndex())
+	}
+	if model.Focus != FocusTabs {
+		t.Fatalf("left on tab layer moved focus to %d", model.Focus)
+	}
+	if !strings.Contains(model.hintBar(), "Tab→system") {
+		t.Fatalf("tab-layer hint on System = %q", model.hintBar())
+	}
+	model.key("right")
+	if model.SystemOpen || model.activeTabIndex() != 0 {
+		t.Fatalf("right from System did not wrap to Workflows: SystemOpen=%t active=%d", model.SystemOpen, model.activeTabIndex())
+	}
+
+	fromQuestion := testModel()
+	fromQuestion.key("ctrl-e")
+	fromQuestion.key("ctrl-s")
+	if !fromQuestion.SystemOpen || fromQuestion.QuestionsOpen || fromQuestion.Focus != FocusSystem {
+		t.Fatalf("ctrl-s from Escalations: SystemOpen=%t QuestionsOpen=%t focus=%d",
+			fromQuestion.SystemOpen, fromQuestion.QuestionsOpen, fromQuestion.Focus)
+	}
+	fromQuestion.key("ctrl-w")
+	if fromQuestion.SystemOpen || fromQuestion.Focus != FocusJobs {
+		t.Fatalf("ctrl-w from System: SystemOpen=%t focus=%d", fromQuestion.SystemOpen, fromQuestion.Focus)
+	}
+}
