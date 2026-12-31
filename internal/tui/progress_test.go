@@ -119,6 +119,22 @@ func TestWorkflowProgressKeyListsStepsInSelectionDetails(t *testing.T) {
 		t.Fatalf("PROGRESS KEY should precede PROGRESS ANALYSIS:\n%s", got)
 	}
 
+	// In colour mode the count and x carry the status background of the
+	// corresponding progress chart cell, while the label stays plain.
+	coloured := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), true))
+	colouredGot := rightCell(coloured)
+	for _, want := range []string{
+		"\x1b[97;44m1x\x1b[0m Triage",
+		"\x1b[97;44m1x\x1b[0m Planning",
+		"\x1b[30;42m3x\x1b[0m Plan Reviewer",
+		"\x1b[97;44m1x\x1b[0m Implementation",
+		"\x1b[30;47m0x\x1b[0m Builder",
+	} {
+		if !strings.Contains(colouredGot, want) {
+			t.Fatalf("coloured SELECTION DETAILS missing %q:\n%q", want, colouredGot)
+		}
+	}
+
 	// Moving the cursor off the left-most pane removes the key.
 	model.key("tab")
 	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))

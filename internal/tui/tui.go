@@ -1100,7 +1100,7 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 	if m.graphShown() {
 		lines := m.graphColumn(width, colour)
 		if m.Focus == FocusJobs {
-			if key := m.progressKeyLines(width); len(key) > 0 {
+			if key := m.progressKeyLines(width, colour); len(key) > 0 {
 				lines = append(key, lines...)
 			}
 		}
@@ -1110,7 +1110,7 @@ func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 		return m.analysisColumn(width, colour)
 	}
 	if m.Focus == FocusJobs {
-		if key := m.progressKeyLines(width); len(key) > 0 {
+		if key := m.progressKeyLines(width, colour); len(key) > 0 {
 			if m.DetailLogs {
 				lines := m.logDetailLines(width)
 				if colour {
@@ -1203,13 +1203,15 @@ func progressStepLabel(agent string) string {
 
 // progressKeyLines renders the SELECTION DETAILS key for the selected issue's
 // horizontal route-progress chart: one line per progress cell, in chart order,
-// carrying its execution count and owning-agent label.
-func (m *Model) progressKeyLines(width int) []string {
+// carrying its execution count and owning-agent label. With colour, the count
+// and its `x` carry the same status background as the corresponding progress
+// chart cell.
+func (m *Model) progressKeyLines(width int, colour bool) []string {
 	row, ok := m.selectedRow()
 	if !ok || len(row.RouteProgress) == 0 || len(row.RouteProgressAgents) == 0 {
 		return nil
 	}
-	entries := make([]string, 0, len(row.RouteProgress))
+	entries := make([][]string, 0, len(row.RouteProgress))
 	for index := range row.RouteProgress {
 		if index >= len(row.RouteProgressAgents) {
 			break
@@ -1218,14 +1220,33 @@ func (m *Model) progressKeyLines(width int) []string {
 		if label == "" {
 			continue
 		}
-		entries = append(entries, fmt.Sprintf("%sx %s", progressCountText(row.RouteProgressCounts, index), label))
+		counter := fmt.Sprintf("%sx", progressCountText(row.RouteProgressCounts, index))
+		highlight := counter
+		if colour {
+			highlight = style(counter, progressStyle("", row.RouteProgress[index]), true)
+		}
+		labelWidth := width - displayWidth(counter) - 1
+		if labelWidth < 1 {
+			labelWidth = 1
+		}
+		labelRows := wrapWords(label, labelWidth)
+		if len(labelRows) == 0 {
+			labelRows = []string{""}
+		}
+		lines := make([]string, 0, len(labelRows))
+		lines = append(lines, highlight+" "+labelRows[0])
+		indent := strings.Repeat(" ", displayWidth(counter)+1)
+		for _, row := range labelRows[1:] {
+			lines = append(lines, indent+row)
+		}
+		entries = append(entries, lines)
 	}
 	if len(entries) == 0 {
 		return nil
 	}
 	lines := []string{"PROGRESS KEY", ""}
 	for _, entry := range entries {
-		lines = append(lines, wrapWords(entry, width)...)
+		lines = append(lines, entry...)
 	}
 	lines = append(lines, "")
 	return lines
@@ -1237,7 +1258,7 @@ func (m *Model) progressKeyLines(width int) []string {
 // optional description lead the column, above that heading.
 func (m *Model) analysisColumn(width int, colour bool) []string {
 	lines := m.issueHeaderLines(width, colour)
-	lines = append(lines, m.progressKeyLines(width)...)
+	lines = append(lines, m.progressKeyLines(width, colour)...)
 	lines = append(lines, "PROGRESS ANALYSIS", "")
 	if len(m.analysis) == 0 && m.analysisPending {
 		lines = append(lines, wrapWords("Reading progress analysis…", width)...)
@@ -4016,7 +4037,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 			divider = paneDivider("| ", colour)
 		}
 		rightCell := line(rightText, selectionWidth)
-		if (m.DetailLogs || m.analysisShown() || m.graphShown()) && colour {
+		if (m.DetailLogs || m.analysisShown() || m.graphShown() || strings.Contains(rightText, "\x1b[")) && colour {
 			// The details and the analysis are already styled; line() sanitises
 			// control characters and would strip the escapes, leaving their text
 			// behind. fit them first, then pad the visible cells.
