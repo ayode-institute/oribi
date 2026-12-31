@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ayode-institute/oribi/internal/render"
 	"github.com/ayode-institute/oribi/internal/textwidth"
@@ -363,9 +364,11 @@ type Row struct {
 	// RouteProgress is one status per unique agent on the accepted route, in
 	// canonical delivery order: current-running, current-not-running, visited or
 	// future. RouteProgressCounts is the number of times each corresponding step
-	// executed in the current run.
+	// executed in the current run. RouteProgressAgents names each corresponding
+	// owning agent in the same order.
 	RouteProgress       []string
 	RouteProgressCounts []int
+	RouteProgressAgents []string
 	// HeldLeases are the resource keys of the lease this row's route holds, when
 	// the writer recorded the lease state as held. HeldLeaseAcquiredAt is the
 	// writer-recorded acquisition instant of that held lease snapshot.
@@ -1095,10 +1098,28 @@ func scrollbarCell(row, start, size int) string {
 // discarding the lines below the fold.
 func (m *Model) detailsColumn(width int, now time.Time, colour bool) []string {
 	if m.graphShown() {
-		return m.graphColumn(width, colour)
+		lines := m.graphColumn(width, colour)
+		if m.Focus == FocusJobs {
+			if key := m.progressKeyLines(width); len(key) > 0 {
+				lines = append(key, lines...)
+			}
+		}
+		return lines
 	}
 	if m.analysisShown() {
 		return m.analysisColumn(width, colour)
+	}
+	if m.Focus == FocusJobs {
+		if key := m.progressKeyLines(width); len(key) > 0 {
+			if m.DetailLogs {
+				lines := m.logDetailLines(width)
+				if colour {
+					lines = colourJSONDetails(lines)
+				}
+				return append(key, lines...)
+			}
+			return append(key, m.descriptionLines(m.details, width, now)...)
+		}
 	}
 	if m.DetailLogs {
 		lines := m.logDetailLines(width)
@@ -1152,12 +1173,71 @@ func (m *Model) analysisShown() bool {
 	return len(m.analysis) > 0 || m.analysisPending
 }
 
+// progressStepLabel renders one route-progress owning-agent name for the
+// SELECTION DETAILS key: the recorded agent name without an `agent-` prefix,
+// with hyphen-separated words title-cased and common short acronyms kept upper.
+func progressStepLabel(agent string) string {
+	text := strings.TrimSpace(agent)
+	text = strings.TrimPrefix(text, "agent-")
+	if text == "" {
+		return ""
+	}
+	words := strings.Split(text, "-")
+	out := make([]string, 0, len(words))
+	for _, word := range words {
+		if word == "" {
+			continue
+		}
+		lower := strings.ToLower(word)
+		switch lower {
+		case "api", "pr", "qa", "rca":
+			out = append(out, strings.ToUpper(lower))
+		default:
+			runes := []rune(lower)
+			runes[0] = unicode.ToUpper(runes[0])
+			out = append(out, string(runes))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// progressKeyLines renders the SELECTION DETAILS key for the selected issue's
+// horizontal route-progress chart: one line per progress cell, in chart order,
+// carrying its execution count and owning-agent label.
+func (m *Model) progressKeyLines(width int) []string {
+	row, ok := m.selectedRow()
+	if !ok || len(row.RouteProgress) == 0 || len(row.RouteProgressAgents) == 0 {
+		return nil
+	}
+	entries := make([]string, 0, len(row.RouteProgress))
+	for index := range row.RouteProgress {
+		if index >= len(row.RouteProgressAgents) {
+			break
+		}
+		label := progressStepLabel(row.RouteProgressAgents[index])
+		if label == "" {
+			continue
+		}
+		entries = append(entries, fmt.Sprintf("%sx %s", progressCountText(row.RouteProgressCounts, index), label))
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	lines := []string{"PROGRESS KEY", ""}
+	for _, entry := range entries {
+		lines = append(lines, wrapWords(entry, width)...)
+	}
+	lines = append(lines, "")
+	return lines
+}
+
 // analysisColumn wraps the progress analysis into the details column. The
 // heading names it, because it replaces the selection's description and a reader
 // must not mistake one for the other. The selected issue's title (in bold) and
 // optional description lead the column, above that heading.
 func (m *Model) analysisColumn(width int, colour bool) []string {
 	lines := m.issueHeaderLines(width, colour)
+	lines = append(lines, m.progressKeyLines(width)...)
 	lines = append(lines, "PROGRESS ANALYSIS", "")
 	if len(m.analysis) == 0 && m.analysisPending {
 		lines = append(lines, wrapWords("Reading progress analysis…", width)...)

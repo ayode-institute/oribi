@@ -19,10 +19,12 @@ func progressTestModel() *Model {
 	model.Rows = []Row{
 		{Key: "repo-00000001", Verdict: "working", Idle: "5s", Step: "implementing-1",
 			RouteProgress:       []string{"visited", "visited", "current-running", "visited", "future"},
-			RouteProgressCounts: []int{1, 1, 3, 1, 0}},
+			RouteProgressCounts: []int{1, 1, 3, 1, 0},
+			RouteProgressAgents: []string{"agent-triage", "agent-planning", "agent-plan-reviewer", "agent-implementation", "agent-builder"}},
 		{Key: "repo-00000002", Verdict: "working", Idle: "5s", Step: "building-1",
 			RouteProgress:       []string{"visited", "current-not-running", "future", "future", "future"},
-			RouteProgressCounts: []int{1, 2, 0, 0, 0}},
+			RouteProgressCounts: []int{1, 2, 0, 0, 0},
+			RouteProgressAgents: []string{"agent-triage", "agent-planning", "agent-plan-reviewer", "agent-implementation", "agent-builder"}},
 	}
 	return model
 }
@@ -70,6 +72,72 @@ func TestWorkflowProgressColumnUsesGraphColours(t *testing.T) {
 	for _, want := range []string{"\x1b[97;44m1", "\x1b[30;43m2", "\x1b[30;47m0"} {
 		if !strings.Contains(secondLeft, want) {
 			t.Fatalf("unselected row = %q, missing %q", secondLeft, want)
+		}
+	}
+}
+
+func TestWorkflowProgressKeyListsStepsInSelectionDetails(t *testing.T) {
+	model := progressTestModel()
+	rightCell := func(rows []string) string {
+		var out strings.Builder
+		for _, row := range rows[HeaderBandRows : len(rows)-1] {
+			cells := splitPaneCells(row, 3)
+			if len(cells) == 3 {
+				out.WriteString(cells[2])
+				out.WriteByte('\n')
+			}
+		}
+		return out.String()
+	}
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	got := rightCell(rows)
+	for _, want := range []string{
+		"PROGRESS KEY", "1x Triage", "1x Planning", "3x Plan Reviewer",
+		"1x Implementation", "0x Builder",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("SELECTION DETAILS missing key entry %q:\n%s", want, got)
+		}
+	}
+	order := []string{"1x Triage", "1x Planning", "3x Plan Reviewer", "1x Implementation", "0x Builder"}
+	previous := -1
+	for _, entry := range order {
+		at := strings.Index(got, entry)
+		if at <= previous {
+			t.Fatalf("progress key order = %q, want vertical chart order:\n%s", order, got)
+		}
+		previous = at
+	}
+
+	model.SetAnalysis("repo-00000001", []AnalysisLine{{Text: "analysis body"}})
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	got = rightCell(rows)
+	if !strings.Contains(got, "PROGRESS KEY") || !strings.Contains(got, "PROGRESS ANALYSIS") {
+		t.Fatalf("SELECTION DETAILS lacks key or analysis:\n%s", got)
+	}
+	if strings.Index(got, "PROGRESS KEY") > strings.Index(got, "PROGRESS ANALYSIS") {
+		t.Fatalf("PROGRESS KEY should precede PROGRESS ANALYSIS:\n%s", got)
+	}
+
+	// Moving the cursor off the left-most pane removes the key.
+	model.key("tab")
+	rows = split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	if got = rightCell(rows); strings.Contains(got, "PROGRESS KEY") {
+		t.Fatalf("SELECTION DETAILS kept the progress key outside the job list:\n%s", got)
+	}
+}
+
+func TestProgressStepLabelHumanizesAgentNames(t *testing.T) {
+	for agent, want := range map[string]string{
+		"agent-triage":         "Triage",
+		"agent-plan-reviewer":  "Plan Reviewer",
+		"agent-pr-reviewer":    "PR Reviewer",
+		"agent-rca":            "RCA",
+		"agent-merge":          "Merge",
+		"custom-feature-owner": "Custom Feature Owner",
+	} {
+		if got := progressStepLabel(agent); got != want {
+			t.Fatalf("progressStepLabel(%q) = %q, want %q", agent, got, want)
 		}
 	}
 }
