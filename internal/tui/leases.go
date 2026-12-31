@@ -181,7 +181,7 @@ func sortedUniqueText(values []string) []string {
 }
 
 // leaseListDisplayLines renders each held lease with its holder indented four
-// characters below it.
+// characters below it, prefixed HELD BY.
 func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no leases held", entry: -1}}
@@ -190,7 +190,7 @@ func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	for index, entry := range entries {
 		lines = append(lines,
 			leaseDisplayLine{text: entry.Lease, entry: index, top: true},
-			leaseDisplayLine{text: "    " + entry.Issue, entry: index},
+			leaseDisplayLine{text: "    HELD BY " + entry.Issue, entry: index},
 		)
 	}
 	return lines
@@ -258,7 +258,7 @@ func leaseHeldLocatorCell(duration, locator string) string {
 
 // leaseHeldDisplayLines renders each holding issue with its held duration once
 // in the DURATION column and its issue locator in the LOCATOR column, with each
-// held lease prefixed HELD below it at the start of the LOCATOR column. The
+// held lease prefixed HOLDS below it at the start of the LOCATOR column. The
 // duration is shown only when the writer recorded the issue's lease acquisition
 // instant.
 func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
@@ -277,7 +277,7 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 			waitsLease:    len(entry.Waiting) > 0,
 		})
 		for _, lease := range entry.Leases {
-			locator := "HELD " + lease
+			locator := "HOLDS " + lease
 			lines = append(lines, leaseDisplayLine{
 				text:  leaseHeldLocatorCell(blankDuration, locator),
 				entry: index,
@@ -310,7 +310,7 @@ func leaseWaitRow(ahead, duration, locator string) string {
 
 // leaseWaitDisplayLines renders each waiting request with its recorded FIFO
 // waiters-ahead count, its waiting duration once, and its waiting leases nested
-// below the issue with WAIT aligned at the LOCATOR column. Entries arrive in
+// below the issue with AWAITS aligned at the LOCATOR column. Entries arrive in
 // longest-wait-first order from leaseWaitIssueEntries.
 func leaseWaitDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
@@ -333,7 +333,7 @@ func leaseWaitDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 		})
 		for _, lease := range entry.Waiting {
 			lines = append(lines, leaseDisplayLine{
-				text:  leaseWaitRow("", blankDuration, "WAIT "+lease),
+				text:  leaseWaitRow("", blankDuration, "AWAITS "+lease),
 				entry: index,
 			})
 		}
