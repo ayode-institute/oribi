@@ -12,7 +12,8 @@
 // filesystem gauges on the right; row 5 carries the process history beside the
 // disk gauge; row 6 the load history beside the disk history; row 7 the
 // byte-rate band, a fourth configured filesystem gauge and the live tally; row
-// 8 the Workflows/Escalations/Leases/Agents tab layer; row 9 the pane headings beside
+// 8 the Workflows/Escalations/Leases/Dependencies/Jobs/Queue/Agents/System tab
+// layer; row 9 the pane headings beside
 // SELECTED DETAILS and SELECTION DETAILS. The last row is the control legend.
 // Host metrics are host-local, so they stay live when the registry is stale or
 // unreadable.
@@ -150,6 +151,7 @@ const (
 	FocusModels
 	FocusModelIssues
 	FocusModelAlternatives
+	FocusSystem
 )
 
 // SelectedLog is the collection the log pane is showing.
@@ -648,6 +650,20 @@ type Model struct {
 	modelListRows            int
 	modelIssueRows           int
 	modelAlternativeRows     int
+	// SystemOpen draws the full-body System view displaying Eland's current
+	// server limits. SystemLimits is the last successful get_server_limits
+	// response; SystemLoaded distinguishes a loaded absent/disabled config from
+	// no read yet, and SystemPending/SystemErr report the current read.
+	// SystemFetch is called by the TUI runner, never by Render.
+	SystemOpen      bool
+	SystemLimits    render.ServerLimitsView
+	SystemLoaded    bool
+	SystemPending   bool
+	SystemErr       string
+	SystemOffset    int
+	SystemFetch     func() (render.ServerLimitsView, error)
+	systemBodyRows  int
+	systemLineCount int
 	// Assistant is the open AI Assistant conversation, and AssistantPort owns
 	// the process behind it. Nil AssistantPort means the config does not enable
 	// the assistant.
@@ -3411,8 +3427,8 @@ func orDash(text string) string {
 }
 
 // headerBand renders exactly HeaderBandRows lines. Row 1 is the title, rows 2-7
-// are split into the three columns, row 8 is the Workflows/Escalations tab
-// layer, and row 9 is the panes' title bar.
+// are split into the three columns, row 8 is the top-level tab layer, and row 9
+// is the panes' title bar.
 func (m *Model) headerBand(width, left, center, right int, stats hostStats, sampler *hostSampler, now time.Time, colour bool) []string {
 	title, titleStyle := m.titleText()
 	cpu, swap := "", ""
@@ -3493,6 +3509,8 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 		titleBar = queueTitleBar(width)
 	} else if m.ModelsOpen {
 		titleBar = []string{modelTitleBar(width)}
+	} else if m.SystemOpen {
+		titleBar = []string{systemTitleBar(width)}
 	}
 	questionTally := m.questionTallyCell(right, colour)
 	return []string{
@@ -3583,6 +3601,11 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 	}
 	if m.ModelsOpen {
 		lines = append(lines, m.modelsBody(width, rows, colour)...)
+		lines = append(lines, line(m.hintBar(), width))
+		return strings.Join(lines, "\r\n")
+	}
+	if m.SystemOpen {
+		lines = append(lines, m.systemBody(width, rows, colour)...)
 		lines = append(lines, line(m.hintBar(), width))
 		return strings.Join(lines, "\r\n")
 	}
@@ -3909,24 +3932,27 @@ func (m *Model) hintBar() string {
 	}
 	if m.Focus == FocusTabs {
 		if m.QuestionsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→current · ⇧Tab→detail · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→current · ⇧Tab→detail · q quit"
 		}
 		if m.LeasesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→leases · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→leases · ⇧Tab→issues · q quit"
 		}
 		if m.DependenciesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→dependencies · ⇧Tab→issues · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→dependencies · ⇧Tab→issues · q quit"
 		}
 		if m.JobsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→jobs · ⇧Tab→logs · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→jobs · ⇧Tab→logs · q quit"
 		}
 		if m.QueuesOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→queues · ⇧Tab→message · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→queues · ⇧Tab→message · q quit"
 		}
 		if m.ModelsOpen {
-			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→agents · q quit"
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→agents · q quit"
 		}
-		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · Tab→jobs · ⇧Tab→selection · q quit"
+		if m.SystemOpen {
+			return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→system · ⇧Tab→system · q quit"
+		}
+		return "tabs | ←/→ switch · ^W workflows · ^E escalations · ^L leases · ^D dependencies · ^J jobs · ^Q queue · ^A agents · ^S system · Tab→jobs · ⇧Tab→selection · q quit"
 	}
 	if m.QuestionsOpen {
 		return m.questionHintBar()
@@ -3945,6 +3971,9 @@ func (m *Model) hintBar() string {
 	}
 	if m.ModelsOpen {
 		return m.modelHintBar()
+	}
+	if m.SystemOpen {
+		return m.systemHintBar()
 	}
 	if m.AnswerPrompt != nil {
 		return fmt.Sprintf("answer ticket %d: %s▌ · Enter submit · Esc cancel", m.AnswerPrompt.Ticket, m.AnswerPrompt.Text)

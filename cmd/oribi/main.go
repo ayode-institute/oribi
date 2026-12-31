@@ -625,6 +625,9 @@ func runTUI(client *elandview.Client, interval time.Duration, noColour bool, fil
 	model.QueueMessagesFetch = func(ctx context.Context, queueID string) (render.QueueMessagesView, error) {
 		return client.QueueMessages(ctx, queueID)
 	}
+	model.SystemFetch = func() (render.ServerLimitsView, error) {
+		return client.ServerLimits(ctx)
+	}
 	return tui.Run(model, refresh, details, logs, stats, journal, questions, questionHistory, models, interval, noColour)
 }
 
