@@ -216,6 +216,108 @@ func TestSystemCgroupTableStacksWhenNarrow(t *testing.T) {
 	}
 }
 
+func TestSystemCgroupUsageShowsConstrainedCountersAndBars(t *testing.T) {
+	hostCPU := 25.0
+	defaultCPU := 200.0
+	builderCPU := 0.0
+	const gib = uint64(1024 * 1024 * 1024)
+	view := serverLimitsTestView()
+	view.CgroupUsage = render.ServerLimitsUsage{
+		Available: true,
+		ReadAt:    "2026-12-31T20:22:45Z",
+		Host: render.ServerLimitsCgroupUsage{
+			MemoryCurrentBytes:     24 * gib,
+			MemorySwapCurrentBytes: 7 * gib,
+			CPUUsagePercent:        &hostCPU,
+			TasksCurrent:           800,
+			CgroupCount:            1,
+		},
+		WorkloadCGroups: []render.ServerLimitsWorkloadCGroupUsage{
+			{Name: "default", ServerLimitsCgroupUsage: render.ServerLimitsCgroupUsage{
+				MemoryCurrentBytes:     7 * gib,
+				MemorySwapCurrentBytes: 1 * gib,
+				CPUUsagePercent:        &defaultCPU,
+				TasksCurrent:           256,
+				CgroupCount:            2,
+			}},
+			{Name: "builder", ServerLimitsCgroupUsage: render.ServerLimitsCgroupUsage{
+				CPUUsagePercent: &builderCPU,
+			}},
+		},
+	}
+	model := testModel()
+	model.key("ctrl-s")
+	model.applySystem(view, "")
+	plain := strings.Join(systemFrame(model, 160, 60, false)[HeaderBandRows:], "\n")
+	for _, want := range []string{
+		"CGROUP USAGE",
+		"  host slice",
+		"  default · 2 cgroups",
+		"  builder · 0 cgroups",
+		"Counters show current usage / effective limit for the profile (limit multiplied by active cgroup count).",
+		"Usage read 2026-12-31T20:22:45Z",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("System body missing %q:\n%s", want, plain)
+		}
+	}
+	for _, want := range []struct {
+		label   string
+		counter string
+		percent string
+	}{
+		{"  Memory", "24G / 48G", "50.0%"},
+		{"  Swap", "7G / 8G", "87.5%"},
+		{"  CPU", "25.0% / -", "no CPU quota configured"},
+		{"  Tasks", "800 / -", "no tasks max configured"},
+		{"  Memory", "7G / 14G", "50.0%"},
+		{"  Swap", "1G / 2G", "50.0%"},
+		{"  CPU", "200.0% / 800%", "25.0%"},
+		{"  Tasks", "256 / 1024", "25.0%"},
+		{"  Memory", "0B / 12G", "0.0%"},
+		{"  Swap", "0B / 2G", "0.0%"},
+		{"  CPU", "0.0% / 400%", "0.0%"},
+		{"  Tasks", "0 / 512", "0.0%"},
+	} {
+		found := false
+		for _, row := range strings.Split(plain, "\n") {
+			if strings.Contains(row, want.label+" ") && strings.Contains(row, want.counter) && strings.Contains(row, want.percent) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("System body missing usage row %+v:\n%s", want, plain)
+		}
+	}
+
+	coloured := strings.Join(systemFrame(model, 160, 60, true)[HeaderBandRows:], "\n")
+	var hostMemoryRow, hostSwapRow string
+	for _, row := range strings.Split(coloured, "\n") {
+		stripped := textwidth.StripANSI(row)
+		switch {
+		case strings.Contains(stripped, "  Memory") && strings.Contains(stripped, "24G / 48G"):
+			hostMemoryRow = row
+		case strings.Contains(stripped, "  Swap") && strings.Contains(stripped, "7G / 8G"):
+			hostSwapRow = row
+		}
+	}
+	if !strings.Contains(hostMemoryRow, greenStyle) {
+		t.Fatalf("50%% memory usage = %q, want green gauge", hostMemoryRow)
+	}
+	if !strings.Contains(hostSwapRow, yellowStyle) {
+		t.Fatalf("87.5%% swap usage = %q, want yellow gauge", hostSwapRow)
+	}
+
+	unavailable := serverLimitsTestView()
+	unavailable.CgroupUsage = render.ServerLimitsUsage{Reason: "eland is not running inside eland.slice"}
+	model.applySystem(unavailable, "")
+	body := strings.Join(systemFrame(model, 160, 50, false)[HeaderBandRows:], "\n")
+	if !strings.Contains(body, "Cgroup usage unavailable: eland is not running inside eland.slice") {
+		t.Fatalf("unavailable usage missing reason:\n%s", body)
+	}
+}
+
 func TestSystemViewDisabledAndAbsentConfigs(t *testing.T) {
 	t.Run("disabled present file", func(t *testing.T) {
 		model := testModel()
@@ -272,7 +374,7 @@ func TestSystemViewDisabledAndAbsentConfigs(t *testing.T) {
 		view.Concurrency = render.ServerLimitsConcurrency{}
 		view.WorkloadCGroups = []render.ServerLimitsWorkloadCGroup{{Name: "builder"}}
 		model.applySystem(view, "")
-		plain := systemFrame(model, 160, 30, false)
+		plain := systemFrame(model, 160, 60, false)
 		body := strings.Join(plain[HeaderBandRows:len(plain)-1], "\n")
 		for _, want := range []string{
 			"Active route cap    not set",

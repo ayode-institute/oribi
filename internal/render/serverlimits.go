@@ -42,6 +42,32 @@ type ServerLimitsConcurrency struct {
 	LimitGroups     []ServerLimitsConcurrencyLimitGroup `json:"limitGroups"`
 }
 
+// ServerLimitsCgroupUsage is live usage sampled from one cgroup or an aggregate
+// of the cgroups assigned to a workload profile.
+type ServerLimitsCgroupUsage struct {
+	MemoryCurrentBytes     uint64   `json:"memoryCurrentBytes"`
+	MemorySwapCurrentBytes uint64   `json:"memorySwapCurrentBytes"`
+	CPUUsageUsec           uint64   `json:"cpuUsageUsec"`
+	CPUUsagePercent        *float64 `json:"cpuUsagePercent,omitempty"`
+	TasksCurrent           int      `json:"tasksCurrent"`
+	CgroupCount            int      `json:"cgroupCount"`
+}
+
+// ServerLimitsWorkloadCGroupUsage is live usage for one named workload profile.
+type ServerLimitsWorkloadCGroupUsage struct {
+	Name string `json:"name"`
+	ServerLimitsCgroupUsage
+}
+
+// ServerLimitsUsage is the live cgroup-usage section of get_server_limits.
+type ServerLimitsUsage struct {
+	Available       bool                              `json:"available"`
+	Reason          string                            `json:"reason,omitempty"`
+	ReadAt          string                            `json:"readAt,omitempty"`
+	Host            ServerLimitsCgroupUsage           `json:"host"`
+	WorkloadCGroups []ServerLimitsWorkloadCGroupUsage `json:"workloadCGroups"`
+}
+
 // ServerLimitsView is Eland's get_server_limits structuredContent.
 type ServerLimitsView struct {
 	Present         bool                         `json:"present"`
@@ -53,4 +79,5 @@ type ServerLimitsView struct {
 	Concurrency     ServerLimitsConcurrency      `json:"concurrency"`
 	HostSlice       string                       `json:"hostSlice"`
 	HostScopeActive bool                         `json:"hostScopeActive"`
+	CgroupUsage     ServerLimitsUsage            `json:"cgroupUsage"`
 }

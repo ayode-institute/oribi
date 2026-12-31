@@ -8,6 +8,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -207,6 +208,232 @@ func systemLimitGroupRow(group string, maxActive int) string {
 	return systemLimitGroupColumns(group, value)
 }
 
+// systemBytes formats a cgroup byte counter compactly using binary units.
+func systemBytes(value uint64) string {
+	const (
+		kib = 1024
+		mib = 1024 * kib
+		gib = 1024 * mib
+		tib = 1024 * gib
+	)
+	format := func(unit float64, suffix string) string {
+		text := fmt.Sprintf("%.1f", unit)
+		text = strings.TrimSuffix(text, ".0")
+		return text + suffix
+	}
+	switch {
+	case value >= tib:
+		return format(float64(value)/float64(tib), "T")
+	case value >= gib:
+		return format(float64(value)/float64(gib), "G")
+	case value >= mib:
+		return format(float64(value)/float64(mib), "M")
+	case value >= kib:
+		return format(float64(value)/float64(kib), "K")
+	default:
+		return strconv.FormatUint(value, 10) + "B"
+	}
+}
+
+// systemParseBytes parses the configured memory size spelling used by
+// server-limits.json.
+func systemParseBytes(raw string) (uint64, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return 0, false
+	}
+	index := 0
+	for index < len(value) {
+		character := value[index]
+		if (character >= '0' && character <= '9') || character == '.' {
+			index++
+			continue
+		}
+		break
+	}
+	if index == 0 {
+		return 0, false
+	}
+	number, err := strconv.ParseFloat(value[:index], 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
+		return 0, false
+	}
+	multiplier := uint64(0)
+	switch strings.ToLower(strings.TrimSpace(value[index:])) {
+	case "", "b":
+		multiplier = 1
+	case "k", "kb", "ki", "kib":
+		multiplier = 1024
+	case "m", "mb", "mi", "mib":
+		multiplier = 1024 * 1024
+	case "g", "gb", "gi", "gib":
+		multiplier = 1024 * 1024 * 1024
+	case "t", "tb", "ti", "tib":
+		multiplier = 1024 * 1024 * 1024 * 1024
+	default:
+		return 0, false
+	}
+	return uint64(number * float64(multiplier)), true
+}
+
+func systemMemoryLimit(cgroup render.ServerLimitsCgroup) (uint64, bool) {
+	for _, raw := range []string{cgroup.MemoryMax, cgroup.MemoryHigh} {
+		if value := strings.TrimSpace(raw); value != "" {
+			return systemParseBytes(value)
+		}
+	}
+	return 0, false
+}
+
+func systemSwapLimit(cgroup render.ServerLimitsCgroup) (uint64, bool) {
+	if value := strings.TrimSpace(cgroup.MemorySwapMax); value != "" {
+		return systemParseBytes(value)
+	}
+	return 0, false
+}
+
+func systemUsagePercent(current, limit float64) *float64 {
+	if limit <= 0 {
+		return nil
+	}
+	value := current / limit * 100
+	return &value
+}
+
+const (
+	systemUsageLabelWidth   = 10
+	systemUsageCounterWidth = 18
+)
+
+// systemUsageGauge renders one cgroup-constrained counter and percentage bar,
+// using the same filled/empty bar and 80%/90% scale marks as the header gauges.
+func systemUsageGauge(label, counter string, percentage *float64, note string, width int) string {
+	prefix := line(label, systemUsageLabelWidth) + line(counter, systemUsageCounterWidth) + "["
+	inner := width - displayWidth(prefix) - 1
+	if inner < 1 {
+		return line(prefix, width)
+	}
+	if percentage == nil {
+		if note == "" {
+			note = unavailableText
+		}
+		return prefix + line(note, inner) + "]"
+	}
+	valueText := fmt.Sprintf("%5.1f%% ", math.Floor(*percentage*10)/10)
+	barWidth := inner - gaugeValueWidth
+	if barWidth < 0 {
+		return prefix + line(valueText, inner) + "]"
+	}
+	filled := int(*percentage*float64(barWidth)/100 + 0.5)
+	if filled < 0 {
+		filled = 0
+	}
+	if filled > barWidth {
+		filled = barWidth
+	}
+	cells := make([]rune, barWidth)
+	for index := range cells {
+		if index < filled {
+			cells[index] = '█'
+		} else {
+			cells[index] = '░'
+		}
+	}
+	for _, tick := range gaugeTicks(barWidth) {
+		cells[tick] = '|'
+	}
+	return prefix + valueText + string(cells) + "]"
+}
+
+func systemCgroupUsageProfile(lines *[]string, width int, colour bool, headingName string, cgroup render.ServerLimitsCgroup, usage render.ServerLimitsCgroupUsage, count int, host bool) {
+	profile := headingName
+	if !host {
+		profile = fmt.Sprintf("%s · %d %s", headingName, count, plural(count, "cgroup"))
+	}
+	lineText := line("  "+profile, width)
+	*lines = append(*lines, style(lineText, boldStyle, colour))
+
+	capCount := count
+	if capCount < 1 {
+		capCount = 1
+	}
+	memoryLimit, memoryKnown := systemMemoryLimit(cgroup)
+	if memoryKnown {
+		memoryLimit *= uint64(capCount)
+	}
+	memoryLimitText := "-"
+	if memoryKnown && memoryLimit > 0 {
+		memoryLimitText = systemBytes(memoryLimit)
+	}
+	memoryPercent := systemUsagePercent(float64(usage.MemoryCurrentBytes), float64(memoryLimit))
+	memoryNote := ""
+	if memoryPercent == nil {
+		memoryNote = "no memory limit configured"
+	}
+	memoryCounter := systemBytes(usage.MemoryCurrentBytes) + " / " + memoryLimitText
+	memoryLine := systemUsageGauge("  Memory", memoryCounter, memoryPercent, memoryNote, width)
+	*lines = append(*lines, style(memoryLine, usageStyle(memoryPercent), colour))
+
+	swapLimit, swapKnown := systemSwapLimit(cgroup)
+	if swapKnown {
+		swapLimit *= uint64(capCount)
+	}
+	swapLimitText := "-"
+	if swapKnown && swapLimit > 0 {
+		swapLimitText = systemBytes(swapLimit)
+	}
+	swapPercent := systemUsagePercent(float64(usage.MemorySwapCurrentBytes), float64(swapLimit))
+	swapNote := ""
+	if swapPercent == nil {
+		swapNote = "no swap limit configured"
+	}
+	swapCounter := systemBytes(usage.MemorySwapCurrentBytes) + " / " + swapLimitText
+	swapLine := systemUsageGauge("  Swap", swapCounter, swapPercent, swapNote, width)
+	*lines = append(*lines, style(swapLine, usageStyle(swapPercent), colour))
+
+	cpuQuota := cgroup.CPUQuotaPercent * capCount
+	cpuUsage := usage.CPUUsagePercent
+	if cpuUsage == nil && usage.CgroupCount == 0 {
+		zero := 0.0
+		cpuUsage = &zero
+	}
+	cpuUsageText := "-"
+	if cpuUsage != nil {
+		cpuUsageText = fmt.Sprintf("%.1f%%", *cpuUsage)
+	}
+	cpuLimitText := "-"
+	if cpuQuota > 0 {
+		cpuLimitText = fmt.Sprintf("%d%%", cpuQuota)
+	}
+	var cpuPercent *float64
+	cpuNote := ""
+	switch {
+	case cpuUsage == nil && cpuQuota > 0:
+		cpuNote = "warming up"
+	case cpuQuota <= 0:
+		cpuNote = "no CPU quota configured"
+	case cpuUsage != nil:
+		cpuPercent = systemUsagePercent(*cpuUsage, float64(cpuQuota))
+	}
+	cpuCounter := cpuUsageText + " / " + cpuLimitText
+	cpuLine := systemUsageGauge("  CPU", cpuCounter, cpuPercent, cpuNote, width)
+	*lines = append(*lines, style(cpuLine, usageStyle(cpuPercent), colour))
+
+	tasksLimit := cgroup.TasksMax * capCount
+	tasksLimitText := "-"
+	if tasksLimit > 0 {
+		tasksLimitText = strconv.Itoa(tasksLimit)
+	}
+	tasksPercent := systemUsagePercent(float64(usage.TasksCurrent), float64(tasksLimit))
+	tasksNote := ""
+	if tasksPercent == nil {
+		tasksNote = "no tasks max configured"
+	}
+	tasksCounter := strconv.Itoa(usage.TasksCurrent) + " / " + tasksLimitText
+	tasksLine := systemUsageGauge("  Tasks", tasksCounter, tasksPercent, tasksNote, width)
+	*lines = append(*lines, style(tasksLine, usageStyle(tasksPercent), colour))
+}
+
 // systemTitleBar renders the System pane title.
 func systemTitleBar(width int) string {
 	return line(" SYSTEM · SERVER LIMITS", width)
@@ -322,6 +549,33 @@ func (m *Model) systemLines(width int, colour bool) []string {
 	add(&lines, "")
 	add(&lines, "Memory high is the reclaim threshold; memory max is the hard cap; swap max is the swap allowance.")
 	add(&lines, "CPU quota is percent of one core (100% = 1 core); tasks is the task ceiling.")
+
+	add(&lines, "")
+	heading(&lines, "CGROUP USAGE")
+	if !limits.CgroupUsage.Available {
+		reason := strings.TrimSpace(limits.CgroupUsage.Reason)
+		if reason == "" {
+			reason = "not sampled"
+		}
+		add(&lines, "  Cgroup usage unavailable: "+reason)
+	} else {
+		systemCgroupUsageProfile(&lines, width, colour, "host slice", limits.Host.Cgroup, limits.CgroupUsage.Host, 1, true)
+		usageByName := map[string]render.ServerLimitsCgroupUsage{}
+		for _, usage := range limits.CgroupUsage.WorkloadCGroups {
+			usageByName[usage.Name] = usage.ServerLimitsCgroupUsage
+		}
+		for _, profile := range workloads {
+			usage, ok := usageByName[profile.Name]
+			if !ok {
+				usage = render.ServerLimitsCgroupUsage{}
+			}
+			systemCgroupUsageProfile(&lines, width, colour, profile.Name, profile.ServerLimitsCgroup, usage, usage.CgroupCount, false)
+		}
+		add(&lines, "Counters show current usage / effective limit for the profile (limit multiplied by active cgroup count).")
+		if readAt := strings.TrimSpace(limits.CgroupUsage.ReadAt); readAt != "" {
+			add(&lines, "Usage read "+readAt)
+		}
+	}
 
 	add(&lines, "")
 	heading(&lines, "CONCURRENCY")
