@@ -1226,13 +1226,15 @@ advance once a second while the instance is running, without waiting for the
 registry refresh; a stopped instance keeps its recorded total. The narrower
 layout above omits the two columns so the key stays readable.
 
-After `KEY`, the `PROGRESS` column shows one thin `█` block per unique agent on
-the accepted route, in the canonical entry-to-terminal order followed by any
-branch-only agents exactly once. Blocks use the ROUTE GRAPH colour scheme:
-green for the current running agent, yellow for the current agent when not
-running, blue for an agent already visited in the current run (including one
-reached before a regression), and white for a future step. A row without a
-readable accepted route shows blanks.
+After `KEY`, the `PROGRESS` column shows one cell per unique agent on the
+accepted route, in the canonical entry-to-terminal order followed by any
+branch-only agents exactly once. Each cell prints the number of times that step
+executed in the current run, right aligned in a fixed-width cell (`0` for a
+future step), with the cell's background carrying the ROUTE GRAPH colour
+scheme: green for the current running agent, yellow for the current agent when
+not running, blue for an agent already visited in the current run (including one
+reached before a regression), and white for a future step. A missing count is
+shown as `-`; a row without a readable accepted route shows blanks.
 
 The **centre column** is split horizontally: the records pane on top, the chosen
 log below it. The records pane is the record line by line, with the cursor, drawn
