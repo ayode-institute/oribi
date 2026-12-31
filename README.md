@@ -795,7 +795,10 @@ cells. Waiting issues are listed in the `LOCATOR` column with their recorded
 `AHEAD` count and their waiting duration displayed once on the issue line in
 the fixed-width `DURATION` column, using the writer-recorded start instant of
 the pending lease request; an absent or unreadable instant leaves the duration
-cell blank. Each waiting lease is prefixed `WAIT ` at the start of the `LOCATOR`
+cell blank. Waiting issues are sorted by waiting duration, longest first; issues with an
+absent or unreadable wait instant follow the measured waits, preserving their
+Workflows order, and equal durations keep that same order. Each waiting lease is
+prefixed `WAIT ` at the start of the `LOCATOR`
 column, directly beneath the `L` in `LOCATOR` and aligned with its issue, with
 the duration cell left blank. The `AHEAD` column shows the writer-recorded FIFO
 `waitersAhead` count for the issue's pending request: `0` for the first in
