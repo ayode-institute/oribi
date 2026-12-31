@@ -142,6 +142,27 @@ func TestProgressStepLabelHumanizesAgentNames(t *testing.T) {
 	}
 }
 
+func TestWorkflowProgressColumnKeepsAllCellsVisibleAt160(t *testing.T) {
+	model := testModel()
+	model.Rows = []Row{
+		{Key: "repo-00000000", Verdict: "working", Idle: "1s", Step: "triaging-1"},
+		{Key: "repo-00000001", Verdict: "working", Idle: "5s", Step: "implementing-1",
+			RouteProgress: []string{
+				"visited", "visited", "visited", "visited", "visited", "visited", "visited",
+				"visited", "visited", "visited", "current-running", "future", "future"},
+			RouteProgressCounts: []int{1, 6, 4, 1, 12, 0, 0, 0, 0, 0, 2, 0, 0}},
+	}
+	left, _, _ := model.columnWidths(160)
+	rows := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
+	leftPart := strings.SplitN(rows[HeaderBandRows+1], " | ", 2)[0]
+	if got := textwidth.DisplayWidth(leftPart); got != left {
+		t.Fatalf("left pane width = %d, want %d", got, left)
+	}
+	if !strings.HasSuffix(leftPart, " 1 6 4 112 0 0 0 0 0 2 0 0") {
+		t.Fatalf("left row = %q, want complete fixed-width progress counts", leftPart)
+	}
+}
+
 func TestWorkflowProgressCountsUseFixedCellWidth(t *testing.T) {
 	model := testModel()
 	model.Rows = []Row{
