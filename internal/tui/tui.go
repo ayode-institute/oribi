@@ -562,6 +562,9 @@ type Model struct {
 	leaseListRows     int
 	leaseHeldRows     int
 	leaseWaitRows     int
+	// leaseNow is the frame instant of the last Leases render, so duration
+	// ordering and selection navigation use the same instant.
+	leaseNow time.Time
 	// DependenciesOpen draws the full-body Dependencies view instead of the
 	// board. The left pane lists dependency targets with parked issues indented
 	// below; the right pane lists parked issues with their dependency and wake

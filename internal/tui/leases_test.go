@@ -532,24 +532,24 @@ func TestLeasesViewWaitPaneShowsDurationAndAlignsWait(t *testing.T) {
 	if len(wait) < 7 {
 		t.Fatalf("WAIT pane = %q, want three issue blocks and four waiting leases", wait)
 	}
-	if !strings.HasPrefix(wait[0][leaseWaitLocatorColumn:], "org/repo#1") {
-		t.Fatalf("WAIT issue line = %q, want LOCATOR column aligned", wait[0])
+	if !strings.HasPrefix(wait[0][leaseWaitLocatorColumn:], "org/repo#2") {
+		t.Fatalf("WAIT issue line = %q, want longest wait first and LOCATOR column aligned", wait[0])
 	}
-	durationOne := wait[0][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
-	durationTwo := wait[3][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
-	if durationOne != " 23h 12m 12s" || durationTwo != "123h 02m 03s" {
-		t.Fatalf("WAIT DURATION cells = %q, %q, want fixed-width aligned durations", durationOne, durationTwo)
+	durationLongest := wait[0][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
+	durationSecond := wait[2][leaseWaitDurationColumn : leaseWaitDurationColumn+leaseDurationWidth]
+	if durationLongest != "123h 02m 03s" || durationSecond != " 23h 12m 12s" {
+		t.Fatalf("WAIT DURATION cells = %q, %q, want fixed-width aligned durations", durationLongest, durationSecond)
 	}
 	for _, marker := range []string{"h", "m", "s"} {
-		if strings.Index(durationOne, marker) != strings.Index(durationTwo, marker) {
-			t.Fatalf("WAIT %s alignment: %q vs %q", marker, durationOne, durationTwo)
+		if strings.Index(durationLongest, marker) != strings.Index(durationSecond, marker) {
+			t.Fatalf("WAIT %s alignment: %q vs %q", marker, durationLongest, durationSecond)
 		}
 	}
 	allWait := strings.Join(wait, "\n")
 	if strings.Count(allWait, "23h 12m 12s") != 1 || strings.Count(allWait, "123h 02m 03s") != 1 {
 		t.Fatalf("WAIT pane = %q, want each issue duration displayed once", wait)
 	}
-	for _, index := range []int{1, 2, 4, 6} {
+	for _, index := range []int{1, 3, 4, 6} {
 		line := wait[index]
 		if strings.TrimSpace(line[leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {
 			t.Fatalf("WAIT lease line = %q, want blank duration cell", line)
@@ -560,6 +560,45 @@ func TestLeasesViewWaitPaneShowsDurationAndAlignsWait(t *testing.T) {
 	}
 	if strings.TrimSpace(wait[5][leaseWaitDurationColumn:leaseWaitDurationColumn+leaseDurationWidth]) != "" {
 		t.Fatalf("WAIT issue line with invalid since = %q, want blank duration cell", wait[5])
+	}
+}
+
+func TestLeasesViewWaitPaneOrdersLongestWaitFirst(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	since := func(hours int) string {
+		return now.Add(-time.Duration(hours) * time.Hour).Format(time.RFC3339)
+	}
+	model := testModel()
+	model.Rows = []Row{
+		{Key: "repo-00000001", Issue: "org/repo#1", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:1"}, WaitersAhead: leaseAhead(0), WaitingLeaseSince: since(5)},
+		{Key: "repo-00000002", Issue: "org/repo#2", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:2"}, WaitersAhead: leaseAhead(1), WaitingLeaseSince: since(1)},
+		{Key: "repo-00000003", Issue: "org/repo#3", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:3"}, WaitersAhead: leaseAhead(2)},
+		{Key: "repo-00000004", Issue: "org/repo#4", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:4"}, WaitersAhead: leaseAhead(3), WaitingLeaseSince: since(23)},
+		{Key: "repo-00000005", Issue: "org/repo#5", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:5"}, WaitersAhead: leaseAhead(4), WaitingLeaseSince: since(123)},
+		{Key: "repo-00000006", Issue: "org/repo#6", Verdict: "lease-pending",
+			WaitingLeases: []string{"w:6"}, WaitersAhead: leaseAhead(5), WaitingLeaseSince: "not-a-time"},
+	}
+	model.key("ctrl-l")
+	_, _, wait := leaseBodyPanesAtHeight(t, model, now, false, 40)
+	wantIssues := []string{"org/repo#5", "org/repo#4", "org/repo#1", "org/repo#2", "org/repo#3", "org/repo#6"}
+	for index, want := range wantIssues {
+		line := wait[index*2]
+		if !strings.Contains(line, want) {
+			t.Fatalf("WAIT panes row %d = %q, want issue %q in longest-wait-first order: %q", index, line, want, wait)
+		}
+	}
+	// Selection navigation follows the displayed longest-wait-first order.
+	model.key("right")
+	model.key("tab")
+	model.key("down")
+	_, _, wait = leaseBodyPanesAtHeight(t, model, now, false, 40)
+	if !strings.Contains(wait[2], "[org/repo#4]") {
+		t.Fatalf("down from longest wait = %q, want second-longest issue selected", wait[2])
 	}
 }
 

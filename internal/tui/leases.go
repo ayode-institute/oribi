@@ -140,15 +140,28 @@ func leaseHeldIssueEntries(entries []leaseIssueEntry) []leaseIssueEntry {
 	return held
 }
 
-// leaseWaitIssueEntries keeps the issues waiting for at least one lease,
-// preserving the Workflows order.
-func leaseWaitIssueEntries(entries []leaseIssueEntry) []leaseIssueEntry {
+// leaseWaitIssueEntries keeps the issues waiting for at least one lease, sorted
+// by waiting duration with the longest wait first. Issues whose wait instant is
+// absent, unreadable or in the future follow the measured waits; ties preserve
+// the Workflows order.
+func leaseWaitIssueEntries(entries []leaseIssueEntry, now time.Time) []leaseIssueEntry {
 	waiting := make([]leaseIssueEntry, 0, len(entries))
 	for _, entry := range entries {
 		if len(entry.Waiting) > 0 {
 			waiting = append(waiting, entry)
 		}
 	}
+	sort.SliceStable(waiting, func(left, right int) bool {
+		leftDuration, leftKnown := leaseSinceDuration(waiting[left].WaitSince, now)
+		rightDuration, rightKnown := leaseSinceDuration(waiting[right].WaitSince, now)
+		if leftKnown != rightKnown {
+			return leftKnown
+		}
+		if !leftKnown {
+			return false
+		}
+		return leftDuration > rightDuration
+	})
 	return waiting
 }
 
@@ -192,21 +205,32 @@ const leaseDurationWidth = 12
 // leaseHeldColumnGap separates the DURATION and LOCATOR columns.
 const leaseHeldColumnGap = "  "
 
+// leaseSinceDuration reports how long an entry has been waiting or held from a
+// writer-recorded start instant. Absent, unreadable or future instants have no
+// measurable duration.
+func leaseSinceDuration(since string, now time.Time) (time.Duration, bool) {
+	stamp := strings.TrimSpace(since)
+	if stamp == "" {
+		return 0, false
+	}
+	start, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || now.Before(start) {
+		return 0, false
+	}
+	return now.Sub(start), true
+}
+
 // leaseDuration renders a fixed-width duration in a DURATION column: a
 // right-aligned hours field followed by zero-padded minutes and seconds, e.g.
 // "123h 02m 03s". An absent or unreadable starting instant has no duration to
 // show, and a stamp after the frame instant is omitted rather than displayed
 // as a negative age.
 func leaseDuration(since string, now time.Time) string {
-	stamp := strings.TrimSpace(since)
-	if stamp == "" {
+	duration, ok := leaseSinceDuration(since, now)
+	if !ok {
 		return ""
 	}
-	start, err := time.Parse(time.RFC3339Nano, stamp)
-	if err != nil || now.Before(start) {
-		return ""
-	}
-	total := int64(now.Sub(start) / time.Second)
+	total := int64(duration / time.Second)
 	hours := total / 3600
 	minutes := (total % 3600) / 60
 	seconds := total % 60
@@ -286,7 +310,8 @@ func leaseWaitRow(ahead, duration, locator string) string {
 
 // leaseWaitDisplayLines renders each waiting request with its recorded FIFO
 // waiters-ahead count, its waiting duration once, and its waiting leases nested
-// below the issue with WAIT aligned at the LOCATOR column.
+// below the issue with WAIT aligned at the LOCATOR column. Entries arrive in
+// longest-wait-first order from leaseWaitIssueEntries.
 func leaseWaitDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no waiting leases", entry: -1}}
@@ -318,10 +343,20 @@ func leaseWaitDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 
 // openLeases switches the body to the Leases view. It leaves the board's rows
 // and records untouched so returning to Workflows loses nothing.
+// leaseOrderNow is the frame instant used to order waiting entries during key
+// handling. Before the first Leases frame it falls back to the last read
+// instant; with neither, every duration is unmeasured and Workflows order stands.
+func (m *Model) leaseOrderNow() time.Time {
+	if !m.leaseNow.IsZero() {
+		return m.leaseNow
+	}
+	return m.ReadAt
+}
+
 func (m *Model) openLeases() {
 	m.LeasesOpen = true
 	all := m.leaseIssueEntries()
-	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all)))
+	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all, m.leaseOrderNow())))
 	if m.Focus != FocusTabs {
 		m.Focus = FocusLeaseList
 	}
@@ -372,7 +407,7 @@ func (m *Model) cycleLeaseFocus(delta int) {
 func (m *Model) setLeaseFocus(focus int) {
 	m.Focus = focus
 	all := m.leaseIssueEntries()
-	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all)))
+	m.clampLeaseSelections(len(m.leaseEntries()), len(leaseHeldIssueEntries(all)), len(leaseWaitIssueEntries(all, m.leaseOrderNow())))
 	m.ensureLeaseVisibility()
 }
 
@@ -480,7 +515,7 @@ func ensureLeaseDisplayVisible(lines []leaseDisplayLine, selected int, offset *i
 func (m *Model) ensureLeaseVisibility() {
 	all := m.leaseIssueEntries()
 	held := leaseHeldIssueEntries(all)
-	waiting := leaseWaitIssueEntries(all)
+	waiting := leaseWaitIssueEntries(all, m.leaseOrderNow())
 	m.LeaseSelected = clampLeaseSelectionIndex(m.LeaseSelected, len(m.leaseEntries()))
 	m.LeaseHeldSelected = clampLeaseSelectionIndex(m.LeaseHeldSelected, len(held))
 	m.LeaseWaitSelected = clampLeaseSelectionIndex(m.LeaseWaitSelected, len(waiting))
@@ -499,7 +534,7 @@ func (m *Model) ensureLeaseVisibility() {
 	if waitRows < 1 {
 		waitRows = 1
 	}
-	ensureLeaseDisplayVisible(leaseWaitDisplayLines(waiting, m.ReadAt), m.LeaseWaitSelected, &m.LeaseWaitOffset, waitRows)
+	ensureLeaseDisplayVisible(leaseWaitDisplayLines(waiting, m.leaseOrderNow()), m.LeaseWaitSelected, &m.LeaseWaitOffset, waitRows)
 }
 
 func (m *Model) moveLeaseSelection(delta int) {
@@ -511,7 +546,7 @@ func (m *Model) moveLeaseSelection(delta int) {
 		}
 		m.LeaseHeldSelected = clampLeaseSelectionIndex(m.LeaseHeldSelected+delta, len(entries))
 	case FocusLeaseWait:
-		entries := leaseWaitIssueEntries(m.leaseIssueEntries())
+		entries := leaseWaitIssueEntries(m.leaseIssueEntries(), m.leaseOrderNow())
 		if len(entries) == 0 {
 			return
 		}
@@ -556,7 +591,7 @@ func (m *Model) setLeaseEdge(last bool) {
 			m.LeaseHeldSelected = 0
 		}
 	case FocusLeaseWait:
-		entries := leaseWaitIssueEntries(all)
+		entries := leaseWaitIssueEntries(all, m.leaseOrderNow())
 		if len(entries) == 0 {
 			return
 		}
@@ -649,10 +684,11 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	if rows < 1 {
 		return nil
 	}
+	m.leaseNow = now
 	leaseRows := m.leaseEntries()
 	allIssues := m.leaseIssueEntries()
 	heldIssues := leaseHeldIssueEntries(allIssues)
-	waitIssues := leaseWaitIssueEntries(allIssues)
+	waitIssues := leaseWaitIssueEntries(allIssues, now)
 	m.clampLeaseSelections(len(leaseRows), len(heldIssues), len(waitIssues))
 	left, right := leasePaneWidths(width)
 	// The Leases title bar and HELD LEASES divider heading are rendered in the
