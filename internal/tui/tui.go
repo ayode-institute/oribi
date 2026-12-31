@@ -3474,7 +3474,11 @@ func (m *Model) headerBand(width, left, center, right int, stats hostStats, samp
 	} else if m.QuestionsOpen {
 		titleBar = []string{line("ESCALATIONS / QUESTIONS", width)}
 	} else if m.LeasesOpen {
-		titleBar = []string{line("LEASES", width)}
+		leaseLeft, leaseRight := leasePaneWidths(width)
+		titleBar = []string{
+			line(m.leaseTitle(), leaseLeft),
+			line(leasePaneDividerHeading("HELD LEASES", leaseRight), leaseRight),
+		}
 	} else if m.DependenciesOpen {
 		titleBar = []string{line("DEPENDENCIES", width)}
 	} else if m.JobsOpen {

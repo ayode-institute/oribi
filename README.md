@@ -775,17 +775,19 @@ shows which upstream item was selected. `e` still opens Escalations directly
 with the cursor on the current list.
 
 The **Leases** view presents the held leases on the left and a right side split
-into top and bottom panes. The left pane lists the held leases sorted
-alphabetically, with the issue holding each lease indented four characters below
-it. The **right top pane** lists issues holding leases in the same order as the
-Workflows left-most pane. Its heading `HELD LEASES` sits in the pane divider
-above a fixed column-header line for the `DURATION` and `LOCATOR` columns. Each
-held lease is indented four characters below its issue in the `LOCATOR` column
-and prefixed `HELD `. When the writer recorded the held lease's `acquiredAt`
-instant, its duration appears in the fixed-width `DURATION` column in the form
-`123h 02m 03s`, so the `h`, `m` and `s` markers align down every row; an absent
-or unreadable instant leaves the duration cell blank rather than inventing one.
-The **right bottom pane** is the WAIT LEASES
+into top and bottom panes. The Leases title-bar line carries the lease/issue
+summary on the left and the `HELD LEASES` divider heading on the right. The next
+line is the fixed column-header line for the `DURATION` and `LOCATOR` columns.
+The left pane lists the held leases sorted alphabetically, with the issue
+holding each lease indented four characters below it. The **right top pane**
+lists issues holding leases in the same order as the Workflows left-most pane,
+with each issue in the `LOCATOR` column. When the writer recorded the held
+lease's `acquiredAt` instant, its duration appears once on the issue's line in
+the fixed-width `DURATION` column in the form `123h 02m 03s`, so the `h`, `m`
+and `s` markers align down every row; an absent or unreadable instant leaves the
+duration cell blank rather than inventing one. Each held lease is indented four
+characters below its issue and prefixed `HELD ` in the `LOCATOR` column, with
+the duration cell left blank. The **right bottom pane** is the WAIT LEASES
 table, separated from the top pane by a horizontal divider heading whose title
 also carries the `AHEAD` and `ISSUE` column titles. Waiting issues are listed
 with each waiting lease indented below its issue and prefixed `WAIT `. The
