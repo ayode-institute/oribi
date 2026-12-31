@@ -362,8 +362,10 @@ type Row struct {
 	Escalation *Escalation
 	// RouteProgress is one status per unique agent on the accepted route, in
 	// canonical delivery order: current-running, current-not-running, visited or
-	// future.
-	RouteProgress []string
+	// future. RouteProgressCounts is the number of times each corresponding step
+	// executed in the current run.
+	RouteProgress       []string
+	RouteProgressCounts []int
 	// HeldLeases are the resource keys of the lease this row's route holds, when
 	// the writer recorded the lease state as held. HeldLeaseAcquiredAt is the
 	// writer-recorded acquisition instant of that held lease snapshot.
@@ -874,9 +876,12 @@ type entry struct {
 	// summary marks a group subtotal line (open or closed below the divider).
 	// It is not selectable.
 	summary bool
-	// progress is the row's route-progress statuses, rendered as colored blocks
-	// at the end of the left pane line.
+	// progress is the row's route-progress statuses, rendered as coloured
+	// execution-count cells at the end of the left pane line.
 	progress []string
+	// progressDigits is the fixed width of each route-progress execution-count
+	// cell for the board.
+	progressDigits int
 }
 
 // selectable reports whether the cursor may land on the entry.
@@ -912,12 +917,14 @@ func (m *Model) flatten(left int, now time.Time) []entry {
 	openRows, closedRows := splitWorkflowRows(m.Rows)
 	out := make([]entry, 0, len(m.Rows)+3)
 	progressWidth := progressColumnWidth(m.Rows)
+	progressDigits := progressCountWidth(m.Rows)
 	appendRows := func(rows []Row) {
 		for _, row := range rows {
 			status, tone := workflowLetter(row)
 			out = append(out, entry{key: row.Key, status: status, tone: tone,
-				text:     columnsWithProgress(row, left-statusWidth, now, progressWidth),
-				progress: row.RouteProgress})
+				text:           columnsWithProgress(row, left-statusWidth, now, progressWidth, progressDigits),
+				progress:       row.RouteProgress,
+				progressDigits: progressDigits})
 		}
 	}
 	appendRows(openRows)
@@ -3223,87 +3230,113 @@ func (m *Model) columnHeading(left int) string {
 // zero.
 func columns(row Row, left int, now time.Time) string {
 	progressWidth := 0
+	progressDigits := 1
 	if len(row.RouteProgress) > 0 {
 		progressWidth = progressColumnWidth([]Row{row})
+		progressDigits = progressCountWidth([]Row{row})
 	}
-	return columnsWithProgress(row, left, now, progressWidth)
+	return columnsWithProgress(row, left, now, progressWidth, progressDigits)
 }
 
-func columnsWithProgress(row Row, left int, now time.Time, progressWidth int) string {
+func columnsWithProgress(row Row, left int, now time.Time, progressWidth, progressDigits int) string {
 	out := line(orDash(workflowLabel(rowWorkflow(row))), verdictWidth) + " " + line(orDash(row.Idle), idleWidth) + " " +
 		padEllipsisTail(orDash(row.Step), stepWidth) + " " + usageColumns(row.Usage, left, now) + " " +
 		keyCell(row.Key, keyWidthFor(left, progressWidth))
 	if progressWidth > 0 {
-		out += " " + progressCell(row.RouteProgress, progressWidth)
+		out += " " + progressCell(row.RouteProgress, row.RouteProgressCounts, progressDigits, progressWidth)
 	}
 	return out
+}
+
+// progressCountWidth returns the fixed width of one route-progress
+// execution-count cell, at least one column.
+func progressCountWidth(rows []Row) int {
+	width := 1
+	for _, row := range rows {
+		for index := range row.RouteProgress {
+			cellWidth := len(progressCountText(row.RouteProgressCounts, index))
+			if cellWidth > width {
+				width = cellWidth
+			}
+		}
+	}
+	return width
+}
+
+func progressCountText(counts []int, index int) string {
+	if index < 0 || index >= len(counts) {
+		return "-"
+	}
+	return strconv.Itoa(counts[index])
 }
 
 // progressColumnWidth returns the width of the route-progress column, or zero
 // when no row carries route progress.
 func progressColumnWidth(rows []Row) int {
-	width := 0
+	steps := 0
 	for _, row := range rows {
-		if len(row.RouteProgress) > width {
-			width = len(row.RouteProgress)
+		if len(row.RouteProgress) > steps {
+			steps = len(row.RouteProgress)
 		}
 	}
-	if width == 0 {
+	if steps == 0 {
 		return 0
 	}
+	width := steps * progressCountWidth(rows)
 	if width < len("PROGRESS") {
 		width = len("PROGRESS")
 	}
 	return width
 }
 
-func progressCell(steps []string, width int) string {
+func progressCell(steps []string, counts []int, digits, width int) string {
+	if digits < 1 {
+		digits = 1
+	}
 	var builder strings.Builder
-	for index := 0; index < width; index++ {
-		if index < len(steps) {
-			builder.WriteRune('█')
-		} else {
-			builder.WriteByte(' ')
-		}
+	for index := range steps {
+		builder.WriteString(textwidth.PadLeft(progressCountText(counts, index), digits))
+	}
+	for displayWidth(builder.String()) < width {
+		builder.WriteByte(' ')
 	}
 	return builder.String()
 }
 
-func progressColorCode(status string) string {
+func progressBackgroundCode(status string) string {
 	switch status {
 	case "current-running":
-		return "32"
+		return "42"
 	case "current-not-running":
-		return "33"
+		return "43"
 	case "visited":
-		return "34"
+		return "44"
 	default:
-		return "37"
+		return "47"
 	}
 }
 
-// progressStyle combines a progress block's foreground colour with any
-// background carried by the row style, so selection and alert highlights keep
-// their background across the blocks.
-func progressStyle(base, code string) string {
-	switch base {
-	case selectStyle:
-		return "\x1b[" + code + ";47m"
-	case alertCursorStyle:
-		return "\x1b[" + code + ";107m"
-	case alertStyle:
-		return "\x1b[" + code + ";41m"
+// progressStyle paints a progress count cell with its status colour as the
+// background and a contrasting foreground.
+func progressStyle(_, status string) string {
+	switch progressBackgroundCode(status) {
+	case "44":
+		return "\x1b[97;44m"
+	default:
+		return "\x1b[30;" + progressBackgroundCode(status) + "m"
 	}
-	return "\x1b[" + code + "m"
 }
 
 // styledProgressRest renders a row's columns string with each route-progress
-// block coloured by its status while preserving the row's base style on all
-// other text. progressWidth columns at the end of the available pane width hold
-// the bar.
-func styledProgressRest(plain, baseStyle string, colour bool, available, progressWidth int, progress []string) string {
+// count cell painted with its status background while preserving the row's
+// base style on all other text. progressWidth columns at the end of the
+// available pane width hold the progress cells.
+func styledProgressRest(plain, baseStyle string, colour bool, available, progressWidth, progressDigits int, progress []string) string {
 	if !colour || progressWidth <= 0 || len(progress) == 0 {
 		return style(plain, baseStyle, colour)
+	}
+	if progressDigits < 1 {
+		progressDigits = 1
 	}
 	start := available - progressWidth
 	if start < 0 {
@@ -3323,10 +3356,13 @@ func styledProgressRest(plain, baseStyle string, colour bool, available, progres
 		if width < 1 {
 			width = 1
 		}
-		progressIndex := column - start
-		if progressIndex >= 0 && progressIndex < len(progress) && runes[index] == '█' {
+		progressIndex := -1
+		if column >= start && column < start+len(progress)*progressDigits {
+			progressIndex = (column - start) / progressDigits
+		}
+		if progressIndex >= 0 && progressIndex < len(progress) {
 			flush(index)
-			out.WriteString(style(string(runes[index]), progressStyle(baseStyle, progressColorCode(progress[progressIndex])), true))
+			out.WriteString(style(string(runes[index]), progressStyle(baseStyle, progress[progressIndex]), true))
 			segmentStart = index + 1
 		}
 		column += width
@@ -3775,7 +3811,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 					if !colour || progressWidth <= 0 || len(visible.progress) == 0 {
 						return style(prefix+rest, baseStyle, colour)
 					}
-					return style(prefix, baseStyle, colour) + styledProgressRest(rest, baseStyle, colour, available, progressWidth, visible.progress)
+					return style(prefix, baseStyle, colour) + styledProgressRest(rest, baseStyle, colour, available, progressWidth, visible.progressDigits, visible.progress)
 				}
 				switch {
 				// A row waiting on a human is one alert bar across the whole line,
@@ -3801,7 +3837,7 @@ func (m *Model) Render(width, height int, stats hostStats, sampler *hostSampler,
 					// the cursor to another pane leaves every unselected job's status
 					// and verdict colours intact.
 					escape := verdictStyle(m.Rows[rowOf(m, visible.key)].Verdict)
-					jobLine = style(prefix, visible.tone, colour) + styledProgressRest(rest, escape, colour, available, progressWidth, visible.progress)
+					jobLine = style(prefix, visible.tone, colour) + styledProgressRest(rest, escape, colour, available, progressWidth, visible.progressDigits, visible.progress)
 				}
 			}
 		}
