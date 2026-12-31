@@ -10,11 +10,15 @@ https://ayode.institute
 
 Oribi is the human interface to an Eland MCP server. It answers two questions —
 *is this step still working?* and *what do we know about this issue?* — without
-touching the Sassaby registry or storage tree itself. Every view, log, journal,
+touching the Sassaby registry or storage tree itself. Oribi exposes no MCP
+server and starts no listener; it is an MCP client only. Every view, log, journal,
 question history, classification and mutation is fetched from the Eland instance
-selected with `--eland` at startup and validated against the JSON Schemas Eland
-serves as the source of truth. When Eland is unavailable, Oribi shows a degraded
-state and retries on the next poll. Verification lives in `eland verify`.
+selected with `--eland` at startup. Oribi validates Eland `view` `structuredContent`
+responses against the limited JSON Schema subset it supports; action, answer,
+control and assistant MCP calls are forwarded to Eland without local schema
+validation. When Eland is unavailable, the interactive TUI shows a degraded
+state and retries on the next poll; single-shot commands exit with an error.
+Verification lives in `eland verify`.
 
 ![A male oribi standing in grassland in Murchison Falls National Park, Uganda](https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg/960px-Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg)
 
@@ -24,22 +28,20 @@ ground to watch the grassland without walking it. Photograph: Bernard DUPONT,
 CC BY-SA 2.0, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sudan_Oribi_%28Ourebia_montana%29_male_%2818172324646%29.jpg).*
 
 Oribi is a reader. It repairs nothing. Every conclusion it prints is a conclusion
-a writer already recorded, cited to the row that recorded it, except the
-short-lived `transitioning...` state described below. Its only mutation of the
-registry is the operator-confirmed removal of a single terminal index link (`_succeeded` or `_closed`);
-it unlinks exactly that entry. Its `answer` command and its interactive answer,
-assistant, decision, pause and resume actions make loopback MCP requests to
-Eland, which owns the decision file, assistant session, queue transition and
-instance control state. It also writes local
-reader state outside the registry — a
-`transitions.json` memory for the live view and an on-disk usage cache — neither
-of which touches a leaf or any index.
+a writer already recorded, cited to the row that recorded it. Its only mutation of
+the registry is the operator-confirmed removal of a single terminal index link
+(`_succeeded` or `_closed`) through Eland's `remove_terminal_link`; it unlinks
+exactly that entry. Its `answer`, decision, pause, resume, assistant and
+terminal-link actions make loopback MCP requests to Eland, which owns the
+decision file, assistant session, queue transition and instance control state.
+Oribi writes no local reader state: no `transitions.json` memory and no disk
+usage cache exist, and the view is whatever Eland returns on that poll.
 
 ## Contents
 
 - [The contract this reads](#the-contract-this-reads)
 - [Two writers, one vocabulary](#two-writers-one-vocabulary)
-- [The root is a launch parameter](#the-root-is-a-launch-parameter)
+- [Binding to Eland](#binding-to-eland)
 - [Configuration files](#configuration-files)
 - [Install](#install)
 - [Commands](#commands)
@@ -58,9 +60,11 @@ of which touches a leaf or any index.
 
 ## The contract this reads
 
-Storage v2 is two trees under one storage root. The registry holds the issue leaf
-and its three v2 collections; the raw journal, telemetry, plans, evidence and the
-current-state snapshots live beside it under the storage root:
+This section describes the writer contract Eland owns and serves to Oribi; Oribi
+does not read files under these paths directly. Storage v2 is two trees under one
+storage root. The registry holds the issue leaf and its three v2 collections; the
+raw journal, telemetry, plans, evidence and the current-state snapshots live
+beside it under the storage root:
 
 ```
 <storage-root>/
@@ -122,11 +126,11 @@ That collection is history for the **issue**, not for one run: an issue can be
 re-run, and each run's rows chain only within that
 run while `seq` stays monotonic across the leaf.
 
-For a leaf, the local state directory resolves from `@session.storage.stateDir`
-when the writer recorded it, and otherwise from `--storage-root` as
-`<storage-root>/<project>/<issue>/state`. `--storage-root` defaults to the parent
-of a registry root named `registry`, so `--eland http://127.0.0.1:18090/mcp` reads
-`~/eland/<project>/<issue>/state` without a second flag.
+Eland resolves a leaf, follows legacy fallbacks, reads the local snapshots,
+telemetry and pointers, and composes the view response Oribi renders. Oribi has
+no `--storage-root`, `--root`, registry-root or leaf-resolution flag; Eland owns
+the SSTS storage tree and the `--eland` endpoint is Oribi's only input. The
+former `--storage-root` behaviour belonged to the removed direct-file reader.
 
 ## Two writers, one vocabulary
 
@@ -175,19 +179,49 @@ legacy collections stay readable for the leaves that already carry them.
 ## Binding to Eland
 
 `--eland` names the Eland MCP endpoint at startup; the default is the loopback
-endpoint `http://127.0.0.1:18090/mcp`. Oribi does not accept a registry root or
-storage root: Eland owns the Sassaby registry, the storage tree, classification,
-verification and registry mutations. On startup Oribi fetches Eland's
-`view_schemas` contract and validates every `structuredContent` response against
-it. If Eland is unavailable at startup or later becomes unavailable, Oribi keeps
-the last view marked with the degraded error and retries on the next poll.
+endpoint `http://127.0.0.1:18090/mcp`. The URL must use `http` or `https` with a
+loopback host (`localhost` or a loopback IP), no userinfo/credentials, and either
+an empty/`/` path (normalized to `/mcp`) or exactly `/mcp`; query and fragment are
+stripped, and non-loopback or other-path URLs are refused. Oribi does not accept
+a registry root or storage root: Eland owns the Sassaby registry, the storage
+tree, classification, verification and registry mutations.
+
+On startup Oribi fetches Eland's `view_schemas` contract and validates every
+`elandview` `structuredContent` response against the schema subset it implements
+(`type`, `required`, `properties`, `items`, `enum`, `additionalProperties`).
+Action, answer, control and assistant calls go through the raw MCP client without
+fetched-schema validation. If Eland is unavailable at startup or later becomes
+unavailable, the interactive TUI keeps the last view marked with the degraded
+error and retries on the next poll; single-shot commands (`live --mode=console`,
+`show`, `check`, `agents`, `runs`, `interventions`, `questions`, `answer`) fail
+with exit `1` when Eland is unavailable or schema fetch fails.
+
+### Eland tools Oribi calls
+
+View/read tools (through `internal/elandview`): `view_schemas`, `get_live_view`,
+`get_issue_view`, `check_issue`, `get_models_view`, `get_server_limits`,
+`list_queues`, `get_queue_messages`, `get_scheduled_jobs`,
+`get_scheduled_job_logs`, `get_questions`, `get_question_history`, `list_agents`,
+`list_runs`, `list_interventions`, `get_issue_record`, `get_log`,
+`get_history_stat`, `get_journal_entry`, `get_issue_analysis`,
+`get_issue_graph`, `get_mcp_servers`, `get_answer_context`, and
+`remove_terminal_link` (the only registry mutation Oribi requests).
+
+Mutation/action/control/assistant tools (called directly):
+`answer_queue_entry` (`oribi answer`), `decide_queue_entry` (TUI decision
+actions), `pause_instances`/`resume_instances` (TUI `p`/`r`), and
+`assistant_start`/`assistant_send`/`assistant_status`/`assistant_stop`/
+`assistant_select` (AI Assistant). `get_answer_context` precedes
+`answer_queue_entry` to fetch the suspended escalation.
 
 ## Configuration files
 
-Oribi reads one optional configuration file, selected by `--config PATH` or,
-when no flag is given, `$XDG_CONFIG_HOME/oribi/config.json` (default
-`~/.config/oribi/config.json`). An absent default file uses the defaults below;
-an explicitly named missing file or any malformed file is refused.
+`--config PATH` is accepted only by `oribi live` and is read only in
+`--mode=tui`; `--mode=console` ignores it and other commands reject it with exit
+`2`. An explicitly named path must be clean and absolute, and a missing explicit
+file is refused; an absent default file uses defaults. `version` is required and
+must be `1`; unknown fields and trailing JSON content are refused;
+`filesystems`, if present, must be 1–4 clean absolute distinct paths.
 
 ```json
 {
@@ -214,25 +248,29 @@ directory is obsolete and unused; assistant configuration belongs to Eland at
 
 ## Install
 
-Requirements: Go 1.27.4 or newer on Linux. The reading, console output and
-conformance suite need nothing beyond the standard library; the interactive view
-additionally uses `golang.org/x/term`, `github.com/mattn/go-runewidth` and
+Requirements: Go 1.27.4 or newer on Linux. The reading and console output need
+nothing beyond the standard library; the interactive view additionally uses
+`golang.org/x/term`, `github.com/mattn/go-runewidth` and
 `github.com/clipperhouse/uax29/v2` for terminal raw mode and grapheme width. See
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-Oribi reads whatever path it is given, so it works against a mounted store or a
-plain directory holding the same bytes. No network access is required to read the
-registry; the interactive view may fetch a provider price page to price a charge
-the writer did not report, and shows the cost as unknown if that fetch fails.
+Oribi requires a reachable loopback Eland MCP endpoint (`--eland`, default
+`http://127.0.0.1:18090/mcp`). It reads no mounted store or plain directory, needs
+no external network access, and performs no provider-price fetch: model pricing
+and usage come from Eland's `get_models_view` data.
 
 ```sh
 git clone https://github.com/ayode-institute/oribi.git
 cd oribi
+./install.sh --check       # report prerequisites
+./install.sh --dry-run     # describe installation
+./install.sh               # test, build and install bin/oribi
 make build
 export PATH="$PWD/bin:$PATH"
 ```
 
-Oribi does not install dependencies, mount anything or start anything.
+Oribi does not mount anything or start anything; `install.sh` installs only the
+`oribi` binary and licenses.
 
 ## Commands
 
@@ -271,30 +309,25 @@ example-project-00005002: refused: agent declared stalled — idle 20m0s since 0
  (reasoning 10963, content 0, toolArgs 5579, endedToolCalls 6, turns 0)
 ```
 
-The enumeration is `ls _live`, plus `_attention`, `_waiting`, `_succeeded` and
-`_closed` for routes that have left the live set, plus Eland's active
-`_index/@pendingLeases` tickets as queued rows. `_suspended` and `_abandoned`
-are not read: they belong to the retired model and give the reader no second
-meaning. The links are the primary enumeration; the only index read is
-`_index/@pendingLeases`, and a queued ticket's leaf is resolved from its issue
-string. A refresh is one bounded read per listed leaf — `state/liveness.json`,
-`state/supervision.json` and `state/workflow.json` for a live instance, the
-same workflow snapshot for a finished one, and the newest `@attempts` row either
-way — which is the cheapest read the state offers. A launch waiting for a
-resource is visible before it ever appears in `_live`. The table is live-only:
+The console view renders Eland's `get_live_view` response on each poll. Eland
+composes the response from the registry, `_index/@pendingLeases` queue rows,
+current workflow snapshots and liveness records; the old `_suspended` and
+`_abandoned` buckets are not read. A pending launch is included as a queued row
+from Eland's view data before it appears in `_live`. The table is live-only:
 Eland moves a ticket's terminal history to
 `<storageRoot>/<project>/<issue>/logs/leases.jsonl` and deletes it from the
-table. A terminal row that is still present during that transition is not shown,
-because only `queued`, `running` and `suspended` are active.
+table. Oribi performs no filesystem reads and keeps no local reader state, so
+there is no `transitioning...` memory file, no usage cache, and no persisted
+state across polls: each view is exactly what Eland returns.
 
-**A job that just left the live set is still shown.** A job admitted by `_live`
-within the last 60 seconds and now in no index is re-added with its state shown
-as `transitioning...`. The memory is local reader state, not a registry row: it
-is persisted at `<storage-root>/oribi/transitions.json` (or the reader's XDG
-state directory, `$XDG_STATE_HOME/oribi/transitions.json`) so single-shot console
-reads minutes apart still know what was live. Nothing else about the row is
-altered. If the memory cannot be written, the read still succeeds; the next read
-starts without it.
+Every action that sends a new MCP request (`answer_queue_entry`,
+`decide_queue_entry`, `pause_instances`, `resume_instances`, the `assistant_*`
+tools, and `remove_terminal_link`) reports its own outcome; reads issue no
+mutation request.
+
+The JSON document and table come from Eland's view response, including
+`workflowSource`, `previousWorkflow`, `pendingLease`, `controlState`, and
+`autoResumeAnchor`/`autoResumeAttempts`; Oribi renders those fields as recorded.
 
 **A pending launch is an issue too.** A version-2 ticket from
 `_index/@pendingLeases` with no live or finished row is drawn with its recorded
@@ -348,14 +381,16 @@ closes a route.
 **No issue drops off the board.** The writer's buckets are `_attention`
 (suspended for a question, decision, failure or completion), `_waiting`
 (suspended on a lease or dependency), `_succeeded` (terminal, delivered) and
-`_closed` (terminal, authorised non-delivery). A live claim for the same leaf
-always wins; then attention before waiting before succeeded before closed, so a
-stale link cannot mask a more urgent one. A bucket that disagrees with the
-recorded status is reported, never obeyed. A resume or a new run clears the
-marks — the operator acting on the issue is the acknowledgement.
+`_closed` (terminal, authorised non-delivery). Eland resolves the bucket for the
+view response; a live claim for the same leaf always wins, then attention before
+waiting before succeeded before closed. A bucket that disagrees with the
+recorded status is reported by Eland, never obeyed. A resume or a new run clears
+the marks — the operator acting on the issue is the acknowledgement.
 
-No legacy token, alias or compatibility mapping is accepted. An unknown field,
-version, status, state kind, suspension reason or terminal outcome is refused.
+Oribi's view contract expects Eland's closed vocabulary; Oribi's view client
+validates the schema subset it supports and otherwise decodes standard JSON, so
+unknown-field and unknown-vocabulary refusal belongs to Eland's schema/response
+generation rather than being enforced by Oribi itself.
 
 A refusal is printed in full, never folded into a column.
 
@@ -365,8 +400,9 @@ for a delivered outcome and `_closed` for an authorised non-delivery outcome
 (such as `closed not-reproducible`). `y` unlinks exactly that index entry; `n`
 cancels. Nothing else is touched — the leaf, `_live` and every other index entry
 stay where they are. The option is not offered in another pane, or on a live,
-stalled, suspended or unfinished issue; there `r` keeps its usual refresh
-meaning, and `R` always refreshes.
+stalled, suspended or unfinished issue; when neither resume nor remove applies,
+lowercase `r` shows a refusal notice and never refreshes, while uppercase `R`
+always refreshes.
 
 ### `oribi show` — one issue's leaf
 
@@ -376,36 +412,33 @@ oribi show --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
 oribi show --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1 --json
 ```
 
-Resolves the address, follows at most one `@pointer`, and prints the leaf's
-verdict, route history, session, interventions, local state and the
-classification of its last turn. The route section is the newest 50 `@state`
-rows, newest first; each row carries its `run`, and the first row is the current
-route state and result. When the leaf holds more, the section states the total
-and `… N older`. A leaf may hold several runs, so `from`/`to` continuity is read
-within each run and `seq` is the issue's global counter. When a leaf has no
-`@state` the section is absent rather than empty, and the legacy collections fill
-the rest of the record.
+`oribi show` calls Eland's `get_issue_view`, which resolves the address, follows
+at most one `@pointer`, and returns the leaf's verdict, route history, session,
+interventions, local state and the classification of its last turn. The route
+section is the newest 50 `@state` rows, newest first; each row carries its `run`,
+and the first row is the current route state and result. When the leaf holds
+more, the section states the total and `… N older`. A leaf may hold several runs,
+so `from`/`to` continuity is read within each run and `seq` is the issue's global
+counter. When a leaf has no `@state` the section is absent rather than empty, and
+the legacy collections fill the rest of the record.
 
-The tool, turn and summary detail is read from the run's local telemetry first —
-`logs/<run-id>/telemetry/tools.jsonl`, `provider.jsonl` and `summary.jsonl`,
-resolved through `@session.storage.logDir` or derived from the issue and
-`@state.run`. A legacy leaf with no local directory keeps reading
-`@tools`/`@provider`/`@summary`. The report states the telemetry directory it
-resolved, so a reader can see which store the detail came from. `show` prints the
-leaf's last tool row; the MCP servers a step launched are stated in the
-interactive record pane, not in `show`.
+The tool, turn and summary detail comes from Eland's composed issue view,
+resolved from the run's telemetry or legacy collections; Oribi does not read
+`tools.jsonl`, `provider.jsonl`, `summary.jsonl`, `@tools`, `@provider` or
+`@summary` itself. `show` prints the leaf's last tool row; the MCP servers a step
+launched are stated in the interactive record pane, not in `show`.
 
-The umbrella relation reads from either end: a covered issue answers from the
-umbrella's leaf, and the umbrella's `@session` row names the issues it covers. A
-pointer to a pointer is a defect and is refused — one hop only.
+The umbrella relation is resolved by Eland from either end: a covered issue
+answers from the umbrella's leaf, and the umbrella's `@session` row names the
+issues it covers. A pointer to a pointer is a defect and is refused — one hop
+only.
 
 When Eland has an active ticket for the issue, `show` also prints its queue row:
 ticket, status, state, required resources, blockers and attempts, the suspension
 or terminal attributes when recorded, and the leaf's `@attempts` projection as
-the current attempt. The rows are read from `_index/@pendingLeases` and the leaf;
-Oribi never queries Eland or Kudu for them. When the suspension names a versioned
-escalation record, `show` reads it and prints the correlation, owner, decision,
-question, reason and record path.
+the current attempt. Eland's `get_issue_view` supplies these queue and leaf
+fields. When the suspension names a versioned escalation record, `show` prints
+the correlation, owner, decision, question, reason and record path.
 
 When the selected step has one or more arbiter decisions under
 `<run>/steps/<step>/arbiter/`, `show` prints each as an `arbiter` block:
@@ -420,13 +453,14 @@ oribi check --eland http://127.0.0.1:18090/mcp --issue ayode-institute/blesbok#1
 ```
 
 `0` working or **lease-pending** (a route status); `1` error (including an
-invalid issue, an unreadable root or a missing `--issue`); `2` flag/usage parse
-error; `3` stalled; `4` dead or an issue with no data; `5` unmeasured. This is
-the shape a launcher needs: the refusal text it prints is the text the contract
+invalid issue, Eland unavailable / MCP failure, or a missing `--issue`); `2`
+flag/usage parse error; `3` stalled; `4` dead or an issue with no data (`found:
+false` prints `<issue>: no data for this issue`); `5` unmeasured. This is the
+shape a launcher needs: the refusal text it prints is the text the contract
 requires.
-The current state comes from the local snapshots through `--storage-root` (or
-`@session.storage`), with the legacy collections as the fallback for a leaf that
-has not moved yet.
+The command calls Eland's `check_issue` tool and maps Eland's returned
+`verdict`/`found` to those exit codes; Oribi computes no verdict from local
+snapshots and reads no storage root.
 
 ### `oribi agents`, `oribi runs` — the two index directions
 
@@ -436,6 +470,11 @@ oribi runs   --eland http://127.0.0.1:18090/mcp --run 20261205T182655Z-7aeda8881
 oribi agents --eland http://127.0.0.1:18090/mcp --json
 oribi runs   --eland http://127.0.0.1:18090/mcp --json
 ```
+
+The agents table columns are `AGENT RUN STEP INSTANCE LEAF`; `--agent` compares
+the first (`AGENT`) cell. The runs table columns are `RUN HOST LEAVES PATHS`.
+Text output omits the root; `--json` includes the index envelope returned by
+Eland (`list_agents` / `list_runs`).
 
 ### `oribi interventions` — what was done to help
 
@@ -456,10 +495,9 @@ The newest 10 rows are listed by default, including the attempts that never
 arrived and Eland's lifecycle actions; `--limit N` chooses another count and
 `--limit 0` prints every row. The `newest:` line cites the newest **help** row,
 not the newest row: a later `start-issued`/`stop-issued`/`adopted` cannot become
-the attempt a refusal is about. An empty
-collection prints the sentence that goes with it — *nothing tried to help* —
-rather than an empty table, because that is the answer to the only question the
-collection exists to answer.
+the attempt a refusal is about. A `recorded: false` result prints “not
+recorded…” while a recorded but empty collection prints *nothing tried to help*,
+because those are different answers.
 
 ### `oribi questions` — escalations, questions and responses
 
@@ -468,16 +506,16 @@ oribi questions --eland http://127.0.0.1:18090/mcp
 oribi questions --eland http://127.0.0.1:18090/mcp --json
 ```
 
-The command lists one row per active issue in the Workflow pane, even when that
-issue has raised no question or escalation yet (its row is `unknown` until a
-record exists), plus any synthetic queue/storage error row. The queue row
-supplies the ticket and its current state; the current run's step records supply
-the question, the arbiter decision and the response. One
-correlation is one row, so a queue escalation and the matching `question.json`
-and `escalation.json` are not repeated. A bare `decision` suspension with no
-readable escalation is shown as a `decision` row, not a question; a `decision`
-suspension whose `decisionRef` names a readable versioned escalation remains an
-answerable question.
+The command calls Eland's `get_questions` and renders one row per active issue
+in the Workflow pane, even when that issue has raised no question or escalation
+yet (its row is `unknown` until a record exists), plus any synthetic queue/storage
+error row from Eland's response. Eland supplies the queue ticket, current state,
+question, arbiter decision and response; Oribi does not walk step records or the
+storage tree. One correlation is one row, so a queue escalation and the matching
+`question.json` and `escalation.json` are not repeated. A bare `decision`
+suspension with no readable escalation is shown as a `decision` row, not a
+question; a `decision` suspension whose `decisionRef` names a readable versioned
+escalation remains an answerable question.
 
 The **STATUS** column uses one uppercase status and lowercase outcomes:
 `OPEN` means a human must act before the route can proceed (only a live queue
@@ -499,7 +537,7 @@ decisions together. The JSON document carries the same counters, including
 `resolved`, alongside the rows.
 
 ```text
-root /srv/registry at 2026-12-21T22:18:08Z — 1 question(s) pending, 1 escalation(s) pending, 0 decision(s) pending, 0 resolved
+root http://127.0.0.1:18090/mcp at 2026-12-21T22:18:08Z — 1 question(s) pending, 1 escalation(s) pending, 0 decision(s) pending, 0 resolved
 OPEN      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 2026-12-21T21:54:32Z · actor human · owner human:operator
           question  The accepted plan requires ...
           finding   no arbiter is configured for this route; owned by human:operator
@@ -510,21 +548,23 @@ OPEN      example-project#8751 · ticket 10 · step feature-reviewed-1 · at 202
           escalation     /srv/runs/.../steps/feature-reviewed-1/escalation.json
 ```
 
-A human response is read from the queue's `decisionFile`; an arbiter response is
-read from `query.response.json` and its `decision.json`. A record that cannot be
-decoded is printed as `unreadable` with its reason, never skipped; a missing
-record is `unknown`. `--json` prints the same rows as a document.
+`oribi questions` reports the Eland endpoint as its `root` and a client-generated
+timestamp, not a registry path; console live/show root comes from Eland's
+returned document. A human response is read by Eland from the queue's
+`decisionFile`; an arbiter response is read from `query.response.json` and its
+`decision.json`. A record that cannot be decoded is printed as `unreadable` with
+its reason, never skipped; a missing record is `unknown`. `--json` prints the
+same rows as a document.
 
 The list covers the live rows and their current run. A past run that the queue
 no longer names is not walked by this command; its step records remain under its
-run directory, and `oribi show` still reads the current step's escalation and
-arbiter decisions. The interactive **Escalations** view adds that full history on
-demand: it reads the storage tree (including writer-published
-`@session.storage.issueDir`/`runDir` references) when the view opens or is
-refreshed, never on every live-board refresh. An unreadable storage directory,
-decisions directory or record, and an issue directory with no readable recorded
-identity, are each shown as an `unreadable` row with the reason rather than
-omitted.
+run directory, and `oribi show` still prints the current step's escalation and
+arbiter decisions. The interactive **Escalations** view adds the full history on
+demand through Eland's `get_question_history` (including writer-published
+`@session.storage.issueDir`/`runDir` references, which Eland resolves), never on
+every live-board refresh. An unreadable storage directory, decisions directory or
+record, and an issue directory with no readable recorded identity, are each shown
+by Eland as an `unreadable` row with its reason rather than omitted.
 
 ### `oribi answer` — answer a suspended escalation
 
@@ -535,12 +575,22 @@ oribi answer --eland http://127.0.0.1:18090/mcp --ticket 7 --decision dispositio
   --outcome withdrawn --authorized-by human:operator --reason "no longer wanted"
 ```
 
-The command displays the escalation — ticket, state, issue, finding, correlation,
-owner, question, reason and record path — and then submits the human's response
-to Eland's `answer_queue_entry` MCP tool. `answer` and `revise` prompt for the
+Flags: `--ticket` or `--issue` (exactly one required), `--decision`
+(`answer` default, `revise`, `repair`, or `disposition`), `--answer`,
+`--outcome`, `--authorized-by`, `--reason`, `--decided-at` (RFC3339, empty means
+Eland's current time), `--correlation-id` (optional; a mismatch is refused before
+Eland is called), `--json`, and `--eland`. `answer` and `revise` prompt for the
 answer when `--answer` is absent; `repair` and `disposition` prompt for the
-reason. A `disposition` also requires `--outcome` with a non-delivery outcome and
-`--authorized-by` naming `human:<identity>` or `policy:<name>`.
+reason when `--reason` is absent; empty prompt input is refused. `disposition`
+locally requires non-empty `--outcome` and `--authorized-by`, while Eland
+validates the non-delivery vocabulary and authorization.
+
+The command first fetches the escalation through Eland's `get_answer_context`,
+displays ticket, state, issue, finding, correlation, owner, question, reason and
+record path, and then submits the human's response to Eland's
+`answer_queue_entry` MCP tool. A `disposition` requires `--outcome` with a
+non-delivery outcome and `--authorized-by` naming `human:<identity>` or
+`policy:<name>`.
 
 Only a suspended ticket that names a versioned escalation is answerable. A lease,
 dependency, completion or failure suspension is refused, and a correlation that
@@ -548,7 +598,8 @@ does not match the record is refused before Eland is called. Oribi does not writ
 the decision file or the queue: Eland validates the escalation, writes the
 decision Hartebeest accepts, and requeues the ticket. `--eland` names the MCP
 endpoint and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is
-refused. `--json` prints Eland's structured ticket.
+refused. `--json` prints Eland's raw structured `answer_queue_entry` result,
+which has no added Oribi `root`/`readAt` wrapper.
 
 ### Where questions, escalations and responses are recorded
 
@@ -591,10 +642,13 @@ actions — not the question record. A past run the queue no longer names is not
 walked by `oribi questions`; its `question.json`, `query.response.json` and
 `escalation.json` remain in its run directory.
 
-### `eland verify` — the writer invariants (formerly `oribi verify`)
+### `eland verify` — the writer invariants (external Eland command)
+
+`oribi verify` is not a subcommand (it exits `2` as an unknown command). Eland
+owns verification; run:
 
 ```sh
-eland verify --sassaby-root /srv/registry --json
+eland verify --sassaby-root /srv/registry [--storage-root DIR] [--json]
 ```
 
 Checks: one file per collection, leaf totality, monotonicity, cadence,
@@ -620,45 +674,24 @@ exists to answer. A row without a version or a timestamp is still a failure.
 
 A legacy leaf — no `@state`, no storage references — is read under the legacy
 contract and is **not** failed for the collections the new contract removed; its
-The retired `--legacy` verification flag no longer exists; storage v2 is the only
+liveness, supervision and telemetry records are accepted as historical. The
+retired `--legacy` verification flag no longer exists; storage v2 is the only
 verification surface.
 
-Exit `0` pass, `1` fail, `2` indeterminate. A check that cannot be performed is
+Exit `0` pass, `1` findings, `2` usage error or indeterminate. A check that
+cannot be performed is
 **reported**, never omitted: an invariant nobody established must be visible, and
 it is never counted as a pass. Findings that no reader can establish — the
 absence of secrets in rows it did not write — are printed in their own section
 and do not decide the exit code, because a permanently indeterminate check would
 make the guard permanently red and therefore useless.
 
-### `oribi corpus build` — the conformance tree
-
-```sh
-oribi corpus build --out /tmp/oribi-corpus
-```
-
-Writes a deterministic storage v2 tree covering every acceptance scenario the
-contract names: the registry at `<out>/registry`, the local snapshots at
-`<out>/<project>/<issue>/state`, with the store's metadata trailer on every
-collection and plain JSON for the snapshots. Open it with
-`--eland http://127.0.0.1:18090/mcp`; the storage root is derived as `<out>`.
-
-Among others, it covers: the refusal that must not happen; a silent turn; a nudge
-delivered and ignored; a nudge refused with a reason; a step nothing tried to
-help; the two opposite duties (an upstream terminal error, and a caller
-cancellation); the umbrella cross-link; a pointer to a pointer; the killed
-instance whose link survives its dead target; a healthy leaf; a v2 leaf with a
-three-row terminal route history; a rerun leaf where a second run starts at
-`triaged` after the first run's terminal row; a leaf whose local state is absent
-and reads unmeasured; a supervisor-wins case; a gateway-shape case; a
-supervisor-only case; a route-history case; a refused wake counted as a help
-attempt; lifecycle actions that are not help; a lease-pending case; a
-lease-pending case with no key; and the legacy leaves that still carry
-`@liveness`/`@supervision`.
-
 ### `oribi version`
 
 `oribi version` prints the build's version (`devel` for a plain `make build`;
-`install.sh` stamps the revision).
+`install.sh` stamps the revision). `install.sh` supports `--check` and
+`--dry-run`; its next-step hint prints the Eland endpoint form
+`oribi live --eland http://127.0.0.1:18090/mcp`.
 
 ## AI Assistant (Eland-owned)
 
@@ -692,7 +725,7 @@ never writes the answer or the queue.
 | `Enter` | send a message, or choose the selected option |
 | `v` | while an option is selected, show its exact `answer` text before submitting |
 | `y` / `n` | confirm or cancel submitting the selected option as the answer |
-| `Esc` | return to the questions list; the assistant keeps running |
+| `Esc` | in confirm mode, cancel submitting the selected option; otherwise return to the questions list; the assistant keeps running |
 | `x` | stop the assistant |
 
 The assistant view is offered only for an open, answerable escalation;
@@ -709,7 +742,7 @@ and a details column on the right that follows the centre cursor. A job is
 the selected job, so there is nothing to expand.
 
 ```
-ORIBI · root: /tmp/opencode/oribi-corpus/registry · read 17:31:19 UTC                                                                                           
+ORIBI · root: http://127.0.0.1:18090/mcp · read 17:31:19 UTC
 CPU                       [ 42.0% ████████████████░░░░░░░░░░░░░░░|░░░|░░░] | /                    [ 55.0% ██████░░||] |          0q  0e  0d  pending  0 resolved
 Memory                    [ 71.5% ████████████████████████████░░░|░░░|░░░] | /home                [ 81.0% ████████||] |
 Swap                      [ 12.0% █████░░░░░░░░░░░░░░░░░░░░░░░░░░|░░░|░░░] | /tmp                 [ 95.0% ████████||] |
@@ -837,7 +870,8 @@ cursor selects a job. The
 **middle pane** lists the selected job's executions newest first, with the
 execution start time and result; the cursor selects an execution. All Jobs
 timestamps use `YYYY-MM-DD HH:MM:SS`. Job rows and execution rows are shown in
-green when the most recent/selected exit code is zero and red otherwise. The
+green when the recorded exit code is zero, red when a recorded exit code is
+nonzero, and unstyled when no exit code is recorded (for example a running job). The
 **right-most pane** is split vertically into an upper `STDOUT` pane and a lower
 `STDERR` pane showing the selected execution's captured logs. `Tab`/`Shift-Tab`
 move across the tab layer, job table, executions, stdout and stderr;
@@ -890,35 +924,44 @@ rows and reports the error in the control legend and agents status.
 The **System** view, opened with `Ctrl-S`, displays Eland's `get_server_limits`
 response in a single scrollable pane. It states whether server limits are
 enabled, disabled (a configuration file exists but configures no limits), or
-not configured (the limits file was not found), followed by the config path,
-version, host slice state (`active`, `inactive`, or `none` when no host memory
-limits are configured) and the free-memory reserve required before new launches.
-A `CGROUP LIMITS` table shows the host slice and every declared
-`workloadCGroups` profile with columns for memory high, memory max, swap max,
-CPU quota (a multiple of 100 is shown as both percent and whole cores) and
-tasks; unset values read `-` and unset concurrency caps read `not set` rather
-than zero. A `CGROUP USAGE` section shows live usage sampled by Eland from the host slice
-and each configured `workloadCGroups` profile whose active scopes match that
-profile's configured limits. For every profile it shows `Memory`, `Swap`, `CPU`
-and `Tasks` counters as `current / effective limit` — the effective limit is
-the configured per-cgroup limit multiplied by active matching cgroup count —
-with percentage bars using the header gauges' filled/empty bar and 80%/90%
-marks. Memory compares against memory max (or memory high when max is absent),
-swap against swap max, CPU usage as percent of one core against the aggregate
-CPU quota, and tasks against the tasks ceiling; bars are green, yellow and red
-at the same usage thresholds as the header. Unlimited metrics show their counter
-and a `no CPU quota configured` / `no tasks max configured` note, CPU shows
-`warming up` until Eland has two samples, and an unavailable sampler states its
-reason instead of inventing values. A `CONCURRENCY` section states the global
-active-route cap and a `CONCURRENCY LIMIT GROUPS` table lists every configured
-group and its maximum active launches. The view explains that cgroup profiles
-are selected by each machine state's `workloadCGroup` declaration and
+not configured (the limits file was not found), followed by the config path
+(or `(no path configured)` / `<path> (not found)`), version (`-` when unset),
+host slice state (empty `hostSlice` reads `none`; otherwise
+`<hostSlice> · active` or `<hostSlice> · inactive`) and the free-memory reserve
+required before new launches. Initial states are `server limits not read`,
+`reading server limits…`, or `server limits unavailable: <error>`.
+
+When limits are enabled, a `CGROUP LIMITS` table shows the host slice and every
+declared `workloadCGroups` profile (sorted alphabetically by name) with columns
+for memory high, memory max, swap max, CPU quota (a multiple of 100 is shown as
+both percent and whole cores) and tasks; unset values read `-`. A `CGROUP USAGE`
+section shows live usage sampled by Eland from the host slice and each configured
+`workloadCGroups` profile whose active scopes match that profile's configured
+limits. For every profile it shows `Memory`, `Swap`, `CPU` and `Tasks` counters
+as `current / effective limit` — the effective limit is the configured per-cgroup
+limit multiplied by active matching cgroup count — with percentage bars using the
+header gauges' filled/empty bar and 80%/90% marks. Memory compares against memory
+max (or memory high when max is absent), swap against swap max, CPU usage as
+percent of one core against the aggregate CPU quota, and tasks against the tasks
+ceiling; bars are green, yellow and red at the same usage thresholds as the
+header. Unlimited metrics show their counter and a `no CPU quota configured` /
+`no tasks max configured` note, CPU shows `warming up` until Eland has two
+samples, and an unavailable sampler states its reason instead of inventing
+values. A `CONCURRENCY` section states the global active-route cap (`not set`
+when unset) and a `CONCURRENCY LIMIT GROUPS` table lists every configured group
+(sorted by name) and its maximum active launches (unset group caps read `-`).
+When limits are disabled or absent, the view prints the
+status/config/version/host-slice/reserve lines and
+`"No server limits are enabled; Eland is running without these caps."` instead
+of the tables. Below 81 columns, the CGROUP LIMITS table becomes stacked
+per-profile blocks without column headers. The view explains that cgroup
+profiles are selected by each machine state's `workloadCGroup` declaration and
 concurrency limit groups count active launches by each state's
 `concurrencyLimitGroup` declaration. `Tab` and `Shift-Tab` move the cursor
-between the tab layer and the System pane,
-`↑`/`↓`, `PgUp`/`PgDn` and `Home`/`End` scroll the pane, `Esc` returns to
-Workflows, and `R` refreshes. A failed refresh keeps the last successful limits
-and reports the error alongside them in the pane and control legend.
+between the tab layer and the System pane, `↑`/`↓`, `PgUp`/`PgDn` and
+`Home`/`End` scroll the pane, `Esc` returns to Workflows, and `R` refreshes. A
+failed refresh keeps the last successful limits and reports the error alongside
+them in the pane and control legend.
 
 While the **questions list** is open, row 9's three headings become one
 `ESCALATIONS / QUESTIONS` bar, and the body has three panes: the live rows'
@@ -962,8 +1005,9 @@ The row-2 tally counts **pending questions** — including a question with no
 response and an arbiter decision still in progress — **pending answerable
 escalations**, **pending decisions**, and **resolved** records (answered
 questions and answered decisions). The short form `0q  0e  0d  pending  0
-resolved` is used when the right column is narrow. It is green when nothing is
-pending and yellow when questions are pending. A pending escalation or decision
+resolved` is used when the right column is narrow. It is green when no pending
+question, escalation or decision exists; it is yellow otherwise for the
+non-alert parts. A pending escalation or decision
 requires a human, so its number and label are highlighted white on red (both
 counters when both are positive); `--no-color` keeps the words and drops only the
 colour.
@@ -987,7 +1031,8 @@ cursor is.
 
 With the job list's cursor on a **job**, the selection details show a **progress
 analysis** of that job, read from its run record. While the cursor is on the job
-in the left-most pane, a `PROGRESS KEY` block precedes the analysis and lists,
+in the left-most pane (and before the `ROUTE GRAPH` in graphic mode `g`), a
+`PROGRESS KEY` block precedes the analysis and lists,
 one per line in the same order as the horizontal `PROGRESS` cells, each step's
 execution count and owning-agent name — for example `1x Triage`,
 `6x Planning`, `4x Plan Reviewer` — including steps that have executed `0`
@@ -995,7 +1040,8 @@ times. The owning-agent name drops its `agent-` prefix and title-cases its
 hyphen-separated words, keeping short acronyms such as `PR` and `RCA` upper. In
 colour, each entry's count and `x` are highlighted on the same status background
 used for that cell in the horizontal `PROGRESS` chart, while the step name stays
-plain. A row without a readable route progress chart shows no key. When the
+plain. A missing count in the key renders `-x`. A row without readable route
+progress statuses and owning-agent names shows no key. When the
 selected issue carries a title, that title is shown in bold above the
 `PROGRESS ANALYSIS`
 heading; a recorded description follows it when present, wrapped to the pane. The
@@ -1176,12 +1222,13 @@ The code is chosen in that order: `q`, suspended (`sq`/`sf`/`sl`/`sd`/`se`, or
 `closed` keeps its suspension code, not `t`; and a terminal route keeps `t`
 even if its last instance left a control row behind. An
 implementation agent is `x`: `implemented` is a work state, never a holding
-state. `r`, `h` and `x` are shown only while the liveness verdict is `working`;
-a workflow record still marked `running` whose verdict says `dead`, `stalled`,
-`suspended`, `failed` or `unmeasured` is `?` in the verdict's tone instead of
-claiming execution, except that an active control state still shows on a
-running execution whose liveness verdict is `stalled` (a paused agent stops
-progressing). A control state of `running` or an absent `@control` row leaves
+state. `r`, `h` and `x` apply only while the verdict is `working` (or empty).
+For a running workflow record with another non-empty verdict, an active control
+state (`pr`/`p`/`rr`) is still shown unless the verdict is `dead` or `failed`;
+otherwise such a verdict yields `?` in the verdict's tone instead of claiming
+execution. An active control state therefore shows for `stalled`, `suspended`
+and `unmeasured` as well as `working`, but not `dead` or `failed`. A control
+state of `running` or an absent `@control` row leaves
 the ordinary code unchanged. In the left-most Workflows pane, `p` asks Eland to
 pause the selected open instance only while its `@control` state is `running`;
 `r` asks Eland to resume it only while its state is `pause-effective` (paused).
@@ -1438,12 +1485,16 @@ again. A following pane's cursor is drawn **black on bright
 yellow** rather than black on white, and the legend reads `f)ollow=on`, so a pane
 that will move on its own is never mistaken for one that will stay where it is.
 
-`--interval` sets the registry refresh interval (default 5s; host metrics update
-every two seconds). The header shows Eland's `readAt` time and changes to
+`--interval` sets the refresh interval (default 5s; a zero or negative interval
+falls back to the internal 15s default; host metrics update every two seconds).
+The header shows Eland's `readAt` time and changes to
 `STALE read ...` when a refresh fails, preserving the last successful read time
-rather than presenting old rows as current. `--no-color`, or `NO_COLOR`, disables colour while keeping
-the selection marker. `--eland` names the MCP endpoint the answer prompt submits
-to and defaults to `http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
+rather than presenting old rows as current. `--no-color` disables colour for the
+interactive TUI and `--print-frame` while keeping the selection marker; `NO_COLOR`
+is honored by the interactive TUI only. `--print-frame` requires `--mode=tui`
+(and is silently ignored in console mode); `--mode=tui --json` is an error.
+`--eland` names the MCP endpoint the answer prompt submits to and defaults to
+`http://127.0.0.1:18090/mcp`; a non-loopback URL is refused.
 `A` is offered for an open, answerable escalation; Eland owns the assistant
 session, its availability and its configuration, and shows any refusal in the
 assistant view.
@@ -1779,10 +1830,13 @@ oribi live --mode=tui --print-frame --no-color --eland http://127.0.0.1:18090/mc
 
 ## The liveness decision
 
-Read `state/liveness.json` and `state/supervision.json` for the leaf. If a file
-is absent, read the legacy `@liveness`/`@supervision` collection for that half;
-if both are absent, the instance was not measured. The local snapshot is the
-writer's current record and wins over a legacy row when both exist.
+Eland owns this calculation and returns its result in `check_issue` (used by
+`oribi check`) and `get_live_view` (rendered by `oribi live`); Oribi computes no
+verdict from local files. The rules below describe the writer contract Eland
+evaluates: read `state/liveness.json` and `state/supervision.json` for the leaf;
+if a file is absent, read the legacy `@liveness`/`@supervision` collection for
+that half; if both are absent, the instance was not measured. The local snapshot
+is the writer's current record and wins over a legacy row when both exist.
 
 | Reading | Action |
 |---|---|
@@ -1797,7 +1851,7 @@ writer's current record and wins over a legacy row when both exist.
 
 The decision is the writer's, not the reader's. Oribi contains no threshold, no
 timer and no heuristic: every question it could be tempted to answer by
-inference is answered by the writer's own `verdict` field.
+inference is answered by Eland from the writer's own `verdict` field.
 
 The progress rule behind that field, for reference:
 
@@ -1816,6 +1870,10 @@ An unrecognized verdict is refused rather than coerced. A reader that guesses at
 a new value reports a fiction.
 
 ## What was done to help
+
+Eland computes the intervention/help summary delivered in `get_live_view` and
+`list_interventions`; Oribi renders those rows without reading leaf collections
+or local files. The contract below is the writer/Eland vocabulary.
 
 A step can be corrected while it runs: a nudge from the harness when it stops
 checkpointing, a steer from an operator, an interrupt. All three are
@@ -1887,6 +1945,11 @@ at one read per live leaf; a stalled or dead verdict cannot be stated honestly
 without it.
 
 ## What a turn ended as
+
+Eland classifies each turn and returns the classification in `get_issue_view`
+and `get_live_view`; Oribi renders the returned `turn` field and does not decode
+`@provider` or `provider.jsonl` itself. The vocabulary below describes what the
+writers record.
 
 Classify the **terminal frame**, never the summary label. A client that
 disconnects after receiving an upstream error frame produces a cancellation on
@@ -1962,28 +2025,31 @@ change.
 
 ## Rules this reader keeps
 
-1. **Read-only, with two narrow exceptions.** Oribi never writes to a leaf,
-   never repairs a stale `_live` link and never replays a journal. Link repair
-   belongs to the next launch on that issue. Its only mutation of the registry is
-   the operator's confirmed removal of one terminal index link (`_succeeded` or `_closed`; `r` in the
-   TUI): it unlinks exactly that entry and alters nothing else. Its `answer`
-   command and TUI `a` key make one loopback MCP request to Eland; Eland writes
-   the decision and requeues the ticket, not Oribi. It also writes local reader
-   state outside the registry (the `transitioning...` memory and the usage
-   cache), which touches no leaf and no index.
-2. **No second opinion.** Verdicts, counters and classifications are read, not
-   recomputed.
-3. **No silent absence.** A dangling link is reported as a link; an unreadable
-   leaf is reported with its reason; a collection past the read bound is
-   refused rather than truncated.
-4. **Every report names its tree and its instant.** Every JSON document carries
-   the root it was read from and the time it was read at. The text forms name the
-   root where they report one: `live`, `show`, `interventions` and `verify`;
-   `check` prints only the verdict and refusal.
-5. **The selector is an optimization, not a different answer.** Where a mount
-   serves `[_last]`, Oribi asks for one row; where a plain directory holds the
-   same bytes, Oribi reads the collection and takes the same row. There is one
-   meaning of "the last row".
+1. **Read-only, with narrow exceptions.** Oribi never writes to a leaf, never
+   repairs a stale `_live` link and never replays a journal. Link repair belongs
+   to the next launch on that issue. Its only registry mutation is the
+   operator-confirmed removal of one terminal index link (`_succeeded` or
+   `_closed`; `r` in the TUI), requested through Eland's `remove_terminal_link`.
+   Its mutation requests are all loopback MCP calls to Eland — `answer_queue_entry`
+   (`oribi answer` and TUI `a`), `decide_queue_entry` (TUI decision actions),
+   `pause_instances`/`resume_instances` (TUI `p`/`r`), the `assistant_*` tools,
+   and `remove_terminal_link`; Eland owns the decision, session, queue transition
+   and instance control state. Oribi writes no local reader state and keeps no
+   `transitions.json` memory or usage cache.
+2. **No second opinion.** Verdicts, counters and classifications are requested
+   from Eland and rendered, not recomputed.
+3. **No silent absence.** A dangling link or unreadable record returned by Eland
+   is reported with its reason; a collection past the read bound is refused
+   rather than truncated.
+4. **Every report names its endpoint and instant where applicable.** Eland's view
+   documents carry `root` and `readAt`; `live`, `show`, `interventions`,
+   `agents` and `runs` JSON carry them while text forms name the root where they
+   report one. `oribi questions` uses the Eland endpoint as `root` and a
+   client-generated timestamp; `answer --json` prints Eland's raw structured
+   result with no wrapper; `check` prints only the verdict and refusal.
+5. **No direct storage access.** Oribi calls Eland's MCP view tools; it does not
+   select rows from Sassaby, read local telemetry, or implement a second
+   registry reader.
 
 ## Build and validate
 
@@ -1994,21 +2060,19 @@ make test
 ```
 
 `make check` must be green. The tests need no network, no credentials and no
-FUSE: the conformance tree is built into a temporary directory for every test
-that needs one.
+FUSE: they use loopback synthetic Eland view fixtures.
 
-The acceptance suite is `internal/corpus/acceptance_test.go`. It drives the
-same bytes a producer can build with `oribi corpus build` through the same reader
-the fleet uses, so a disagreement is a disagreement about the contract rather
-than about a fixture.
+Oribi reads Eland's view MCP contract; Eland owns storage-v2/legacy leaf reading
+and verification. The acceptance tests live under `internal/elandview`,
+`internal/render`, and `internal/tui`; there is no `oribi corpus` command or
+conformance-tree generator.
 
 ## Status
 
-`v0.x`, pre-release. Oribi reads both the storage-v2 contract and the legacy
-leaves; the writers now publish v2, and this repository carries the reader and
-the conformance suite the contract is judged against. No compatibility promise
-is published yet: a breaking change may land in a minor release, and its commit
-message says so.
+`v0.x`, pre-release. Oribi consumes Eland's view MCP contract; the CLI, TUI and
+AI assistant are implemented and tested. No compatibility promise is published
+yet: a breaking change may land in a minor release, and its commit message says
+so.
 
 Everything outside `cmd/` is under `internal/` and may change in any release.
 
