@@ -41,6 +41,10 @@ type leaseDisplayLine struct {
 	text  string
 	entry int
 	top   bool
+	// bracketOffset is the column where the selection brackets begin on a top
+	// line. Non-zero keeps a leading fixed column (such as DURATION) from shifting
+	// when the row is selected; zero brackets the whole line.
+	bracketOffset int
 	// holdsLease marks a top-level issue line whose issue holds at least one
 	// lease. The Leases view renders it in green unless it also waits for a lease.
 	holdsLease bool
@@ -109,6 +113,15 @@ func (m *Model) leaseIssueEntries() []leaseIssueEntry {
 		})
 	}
 	return entries
+}
+
+// leaseTitle is the summary shown on the left of the Leases title bar.
+func (m *Model) leaseTitle() string {
+	leases := len(m.leaseEntries())
+	issues := len(m.leaseIssueEntries())
+	return fmt.Sprintf("LEASES · %d held %s · %d %s",
+		leases, plural(leases, "lease"),
+		issues, plural(issues, "issue"))
 }
 
 // leaseHeldIssueEntries keeps the issues that hold at least one lease,
@@ -215,10 +228,10 @@ func leaseHeldLocatorCell(duration, locator string) string {
 	return duration + leaseHeldColumnGap + locator
 }
 
-// leaseHeldDisplayLines renders each holding issue in the LOCATOR column with
-// its held leases indented four characters below it and prefixed HELD. Each held
-// lease carries how long it has been held in the DURATION column when the writer
-// recorded its acquisition instant.
+// leaseHeldDisplayLines renders each holding issue with its held duration once
+// in the DURATION column and its issue locator in the LOCATOR column, with its
+// held leases indented four characters below it and prefixed HELD. The duration
+// is shown only when the writer recorded the issue's lease acquisition instant.
 func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no held leases", entry: -1}}
@@ -227,16 +240,17 @@ func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisp
 	lines := make([]leaseDisplayLine, 0, len(entries)*2)
 	for index, entry := range entries {
 		lines = append(lines, leaseDisplayLine{
-			text:  leaseHeldLocatorCell(blankDuration, entry.Issue),
-			entry: index, top: true,
-			holdsLease: len(entry.Leases) > 0,
-			waitsLease: len(entry.Waiting) > 0,
+			text:          leaseHeldLocatorCell(leaseHeldDurationCell(entry.HeldAcquiredAt, now), entry.Issue),
+			entry:         index,
+			top:           true,
+			bracketOffset: leaseDurationWidth + len(leaseHeldColumnGap),
+			holdsLease:    len(entry.Leases) > 0,
+			waitsLease:    len(entry.Waiting) > 0,
 		})
-		duration := leaseHeldDurationCell(entry.HeldAcquiredAt, now)
 		for _, lease := range entry.Leases {
 			locator := "    HELD " + lease
 			lines = append(lines, leaseDisplayLine{
-				text:  leaseHeldLocatorCell(duration, locator),
+				text:  leaseHeldLocatorCell(blankDuration, locator),
 				entry: index,
 			})
 		}
@@ -554,7 +568,17 @@ func leasePaneCell(lines []leaseDisplayLine, at, slot, selected int, focused boo
 	if at >= 0 && at < len(lines) {
 		item := lines[at]
 		if item.entry >= 0 && item.entry == selected && item.top {
-			text := bracketLine(item.text, width)
+			var text string
+			if item.bracketOffset > 0 && item.bracketOffset < width {
+				prefixText := item.text
+				if len(prefixText) > item.bracketOffset {
+					prefixText = prefixText[:item.bracketOffset]
+				}
+				prefix := line(prefixText, item.bracketOffset)
+				text = prefix + bracketLine(item.text[len(prefixText):], width-item.bracketOffset)
+			} else {
+				text = bracketLine(item.text, width)
+			}
 			if focused {
 				cell = style(text, selectStyle, colour)
 			} else {
@@ -601,35 +625,22 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	heldIssues := leaseHeldIssueEntries(allIssues)
 	waitIssues := leaseWaitIssueEntries(allIssues)
 	m.clampLeaseSelections(len(leaseRows), len(heldIssues), len(waitIssues))
-	title := fmt.Sprintf("LEASES · %d held %s · %d %s",
-		len(leaseRows), plural(len(leaseRows), "lease"),
-		len(allIssues), plural(len(allIssues), "issue"))
-	lines := []string{bar(title, width, colour)}
+	left, right := leasePaneWidths(width)
+	// The Leases title bar and HELD LEASES divider heading are rendered in the
+	// header band; this is the column-header line directly below them.
+	lines := []string{
+		line("", left) +
+			paneDivider(" | ", colour) +
+			style(line(leaseHeldColumnHeading(), right), boldStyle, colour),
+	}
 	if rows < 2 {
 		return lines
 	}
-	left, right := leasePaneWidths(width)
-	lines = append(lines,
-		line("", left)+
-			paneDivider(" | ", colour)+
-			bar(leasePaneDividerHeading("HELD LEASES", right), right, colour))
-	if rows < 3 {
-		return lines
-	}
-	lines = append(lines,
-		line("", left)+
-			paneDivider(" | ", colour)+
-			style(line(leaseHeldColumnHeading(), right), boldStyle, colour))
-	if rows < 4 {
-		return lines
-	}
 
-	// After the title, the right side is split into equal top and bottom
-	// sections, each with its own heading. The top pane's heading is the pane
-	// divider followed by its column-header line; the bottom heading sits at
-	// the midpoint of the body.
-	contentRows := rows - 3
-	areaRows := rows - 1
+	// Below the column-header line, the right side is split into equal top and
+	// bottom sections. The bottom WAIT heading sits at the midpoint of the body.
+	contentRows := rows - 1
+	areaRows := rows
 	topSection := areaRows / 2
 	if topSection < 1 {
 		topSection = 1
@@ -638,7 +649,7 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	if bottomSection < 1 {
 		bottomSection = 1
 	}
-	topDataRows := topSection - 2
+	topDataRows := topSection - 1
 	if topDataRows < 0 {
 		topDataRows = 0
 	}

@@ -44,7 +44,7 @@ func leaseBodyPanesAtHeight(t *testing.T, model *Model, now time.Time, colour bo
 	t.Helper()
 	rows := split(model.Render(160, height, sampleStats(), &hostSampler{}, now, colour))
 	var right []string
-	for _, row := range rows[HeaderBandRows+3 : len(rows)-1] {
+	for _, row := range rows[HeaderBandRows+1 : len(rows)-1] {
 		var cells []string
 		if colour {
 			cells = splitPaneCells(row, 2)
@@ -84,22 +84,20 @@ func TestLeasesViewCtrlLOpensAndShowsBothPanes(t *testing.T) {
 	if !strings.Contains(coloured[HeaderBandRows-2], "\x1b[4mL\x1b[24meases") {
 		t.Fatalf("tab row = %q, want underlined Leases accelerator", coloured[HeaderBandRows-2])
 	}
-	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "LEASES") {
-		t.Fatalf("title bar = %q, want LEASES", coloured[HeaderBandRows-1])
+	if !strings.Contains(textwidth.StripANSI(coloured[HeaderBandRows-1]), "HELD LEASES") {
+		t.Fatalf("title bar = %q, want HELD LEASES in the pane divider", coloured[HeaderBandRows-1])
 	}
 	plain := split(model.Render(160, 30, sampleStats(), &hostSampler{}, time.Now(), false))
-	if !strings.Contains(plain[HeaderBandRows], "LEASES · 2 held leases · 3 issues") {
-		t.Fatalf("leases title = %q", plain[HeaderBandRows])
+	titleCells := strings.SplitN(plain[HeaderBandRows-1], " | ", 2)
+	if len(titleCells) != 2 || !strings.Contains(titleCells[0], "LEASES · 2 held leases · 3 issues") ||
+		!strings.HasPrefix(strings.TrimRight(titleCells[1], " "), "── HELD LEASES") ||
+		!strings.Contains(titleCells[1], "──") {
+		t.Fatalf("leases title bar = %q, want summary and HELD LEASES divider heading on the first line", plain[HeaderBandRows-1])
 	}
-	headingCells := strings.SplitN(plain[HeaderBandRows+1], " | ", 2)
-	if len(headingCells) != 2 || strings.TrimSpace(headingCells[0]) != "" ||
-		!strings.Contains(headingCells[1], "── HELD LEASES") || !strings.Contains(headingCells[1], "──") {
-		t.Fatalf("leases heading = %q, want blank left pane and HELD LEASES in the pane divider", plain[HeaderBandRows+1])
-	}
-	columnCells := strings.SplitN(plain[HeaderBandRows+2], " | ", 2)
+	columnCells := strings.SplitN(plain[HeaderBandRows], " | ", 2)
 	if len(columnCells) != 2 || strings.TrimSpace(columnCells[0]) != "" ||
 		!strings.HasPrefix(strings.TrimRight(columnCells[1], " "), "DURATION      LOCATOR") {
-		t.Fatalf("leases column headings = %q, want DURATION and LOCATOR columns", plain[HeaderBandRows+2])
+		t.Fatalf("leases column headings = %q, want DURATION and LOCATOR columns on the second line", plain[HeaderBandRows])
 	}
 
 	left, held, wait := leaseBodyPanes(t, model, false)
@@ -159,12 +157,12 @@ func TestLeasesViewHeldPaneShowsLeaseHoldDuration(t *testing.T) {
 		{Key: "repo-00000003", Issue: "org/repo#3", Verdict: "working",
 			HeldLeases: []string{"c:lease"}, HeldLeaseAcquiredAt: "not-a-time"},
 		{Key: "repo-00000004", Issue: "org/repo#4", Verdict: "working",
-			HeldLeases: []string{"d:lease"}, HeldLeaseAcquiredAt: older},
+			HeldLeases: []string{"d:lease", "e:lease"}, HeldLeaseAcquiredAt: older},
 	}
 	model.key("ctrl-l")
 	left, held, _ := leaseBodyPanesAtHeight(t, model, now, false, 34)
-	if len(held) < 8 {
-		t.Fatalf("HELD pane = %q, want four issue blocks", held)
+	if len(held) < 9 {
+		t.Fatalf("HELD pane = %q, want four issue blocks and both held leases", held)
 	}
 	// The issue names and lease locators begin in the LOCATOR column after the
 	// fixed-width DURATION column and its two-column gap.
@@ -172,7 +170,7 @@ func TestLeasesViewHeldPaneShowsLeaseHoldDuration(t *testing.T) {
 	if !strings.HasPrefix(held[2], strings.Repeat(" ", locatorColumn)+"org/repo#2") {
 		t.Fatalf("HELD issue line = %q, want LOCATOR column aligned", held[2])
 	}
-	durationOne, durationTwo := held[1][:leaseDurationWidth], held[7][:leaseDurationWidth]
+	durationOne, durationTwo := held[0][:leaseDurationWidth], held[6][:leaseDurationWidth]
 	if durationOne != " 23h 12m 12s" || durationTwo != "123h 02m 03s" {
 		t.Fatalf("DURATION cells = %q, %q, want fixed-width aligned durations", durationOne, durationTwo)
 	}
@@ -181,14 +179,25 @@ func TestLeasesViewHeldPaneShowsLeaseHoldDuration(t *testing.T) {
 			t.Fatalf("%s alignment: %q vs %q", marker, durationOne, durationTwo)
 		}
 	}
-	if !strings.Contains(held[1], "a:lease") || !strings.Contains(held[7], "d:lease") {
-		t.Fatalf("HELD lease lines = %q, %q, want locators", held[1], held[7])
+	allHeld := strings.Join(held, "\n")
+	if strings.Count(allHeld, "23h 12m 12s") != 1 || strings.Count(allHeld, "123h 02m 03s") != 1 {
+		t.Fatalf("HELD pane = %q, want each issue duration displayed once", held)
+	}
+	// Every nested HELD lease line leaves the duration cell empty; the duration
+	// belongs once on the issue's locator line.
+	for _, index := range []int{1, 7, 8} {
+		if strings.TrimSpace(held[index][:leaseDurationWidth]) != "" {
+			t.Fatalf("HELD lease line = %q, want blank duration cell", held[index])
+		}
+	}
+	if !strings.Contains(held[1], "a:lease") || !strings.Contains(held[7], "d:lease") || !strings.Contains(held[8], "e:lease") {
+		t.Fatalf("HELD lease lines = %q, %q, %q, want locators", held[1], held[7], held[8])
 	}
 	// Missing and unreadable acquisition instants leave the fixed duration cell
 	// blank rather than inventing a duration.
-	for _, row := range []string{held[3], held[5]} {
+	for _, row := range []string{held[2], held[3], held[4], held[5]} {
 		if strings.TrimSpace(row[:leaseDurationWidth]) != "" {
-			t.Fatalf("HELD lease line = %q, want blank duration cell", row)
+			t.Fatalf("HELD line = %q, want blank duration cell", row)
 		}
 	}
 	if !strings.Contains(left[1], "    org/repo#1") || strings.Contains(strings.Join(left, "\n"), "23h") {
@@ -270,12 +279,12 @@ func TestLeasesViewCursorMovesWithinFocusedPane(t *testing.T) {
 	model.key("right")
 	model.key("down")
 	_, held, _ := leaseBodyPanes(t, model, false)
-	if !strings.HasPrefix(held[2], "[") || !strings.Contains(held[2], "org/repo#1") {
+	if !strings.Contains(held[2], "[org/repo#1]") {
 		t.Fatalf("HELD pane selection did not move to second issue: %q", held)
 	}
 	model.key("home")
 	_, held, _ = leaseBodyPanes(t, model, false)
-	if !strings.HasPrefix(held[0], "[") || !strings.Contains(held[0], "org/repo#3") {
+	if !strings.Contains(held[0], "[org/repo#3]") {
 		t.Fatalf("Home did not select first HELD issue: %q", held)
 	}
 }
@@ -396,7 +405,7 @@ func TestLeasesViewRightPaneHasHorizontalPaneDivider(t *testing.T) {
 
 	plain := split(model.Render(width, 30, sampleStats(), &hostSampler{}, time.Now(), false))
 	found := false
-	for _, row := range plain[HeaderBandRows+2 : len(plain)-1] {
+	for _, row := range plain[HeaderBandRows+1 : len(plain)-1] {
 		cells := strings.SplitN(row, " | ", 2)
 		if len(cells) != 2 {
 			t.Fatalf("leases body row lacks divider: %q", row)
