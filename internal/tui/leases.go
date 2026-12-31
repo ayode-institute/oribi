@@ -166,9 +166,20 @@ func leaseListDisplayLines(entries []leaseEntry) []leaseDisplayLine {
 	return lines
 }
 
-// leaseHeldDuration renders how long a lease has been held. An absent or
-// unreadable acquisition instant has no duration to show, and a stamp after the
-// frame instant is omitted rather than displayed as a negative age.
+// leaseDurationWidth is the fixed width of the DURATION column. The duration
+// format uses a three-character hours field and two-character minutes and
+// seconds fields, so every duration occupies the same width and the h, m and s
+// markers align down the column.
+const leaseDurationWidth = 12
+
+// leaseHeldColumnGap separates the DURATION and LOCATOR columns.
+const leaseHeldColumnGap = "  "
+
+// leaseHeldDuration renders a fixed-width held duration in the DURATION column:
+// a right-aligned hours field followed by zero-padded minutes and seconds, e.g.
+// "123h 02m 03s". An absent or unreadable acquisition instant has no duration
+// to show, and a stamp after the frame instant is omitted rather than displayed
+// as a negative age.
 func leaseHeldDuration(acquiredAt string, now time.Time) string {
 	stamp := strings.TrimSpace(acquiredAt)
 	if stamp == "" {
@@ -178,30 +189,56 @@ func leaseHeldDuration(acquiredAt string, now time.Time) string {
 	if err != nil || now.Before(acquired) {
 		return ""
 	}
-	return historyWall(now.Sub(acquired))
+	total := int64(now.Sub(acquired) / time.Second)
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	seconds := total % 60
+	return fmt.Sprintf("%3dh %02dm %02ds", hours, minutes, seconds)
 }
 
-// leaseHeldDisplayLines renders each holding issue with its held leases prefixed
-// HELD, indented four characters below the issue. Each held lease carries how
-// long it has been held when the writer recorded its acquisition instant.
+func leaseHeldDurationCell(acquiredAt string, now time.Time) string {
+	duration := leaseHeldDuration(acquiredAt, now)
+	if duration == "" {
+		return strings.Repeat(" ", leaseDurationWidth)
+	}
+	return duration
+}
+
+// leaseHeldColumnHeading is the fixed column-header line for the HELD pane.
+func leaseHeldColumnHeading() string {
+	return line("DURATION", leaseDurationWidth) + leaseHeldColumnGap + "LOCATOR"
+}
+
+// leaseHeldLocatorCell places a locator in the LOCATOR column after the fixed
+// DURATION column.
+func leaseHeldLocatorCell(duration, locator string) string {
+	return duration + leaseHeldColumnGap + locator
+}
+
+// leaseHeldDisplayLines renders each holding issue in the LOCATOR column with
+// its held leases indented four characters below it and prefixed HELD. Each held
+// lease carries how long it has been held in the DURATION column when the writer
+// recorded its acquisition instant.
 func leaseHeldDisplayLines(entries []leaseIssueEntry, now time.Time) []leaseDisplayLine {
 	if len(entries) == 0 {
 		return []leaseDisplayLine{{text: "no held leases", entry: -1}}
 	}
+	blankDuration := strings.Repeat(" ", leaseDurationWidth)
 	lines := make([]leaseDisplayLine, 0, len(entries)*2)
 	for index, entry := range entries {
 		lines = append(lines, leaseDisplayLine{
-			text: entry.Issue, entry: index, top: true,
+			text:  leaseHeldLocatorCell(blankDuration, entry.Issue),
+			entry: index, top: true,
 			holdsLease: len(entry.Leases) > 0,
 			waitsLease: len(entry.Waiting) > 0,
 		})
-		duration := leaseHeldDuration(entry.HeldAcquiredAt, now)
+		duration := leaseHeldDurationCell(entry.HeldAcquiredAt, now)
 		for _, lease := range entry.Leases {
-			text := "    HELD " + lease
-			if duration != "" {
-				text += "  " + duration
-			}
-			lines = append(lines, leaseDisplayLine{text: text, entry: index})
+			locator := "    HELD " + lease
+			lines = append(lines, leaseDisplayLine{
+				text:  leaseHeldLocatorCell(duration, locator),
+				entry: index,
+			})
 		}
 	}
 	return lines
@@ -575,15 +612,23 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	lines = append(lines,
 		line("", left)+
 			paneDivider(" | ", colour)+
-			style(line("HELD LEASES", right), boldStyle, colour))
+			bar(leasePaneDividerHeading("HELD LEASES", right), right, colour))
 	if rows < 3 {
+		return lines
+	}
+	lines = append(lines,
+		line("", left)+
+			paneDivider(" | ", colour)+
+			style(line(leaseHeldColumnHeading(), right), boldStyle, colour))
+	if rows < 4 {
 		return lines
 	}
 
 	// After the title, the right side is split into equal top and bottom
-	// sections, each with its own heading. The top heading shares the line
-	// below the title; the bottom heading sits at the midpoint of the body.
-	contentRows := rows - 2
+	// sections, each with its own heading. The top pane's heading is the pane
+	// divider followed by its column-header line; the bottom heading sits at
+	// the midpoint of the body.
+	contentRows := rows - 3
 	areaRows := rows - 1
 	topSection := areaRows / 2
 	if topSection < 1 {
@@ -593,7 +638,7 @@ func (m *Model) leasesBody(width, rows int, now time.Time, colour bool) []string
 	if bottomSection < 1 {
 		bottomSection = 1
 	}
-	topDataRows := topSection - 1
+	topDataRows := topSection - 2
 	if topDataRows < 0 {
 		topDataRows = 0
 	}
