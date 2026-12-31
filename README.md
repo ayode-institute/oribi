@@ -933,18 +933,21 @@ required before new launches. Initial states are `server limits not read`,
 
 When limits are enabled, a `CGROUP LIMITS` table shows the host slice and every
 declared `workloadCGroups` profile (sorted alphabetically by name) with columns
-for memory high, memory max, swap max, CPU quota (a multiple of 100 is shown as
-both percent and whole cores) and tasks; unset values read `-`. A `CGROUP USAGE`
+for memory high, memory max, swap max, CPU quota (server-wide percent with the
+configured core count shown when the quota is a whole number of cores) and
+tasks; unset values read `-`. A `CGROUP USAGE`
 section shows live usage sampled by Eland from the host slice and each configured
 `workloadCGroups` profile whose active scopes match that profile's configured
 limits. For every profile it shows `Memory`, `Swap`, `CPU` and `Tasks` counters
 as `current / effective limit` — the effective limit is the configured per-cgroup
 limit multiplied by active matching cgroup count — with percentage bars using the
 header gauges' filled/empty bar and 80%/90% marks. Memory compares against memory
-max (or memory high when max is absent), swap against swap max, CPU usage as
-percent of one core against the aggregate CPU quota, and tasks against the tasks
-ceiling; bars are green, yellow and red at the same usage thresholds as the
-header. Each bar marks its observed highpoint with an `H` in the same bar colour
+max (or memory high when max is absent), swap against swap max, CPU usage
+against the aggregate CPU quota, and tasks against the tasks ceiling. Every CPU
+percentage uses all server CPUs as 100%, matching the header CPU gauge; a
+profile's CPU quota is converted from its configured percent-of-one-core value
+to that same server-wide basis. Bars are green, yellow and red at the same
+usage thresholds as the header. Each bar marks its observed highpoint with an `H` in the same bar colour
 (the kernel's memory/swap/tasks peak for the host slice and single-scope
 profiles, or Eland's highest observed aggregate sample for multi-scope profiles
 and CPU rates). Unlimited metrics show their counter and a `no CPU quota configured` /
